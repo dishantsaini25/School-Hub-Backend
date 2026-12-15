@@ -50,3 +50,24 @@ export const Subject = model(
   },
   ['classId code'],
 )
+
+export const Enrollment = model(
+  'Enrollment',
+  {
+    studentId: user,
+    sessionId: ref('AcademicSession'),
+    sectionId: ref('Section'),
+    rollNo: String,
+  },
+  ['studentId sessionId', 'sectionId rollNo'],
+)
+
+export const Allocation = model(
+  'Allocation',
+  {
+    teacherId: user,
+    sectionId: ref('Section'),
+    subjectId: ref('Subject'),
+  },
+  ['teacherId sectionId subjectId'],
+)
