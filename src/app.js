@@ -31,10 +31,5 @@ app.use(
 )
 app.use(express.json({ limit: '96kb' }))
 app.use('/api/v1', router)
-app.use('/api/v1/auth', (error, req, res, next) => {
-  // A failed audit or transaction must not set or clear the session cookie.
-  if (!res.headersSent) res.removeHeader('Set-Cookie')
-  next(error)
-})
 app.use(() => check(false, 404, 'Unknown route'))
 app.use(errors)

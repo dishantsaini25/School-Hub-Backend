@@ -20,6 +20,15 @@ export async function linked(parentId, studentId) {
   )
 }
 
+function activeSession(userId, sid) {
+  return Login.exists({
+    _id: sid,
+    userId,
+    ...active,
+    expiresAt: { $gt: new Date() },
+  })
+}
+
 export async function identify(token) {
   let payload
   try {
@@ -29,12 +38,7 @@ export async function identify(token) {
   }
 
   // Check revocation and expiry even if the access token is still valid.
-  const session = await Login.exists({
-    _id: payload.sid,
-    userId: payload.sub,
-    ...active,
-    expiresAt: { $gt: new Date() },
-  })
+  const session = await activeSession(payload.sub, payload.sid)
   const user = check(
     session && (await User.findOne({ _id: payload.sub, ...active })),
     401,
@@ -51,14 +55,15 @@ const cookie = {
 }
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000
 
-export async function issue(user, res) {
+export async function issue(user, ctx) {
   const token = secret()
   const session = await Login.create({
     userId: user.id,
     tokenHash: digest(token),
     expiresAt: new Date(Date.now() + sessionDurationMs),
   })
-  res.cookie('school', token, { ...cookie, maxAge: sessionDurationMs })
+  ctx.afterCommit = () =>
+    ctx.res.cookie('school', token, { ...cookie, maxAge: sessionDurationMs })
   return {
     user,
     accessToken: jwt.sign({ sub: user.id, sid: session.id }, env.JWT_SECRET, {
@@ -68,7 +73,8 @@ export async function issue(user, res) {
   }
 }
 
-export async function login({ body, res }) {
+export async function login(ctx) {
+  const { body } = ctx
   const user = await User.findOne({ email: body.email, ...active }).select(
     '+passwordHash',
   )
@@ -77,10 +83,19 @@ export async function login({ body, res }) {
     401,
     'Check your login',
   )
-  return issue(user, res)
+  // Write the same user as a password change before inserting a new session.
+  // On a write conflict the transaction retries, including the password check.
+  const result = await User.updateOne(
+    { _id: user._id, __v: user.__v, ...active },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(result.modifiedCount === 1, 401, 'Check your login')
+  return issue(user, ctx)
 }
 
-export async function refresh({ req, res }) {
+export async function refresh(ctx) {
+  const { req } = ctx
   check(req.get('X-Portal') === '1', 403, 'Portal header required')
   // Claim the current session atomically before issuing its replacement.
   const old = check(
@@ -96,13 +111,20 @@ export async function refresh({ req, res }) {
     'Sign in again',
   )
   const user = check(await User.findOne({ _id: old.userId, ...active }), 401)
-  return issue(user, res)
+  return issue(user, ctx)
 }
 
-export async function logout({ actor, res, body }) {
+export async function logout(ctx) {
+  const { actor, body } = ctx
   const filter = { userId: actor.id }
   if (body.newPassword) {
-    const user = await User.findById(actor.id).select('+passwordHash')
+    // Authorization ran before the transaction and may predate a retry.
+    check(await activeSession(actor.id, actor.sid), 401, 'Session expired')
+    const user = check(
+      await User.findOne({ _id: actor.id, ...active }).select('+passwordHash'),
+      401,
+      'Session expired',
+    )
     check(
       await bcrypt.compare(body.currentPassword, user.passwordHash),
       400,
@@ -114,6 +136,6 @@ export async function logout({ actor, res, body }) {
     filter._id = actor.sid
   }
   await Login.updateMany(filter, { archived: true })
-  res.clearCookie('school', cookie)
+  ctx.afterCommit = () => ctx.res.clearCookie('school', cookie)
   return null
 }
