@@ -1,9 +1,9 @@
 # S4 Day 1 - External Service and Access Boundaries
 
-**Owner:** Sonu Singh, Student 4 (S4)  
-**Branch:** `docs/s4-01-agree-external-boundaries`  
-**Development database:** `schoolhub_dev_s4`  
-**Status:** Day 1 design and verification note. Family, payment, and AI features described below are planned unless explicitly recorded as verified evidence.
+- **Owner:** Sonu Singh, Student 4 (S4)
+- **Branch:** `docs/s4-01-agree-external-boundaries`
+- **Development database:** `schoolhub_dev_s4`
+- **Status:** Day 1 design and verification note. Family, payment, and AI features described below are planned unless explicitly recorded as verified evidence.
 
 ## 1. Responsibilities and Day 1 objective
 
