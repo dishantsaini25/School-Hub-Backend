@@ -1,3 +1,37 @@
-export async function fixtures() {
-  return {}
+import bcrypt from 'bcryptjs'
+import { User, ParentLink } from './identity/models.js'
+import { password } from './schema.js'
+
+export async function fixtures(pass) {
+  const passwordHash = await bcrypt.hash(password.parse(pass), 12)
+  const ids = {}
+  for (const name of [
+    'admin',
+    'teacher',
+    'teacher2',
+    'student',
+    'student2',
+    'student3',
+    'student4',
+    'parent',
+    'parent2',
+  ]) {
+    const user = await User.create({
+      name,
+      email: name + '@school.test',
+      role: name.replace(/\d+$/, ''),
+      passwordHash,
+    })
+    ids[name] = user.id
+  }
+
+  // Leave student4 unlinked for guardian access checks.
+  for (const [parentId, studentId] of [
+    [ids.parent, ids.student],
+    [ids.parent, ids.student2],
+    [ids.parent2, ids.student3],
+  ]) {
+    await ParentLink.create({ parentId, studentId, relation: 'guardian' })
+  }
+  return ids
 }

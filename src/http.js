@@ -100,6 +100,8 @@ export function route(
       }
 
       async function run() {
+        // A retried transaction must discard the previous attempt's side effects.
+        ctx.afterCommit = undefined
         const value = await handler(ctx)
         if (write && !options.skipAudit)
           await audit(
@@ -113,6 +115,7 @@ export function route(
 
       const result =
         write && !options.external ? await transaction(run) : await run()
+      ctx.afterCommit?.()
       const payload = options.list
         ? { data: result.rows, pagination: result.pagination }
         : { data: result }

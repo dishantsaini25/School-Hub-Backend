@@ -3,19 +3,23 @@ import helmet from 'helmet'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
 import { env, origins } from './config.js'
-import { errors, limiter, route, router } from './http.js'
+import { errors, limiter, router } from './http.js'
 import { check } from './schema.js'
-
-route('GET', '/health', 'public', {}, 'status', () => ({ status: 'up' }))
+import './identity/routes.js'
+import './academics/routes.js'
 
 export const app = express()
 app.use(helmet(), cookieParser())
 app.use((req, res, next) => {
   const origin = req.get('Origin')
   check(!origin || origins.includes(origin), 403, 'Origin denied')
-  if (req.path.startsWith('/api/v1/auth/'))
-    check(!origin || origin === env.PORTAL, 403)
   res.set('Cache-Control', 'no-store')
+  next()
+})
+// Use Express path matching so the portal restriction follows the auth routes.
+app.use('/api/v1/auth', (req, res, next) => {
+  const origin = req.get('Origin')
+  check(!origin || origin === env.PORTAL, 403)
   next()
 })
 app.use(cors({ origin: origins, credentials: true }), limiter(500))
