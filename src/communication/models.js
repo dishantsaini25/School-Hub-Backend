@@ -1,4 +1,4 @@
-import { model, ref, choice } from '../schema.js'
+import { model, ref, choice, date, positive } from '../schema.js'
 import { user } from '../identity/models.js'
 import { sectionId, subjectId } from '../academics/models.js'
 
@@ -12,8 +12,20 @@ const work = {
 
 export const Assignment = model('Assignment', {
   ...work,
-  maxMarks: Number,
-  dueDate: String,
+  maxMarks: {
+    type: Number,
+    validate: {
+      validator: (value) => positive.safeParse(value).success,
+      message: 'Maximum marks must be a positive integer no greater than 100000000',
+    },
+  },
+  dueDate: {
+    type: String,
+    validate: {
+      validator: (value) => date.safeParse(value).success,
+      message: 'Due date must be a valid ISO calendar date',
+    },
+  },
   status: choice(['draft', 'published']),
 })
 
