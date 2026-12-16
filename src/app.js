@@ -6,6 +6,7 @@ import { env, origins } from './config.js'
 import { errors, limiter, router } from './http.js'
 import { check } from './schema.js'
 import './identity/routes.js'
+import './academics/routes.js'
 
 export const app = express()
 app.use(helmet(), cookieParser())
