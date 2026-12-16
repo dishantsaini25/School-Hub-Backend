@@ -1,12 +1,39 @@
-import { model, ref, choice } from '../schema.js'
+import { model, ref, date, positive } from '../schema.js'
 import { user } from '../identity/models.js'
+
+export const sessionId = ref('AcademicSession')
+export const classId = ref('Class')
+export const sectionId = ref('Section')
+export const subjectId = ref('Subject')
 
 export const AcademicSession = model(
   'AcademicSession',
   {
     name: String,
-    startDate: String,
-    endDate: String,
+    startDate: {
+      type: String,
+      validate: {
+        validator: (value) => date.safeParse(value).success,
+        message: 'Start date must be a valid ISO calendar date',
+      },
+    },
+    endDate: {
+      type: String,
+      validate: [
+        {
+          validator: (value) => date.safeParse(value).success,
+          message: 'End date must be a valid ISO calendar date',
+        },
+        {
+          validator: function (value) {
+            const startDateIsValid = date.safeParse(this.startDate).success
+            const endDateIsValid = date.safeParse(value).success
+            return !startDateIsValid || !endDateIsValid || value > this.startDate
+          },
+          message: 'End date must be later than start date',
+        },
+      ],
+    },
     isCurrent: Boolean,
   },
   ['name'],
@@ -32,10 +59,16 @@ export const Class = model(
 export const Section = model(
   'Section',
   {
-    sessionId: ref('AcademicSession'),
-    classId: ref('Class'),
+    sessionId,
+    classId,
     name: String,
-    capacity: Number,
+    capacity: {
+      type: Number,
+      validate: {
+        validator: (value) => positive.safeParse(value).success,
+        message: 'Capacity must be a positive integer no greater than 100000000',
+      },
+    },
     classTeacherId: user,
   },
   ['sessionId classId name'],
@@ -44,7 +77,7 @@ export const Section = model(
 export const Subject = model(
   'Subject',
   {
-    classId: ref('Class'),
+    classId,
     name: String,
     code: String,
   },
@@ -55,8 +88,8 @@ export const Enrollment = model(
   'Enrollment',
   {
     studentId: user,
-    sessionId: ref('AcademicSession'),
-    sectionId: ref('Section'),
+    sessionId,
+    sectionId,
     rollNo: String,
   },
   ['studentId sessionId', 'sectionId rollNo'],
@@ -66,8 +99,8 @@ export const Allocation = model(
   'Allocation',
   {
     teacherId: user,
-    sectionId: ref('Section'),
-    subjectId: ref('Subject'),
+    sectionId,
+    subjectId,
   },
   ['teacherId sectionId subjectId'],
 )
