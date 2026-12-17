@@ -30,12 +30,12 @@ All endpoints are mounted under `/api/v1` and require a bearer token.
 Admin CRUD: `/admin/enrollments`, `/admin/allocations`, `/admin/timetables`,
 and `/admin/exams`.
 
-Student reads: `/student/dashboard`, `/student/profile`, `/student/teachers`,
-`/student/attendance`, `/student/timetable`, `/student/exams`,
-`/student/assignments`, `/student/resources`, `/student/results`, and
-`/student/progress`.
+Student reads: `/student/dashboard`, `/student/attendance`, `/student/results`,
+`/student/assignments`, `/student/profile`, `/student/teachers`,
+`/student/timetable`, `/student/exams`, and `/student/resources`.
 
-Student reads are scoped to the signed-in student's current enrollment and only
-return published academic records. Enrollment writes reserve section capacity
-within a transaction; timetable writes reject overlapping section or teacher
-schedules.
+Student reads are scoped to the signed-in student's enrollment for the optional
+`sessionId` query parameter (current session by default). Results and exams are
+restricted to published exams; assignments use the communication module's
+published status. Enrollment writes reserve capacity transactionally, and
+timetable uniqueness is enforced by session, day, period, teacher, and section.

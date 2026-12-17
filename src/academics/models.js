@@ -5,15 +5,6 @@ export const sessionId = ref('AcademicSession')
 export const classId = ref('Class')
 export const sectionId = ref('Section')
 export const subjectId = ref('Subject')
-export const enrollmentId = ref('Enrollment')
-
-const clockTime = {
-  type: String,
-  validate: {
-    validator: (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value),
-    message: 'Time must use 24-hour HH:MM format',
-  },
-}
 
 const positiveInteger = {
   type: Number,
@@ -86,8 +77,6 @@ export const Section = model(
         message: 'Capacity must be a positive integer no greater than 100000000',
       },
     },
-    enrolledCount: { type: Number, default: 0, min: 0 },
-    timetableVersion: { type: Number, default: 0 },
     classTeacherId: user,
   },
   ['sessionId classId name'],
@@ -124,14 +113,14 @@ export const Allocation = model(
   ['teacherId sectionId subjectId'],
 )
 
+export const attendanceStates = ['present', 'absent', 'late', 'leave']
+
 export const Attendance = model(
   'Attendance',
   {
-    enrollmentId,
     studentId: user,
-    sessionId,
     sectionId,
-    subjectId,
+    'subjectId?': subjectId,
     date: {
       type: String,
       validate: {
@@ -139,12 +128,26 @@ export const Attendance = model(
         message: 'Attendance date must be a valid ISO calendar date',
       },
     },
-    status: choice(['present', 'absent', 'late', 'excused']),
+    period: {
+      type: Number,
+      validate: [
+        {
+          validator: (value) =>
+            Number.isInteger(value) && value >= 0 && value <= 8,
+          message: 'Period must be between 0 and 8',
+        },
+        {
+          validator: function (value) {
+            return value === 0 ? !this.subjectId : Boolean(this.subjectId)
+          },
+          message: 'Subject must only be set for subject attendance',
+        },
+      ],
+    },
+    status: choice(attendanceStates),
     markedBy: user,
-    'remarks?': String,
-    'isPublished?': { type: Boolean, default: false },
   },
-  ['enrollmentId subjectId date'],
+  ['studentId date period'],
   [[{ sectionId: 1, date: -1 }, {}]],
 )
 
@@ -152,29 +155,41 @@ export const Timetable = model(
   'Timetable',
   {
     sessionId,
+    teacherId: user,
     sectionId,
     subjectId,
-    teacherId: user,
-    dayOfWeek: {
+    day: {
       type: Number,
       validate: {
-        validator: (value) => Number.isInteger(value) && value >= 1 && value <= 7,
-        message: 'Day of week must be between 1 and 7',
+        validator: (value) => Number.isInteger(value) && value >= 1 && value <= 6,
+        message: 'Day must be between 1 and 6',
       },
     },
-    startTime: clockTime,
-    endTime: clockTime,
-    'room?': String,
-    'isPublished?': { type: Boolean, default: false },
+    period: {
+      type: Number,
+      validate: {
+        validator: (value) => Number.isInteger(value) && value >= 1 && value <= 8,
+        message: 'Period must be between 1 and 8',
+      },
+    },
+    room: String,
   },
   [],
-  [[{ sectionId: 1, dayOfWeek: 1, startTime: 1 }, {}]],
+  [
+    [
+      { sessionId: 1, teacherId: 1, day: 1, period: 1 },
+      { unique: true, partialFilterExpression: { archived: false } },
+    ],
+    [
+      { sessionId: 1, sectionId: 1, day: 1, period: 1 },
+      { unique: true, partialFilterExpression: { archived: false } },
+    ],
+  ],
 )
 
 export const Exam = model(
   'Exam',
   {
-    sessionId,
     sectionId,
     subjectId,
     name: String,
@@ -185,10 +200,9 @@ export const Exam = model(
         message: 'Exam date must be a valid ISO calendar date',
       },
     },
-    startTime: clockTime,
-    durationMinutes: positiveInteger,
     maxMarks: positiveInteger,
-    'isPublished?': { type: Boolean, default: false },
+    published: { type: Boolean, default: false },
+    'publishedBy?': user,
   },
   ['sectionId subjectId name'],
   [[{ sectionId: 1, date: 1 }, {}]],
@@ -198,55 +212,22 @@ export const Mark = model(
   'Mark',
   {
     examId: ref('Exam'),
-    enrollmentId,
     studentId: user,
-    score: {
+    marksObtained: {
       type: Number,
       validate: {
-        validator: (value) => Number.isFinite(value) && value >= 0,
-        message: 'Score must be a non-negative number',
+        validator: function (value) {
+          return (
+            Number.isFinite(value) &&
+            value >= 0 &&
+            (!this.isAbsent || value === 0)
+          )
+        },
+        message: 'Marks must be non-negative and absent students must have zero marks',
       },
     },
-    gradedBy: user,
-    'feedback?': String,
-    'isPublished?': { type: Boolean, default: false },
+    isAbsent: Boolean,
+    enteredBy: user,
   },
-  ['examId enrollmentId'],
-  [[{ studentId: 1, examId: 1 }, {}]],
-)
-
-export const Assignment = model(
-  'Assignment',
-  {
-    sessionId,
-    sectionId,
-    subjectId,
-    title: String,
-    description: String,
-    dueDate: {
-      type: String,
-      validate: {
-        validator: (value) => date.safeParse(value).success,
-        message: 'Due date must be a valid ISO calendar date',
-      },
-    },
-    'isPublished?': { type: Boolean, default: false },
-  },
-  ['sectionId subjectId title'],
-  [[{ sectionId: 1, dueDate: 1 }, {}]],
-)
-
-export const Resource = model(
-  'Resource',
-  {
-    sessionId,
-    sectionId,
-    subjectId,
-    title: String,
-    url: String,
-    'description?': String,
-    'isPublished?': { type: Boolean, default: false },
-  },
-  ['sectionId subjectId title'],
-  [[{ sectionId: 1, createdAt: -1 }, {}]],
+  ['examId studentId'],
 )

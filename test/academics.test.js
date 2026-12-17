@@ -1,123 +1,701 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { devNull } from 'node:os'
 import test from 'node:test'
-import '../src/academics/routes.js'
-import { contract } from '../src/http.js'
-import {
+import jwt from 'jsonwebtoken'
+import mongoose from 'mongoose'
+import request from 'supertest'
+import { startReplica } from './replica.js'
+
+Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
+  NODE_ENV: 'test',
+  MONGODB_URI: '',
+  JWT_SECRET: randomBytes(32).toString('hex'),
+  PORTAL: 'http://localhost:5173',
+  SITE: 'http://localhost:3000',
+  RAZORPAY_KEY_ID: '',
+})
+
+const { app } = await import('../src/app.js')
+const { contract } = await import('../src/http.js')
+const { connect, env } = await import('../src/config.js')
+const { User, Login, ParentLink, Audit } = await import('../src/identity/models.js')
+const { Assignment, Resource, Submission } = await import('../src/communication/models.js')
+const {
+  AcademicSession,
+  Allocation,
   Attendance,
+  Class,
   Enrollment,
   Exam,
   Mark,
+  Section,
+  Subject,
   Timetable,
-} from '../src/academics/models.js'
+  attendanceStates,
+} = await import('../src/academics/models.js')
+const { allowed, parentView, seat } = await import('../src/academics/service.js')
 
-const id = '0123456789abcdef01234567'
+const api = request(app)
+let sequence = 0
 
-test('academic models reject invalid dates, times, weekdays, and scores', async () => {
-  assert.equal(Exam.schema.path('durationMinutes').instance, 'Number')
-  assert.equal(Exam.schema.path('maxMarks').instance, 'Number')
+async function clearDatabase() {
+  for (const Model of Object.values(mongoose.models)) await Model.deleteMany({})
+}
 
-  const cases = [
-    [
-      Attendance,
-      {
-        enrollmentId: id,
-        studentId: id,
-        sessionId: id,
-        sectionId: id,
-        subjectId: id,
-        date: '2026-02-31',
-        status: 'present',
-        markedBy: id,
-      },
-      'date',
-    ],
-    [
-      Timetable,
-      {
-        sessionId: id,
-        sectionId: id,
-        subjectId: id,
-        teacherId: id,
-        dayOfWeek: 8,
-        startTime: '25:00',
-        endTime: '09:00',
-      },
-      ['dayOfWeek', 'startTime'],
-    ],
-    [
-      Exam,
-      {
-        sessionId: id,
-        sectionId: id,
-        subjectId: id,
-        name: 'Midterm',
-        date: 'not-a-date',
-        startTime: '09:00',
-        durationMinutes: 0,
-        maxMarks: 100,
-      },
-      ['date', 'durationMinutes'],
-    ],
-    [
-      Mark,
-      {
-        examId: id,
-        enrollmentId: id,
-        studentId: id,
-        score: -1,
-        gradedBy: id,
-      },
-      ['score'],
-    ],
-  ]
+async function account(role, name = role) {
+  sequence += 1
+  const user = await User.create({
+    name,
+    email: `${role}-${sequence}@school.test`,
+    role,
+    passwordHash: 'test-password-hash',
+  })
+  const login = await Login.create({
+    userId: user.id,
+    tokenHash: randomBytes(32).toString('hex'),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  })
+  const token = jwt.sign(
+    { sub: user.id, sid: login.id },
+    env.JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: '15m' },
+  )
+  return { user, token }
+}
 
-  for (const [Model, fields, field] of cases) {
-    await assert.rejects(new Model(fields).validate(), (error) => {
-      for (const name of Array.isArray(field) ? field : [field])
-        assert.ok(error.errors[name], `${Model.modelName}.${name} should fail`)
-      return true
+async function fixture({ capacity = 10, extraSection = false } = {}) {
+  const [admin, classTeacher, mathTeacher, otherTeacher, student, sibling, parent] =
+    await Promise.all([
+      account('admin'),
+      account('teacher', 'Class teacher'),
+      account('teacher', 'Math teacher'),
+      account('teacher', 'Other teacher'),
+      account('student', 'Student One'),
+      account('student', 'Student Two'),
+      account('parent'),
+    ])
+  const session = await AcademicSession.create({
+    name: '2026-27',
+    startDate: '2026-04-01',
+    endDate: '2027-03-31',
+    isCurrent: true,
+  })
+  const classA = await Class.create({ name: 'Grade 7' })
+  const classB = await Class.create({ name: 'Grade 8' })
+  const section = await Section.create({
+    sessionId: session.id,
+    classId: classA.id,
+    name: 'A',
+    capacity,
+    classTeacherId: classTeacher.user.id,
+  })
+  const secondSection = extraSection
+    ? await Section.create({
+        sessionId: session.id,
+        classId: classA.id,
+        name: 'B',
+        capacity,
+        classTeacherId: classTeacher.user.id,
+      })
+    : undefined
+  const math = await Subject.create({
+    classId: classA.id,
+    name: 'Mathematics',
+    code: 'MATH',
+  })
+  const science = await Subject.create({
+    classId: classA.id,
+    name: 'Science',
+    code: 'SCI',
+  })
+  const wrongClassSubject = await Subject.create({
+    classId: classB.id,
+    name: 'Other grade subject',
+    code: 'OTHER',
+  })
+  await Allocation.create({
+    teacherId: mathTeacher.user.id,
+    sectionId: section.id,
+    subjectId: math.id,
+  })
+  if (secondSection) {
+    await Allocation.create({
+      teacherId: mathTeacher.user.id,
+      sectionId: secondSection.id,
+      subjectId: science.id,
+    })
+    await Allocation.create({
+      teacherId: otherTeacher.user.id,
+      sectionId: section.id,
+      subjectId: math.id,
     })
   }
-})
-
-test('admin CRUD and student academic read routes are registered', () => {
-  const registered = new Set(contract.map(({ method, path }) => `${method} ${path}`))
-  const adminPaths = [
-    '/admin/enrollments',
-    '/admin/allocations',
-    '/admin/timetables',
-    '/admin/exams',
-  ]
-  for (const path of adminPaths) {
-    for (const method of ['GET', 'POST'])
-      assert.ok(registered.has(`${method} ${path}`), `${method} ${path}`)
-    for (const method of ['GET', 'PATCH', 'DELETE'])
-      assert.ok(
-        registered.has(`${method} ${path}/:id`),
-        `${method} ${path}/:id`,
-      )
+  await ParentLink.create({
+    parentId: parent.user.id,
+    studentId: student.user.id,
+    relation: 'guardian',
+  })
+  return {
+    admin,
+    classTeacher,
+    mathTeacher,
+    otherTeacher,
+    student,
+    sibling,
+    parent,
+    session,
+    classA,
+    section,
+    secondSection,
+    math,
+    science,
+    wrongClassSubject,
   }
-  for (const path of [
-    '/student/dashboard',
-    '/student/profile',
-    '/student/teachers',
-    '/student/attendance',
-    '/student/timetable',
-    '/student/exams',
-    '/student/assignments',
-    '/student/resources',
-    '/student/results',
-    '/student/progress',
-  ]) {
-    assert.ok(registered.has(`GET ${path}`), `${path} should be registered`)
-  }
-})
+}
 
-test('active enrollment and roll-number uniqueness are backed by database indexes', () => {
-  const uniqueKeys = Enrollment.schema
-    .indexes()
-    .filter(([, options]) => options.unique)
-    .map(([keys]) => Object.keys(keys).join(' '))
-  assert.ok(uniqueKeys.includes('studentId sessionId'))
-  assert.ok(uniqueKeys.includes('sectionId rollNo'))
+function enrollmentBody(f, student = f.student, rollNo = 'A-01') {
+  return {
+    studentId: student.user.id,
+    sessionId: f.session.id,
+    sectionId: f.section.id,
+    rollNo,
+  }
+}
+
+function enroll(f, student, rollNo) {
+  return api
+    .post('/api/v1/admin/enrollments')
+    .auth(f.admin.token, { type: 'bearer' })
+    .send(enrollmentBody(f, student, rollNo))
+}
+
+test('V4 academic models and shared workflow integration', { timeout: 120000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  env.MONGODB_URI = uri
+  await connect()
+
+  await t.test('model contracts, periods, and model registration', async () => {
+    assert.deepEqual(attendanceStates, ['present', 'absent', 'late', 'leave'])
+    assert.equal(mongoose.model('Assignment'), Assignment)
+    assert.equal(mongoose.model('Resource'), Resource)
+    assert.equal(mongoose.model('Submission'), Submission)
+    assert.equal(Attendance.schema.path('enrollmentId'), undefined)
+    assert.equal(Attendance.schema.path('isPublished'), undefined)
+    assert.equal(Timetable.schema.path('dayOfWeek'), undefined)
+    assert.equal(Timetable.schema.path('isPublished'), undefined)
+    assert.equal(Exam.schema.path('published').instance, 'Boolean')
+    assert.equal(Exam.schema.path('durationMinutes'), undefined)
+    assert.equal(Mark.schema.path('marksObtained').instance, 'Number')
+    assert.equal(Mark.schema.path('isAbsent').instance, 'Boolean')
+
+    const activeUniqueKeys = (Model) =>
+      Model.schema
+        .indexes()
+        .filter(([, options]) => options.unique)
+        .map(([keys]) => Object.keys(keys).join(' '))
+    assert.ok(activeUniqueKeys(Attendance).includes('studentId date period'))
+    assert.ok(
+      activeUniqueKeys(Timetable).includes('sessionId teacherId day period'),
+    )
+    assert.ok(
+      activeUniqueKeys(Timetable).includes('sessionId sectionId day period'),
+    )
+    assert.ok(activeUniqueKeys(Mark).includes('examId studentId'))
+  })
+
+  await t.test('route inventory exposes 20 admin CRUD and 9 student reads', async () => {
+    const paths = new Set(contract.map(({ method, path }) => `${method} ${path}`))
+    for (const resource of ['enrollments', 'allocations', 'timetables', 'exams']) {
+      for (const key of [
+        `GET /admin/${resource}`,
+        `GET /admin/${resource}/:id`,
+        `POST /admin/${resource}`,
+        `PATCH /admin/${resource}/:id`,
+        `DELETE /admin/${resource}/:id`,
+      ])
+        assert.ok(paths.has(key), key)
+    }
+    const reads = [
+      'dashboard',
+      'attendance',
+      'results',
+      'assignments',
+      'profile',
+      'teachers',
+      'timetable',
+      'exams',
+      'resources',
+    ]
+    for (const kind of reads) assert.ok(paths.has(`GET /student/${kind}`))
+    assert.ok(!paths.has('GET /student/progress'))
+    assert.equal(
+      contract.filter(({ path }) => path.startsWith('/student/')).length,
+      9,
+    )
+  })
+
+  await t.test('enrollment creation, duplicate guards, and roll number uniqueness', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    await enroll(f, f.student, 'A-01').expect(201)
+    assert.equal(await Enrollment.countDocuments({ archived: false }), 1)
+    await enroll(f, f.student, 'A-02').expect(409)
+    await enroll(f, f.sibling, 'A-01').expect(409)
+    assert.equal(await Enrollment.countDocuments({ archived: false }), 1)
+  })
+
+  await t.test('concurrent enrollment requests serialize the last seat', async () => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 1 })
+    const responses = await Promise.all([
+      enroll(f, f.student, 'A-01'),
+      enroll(f, f.sibling, 'A-02'),
+    ])
+    assert.deepEqual(
+      responses.map((response) => response.status).sort(),
+      [201, 409],
+    )
+    assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 1)
+  })
+
+  await t.test('failed enrollment audit rolls back the seat reservation and enrollment', async (t) => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 1 })
+    const sectionVersion = (await Section.findById(f.section.id)).__v
+    t.mock.method(Audit, 'create', async () => {
+      throw Object.assign(new Error('Audit unavailable'), { http: 409 })
+    })
+    await enroll(f, f.student, 'A-01').expect(409)
+    assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 0)
+    assert.equal((await Section.findById(f.section.id)).__v, sectionVersion)
+  })
+
+  await t.test('capacity cannot be lowered below active enrollments', async () => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 2 })
+    await enroll(f, f.student, 'A-01').expect(201)
+    await enroll(f, f.sibling, 'A-02').expect(201)
+    await api
+      .patch(`/api/v1/admin/sections/${f.section.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ capacity: 3 })
+      .expect(200)
+    assert.equal((await Section.findById(f.section.id)).capacity, 3)
+    await api
+      .patch(`/api/v1/admin/sections/${f.section.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ capacity: 1 })
+      .expect(409)
+    assert.equal((await Section.findById(f.section.id)).capacity, 3)
+  })
+
+  await t.test('teacher and section timetable slots are unique and class scope is validated', async () => {
+    await clearDatabase()
+    const f = await fixture({ extraSection: true })
+    const path = '/api/v1/admin/timetables'
+    const createTimetable = (payload) =>
+      api.post(path).auth(f.admin.token, { type: 'bearer' }).send(payload)
+    await createTimetable({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 1,
+      period: 1,
+      room: 'R1',
+    }).expect(201)
+    await createTimetable({
+      sectionId: f.secondSection.id,
+      subjectId: f.science.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 1,
+      period: 1,
+      room: 'R2',
+    }).expect(409)
+    await createTimetable({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.otherTeacher.user.id,
+      day: 1,
+      period: 1,
+      room: 'R3',
+    }).expect(409)
+    await createTimetable({
+      sectionId: f.section.id,
+      subjectId: f.wrongClassSubject.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 2,
+      period: 1,
+      room: 'R4',
+    }).expect(400)
+    await createTimetable({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 7,
+      period: 9,
+      room: 'R5',
+    }).expect(400)
+  })
+
+  await t.test('authorization separates daily attendance from exact subject allocations', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    assert.equal(
+      await allowed(f.classTeacher.user.id, f.section.id),
+      true,
+    )
+    assert.equal(
+      await allowed(f.mathTeacher.user.id, f.section.id, f.math.id),
+      true,
+    )
+    await assert.rejects(
+      allowed(f.mathTeacher.user.id, f.section.id),
+      (error) => error.http === 403,
+    )
+    await assert.rejects(
+      allowed(f.mathTeacher.user.id, f.section.id, f.science.id),
+      (error) => error.http === 403,
+    )
+    await assert.rejects(
+      allowed(f.otherTeacher.user.id, f.section.id, f.math.id),
+      (error) => error.http === 403,
+    )
+    const previousSession = await AcademicSession.create({
+      name: '2025-26',
+      startDate: '2025-04-01',
+      endDate: '2026-03-31',
+      isCurrent: false,
+    })
+    const previousSection = await Section.create({
+      sessionId: previousSession.id,
+      classId: f.classA.id,
+      name: 'Previous',
+      capacity: 10,
+      classTeacherId: f.classTeacher.user.id,
+    })
+    await Allocation.create({
+      teacherId: f.mathTeacher.user.id,
+      sectionId: previousSection.id,
+      subjectId: f.math.id,
+    })
+    await assert.rejects(
+      allowed(f.mathTeacher.user.id, previousSection.id, f.math.id),
+      (error) => error.http === 403,
+    )
+  })
+
+  await t.test('model validation rejects invalid dates, periods, marks, and absence values', async () => {
+    const key = '0123456789abcdef01234567'
+    const validate = async (Model, value, fields) => {
+      await assert.rejects(new Model(value).validate(), (error) => {
+        for (const field of fields) assert.ok(error.errors[field], field)
+        return true
+      })
+    }
+    await validate(
+      Attendance,
+      {
+        studentId: key,
+        sectionId: key,
+        subjectId: key,
+        date: '2026-02-31',
+        period: 1,
+        status: 'excused',
+        markedBy: key,
+      },
+      ['date', 'status'],
+    )
+    await validate(
+      Attendance,
+      {
+        studentId: key,
+        sectionId: key,
+        date: '2026-12-17',
+        period: 1,
+        status: 'present',
+        markedBy: key,
+      },
+      ['period'],
+    )
+    await validate(
+      Attendance,
+      {
+        studentId: key,
+        sectionId: key,
+        subjectId: key,
+        date: '2026-12-17',
+        period: 0,
+        status: 'present',
+        markedBy: key,
+      },
+      ['period'],
+    )
+    await validate(
+      Attendance,
+      {
+        studentId: key,
+        sectionId: key,
+        date: '2026-12-17',
+        period: 9,
+        status: 'present',
+        markedBy: key,
+      },
+      ['period'],
+    )
+    await validate(
+      Exam,
+      {
+        sectionId: key,
+        subjectId: key,
+        name: 'Midterm',
+        date: 'bad-date',
+        maxMarks: 0,
+      },
+      ['date', 'maxMarks'],
+    )
+    await validate(
+      Mark,
+      {
+        examId: key,
+        studentId: key,
+        marksObtained: -1,
+        isAbsent: false,
+        enteredBy: key,
+      },
+      ['marksObtained'],
+    )
+    await validate(
+      Mark,
+      {
+        examId: key,
+        studentId: key,
+        marksObtained: 1,
+        isAbsent: true,
+        enteredBy: key,
+      },
+      ['marksObtained'],
+    )
+  })
+
+  await t.test('student reads are scoped and hide unpublished exams and results', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    await enroll(f, f.student, 'A-01').expect(201)
+    await enroll(f, f.sibling, 'A-02').expect(201)
+    const publishedExam = await Exam.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      name: 'Published paper',
+      date: '2026-12-10',
+      maxMarks: 100,
+      published: true,
+      publishedBy: f.admin.user.id,
+    })
+    const absentExam = await Exam.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      name: 'Absent paper',
+      date: '2026-12-11',
+      maxMarks: 100,
+      published: true,
+    })
+    const unpublishedExam = await Exam.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      name: 'Draft paper',
+      date: '2026-12-12',
+      maxMarks: 100,
+      published: false,
+    })
+    await Mark.create({
+      examId: publishedExam.id,
+      studentId: f.student.user.id,
+      marksObtained: 80,
+      isAbsent: false,
+      enteredBy: f.mathTeacher.user.id,
+    })
+    await Mark.create({
+      examId: absentExam.id,
+      studentId: f.student.user.id,
+      marksObtained: 0,
+      isAbsent: true,
+      enteredBy: f.mathTeacher.user.id,
+    })
+    await Mark.create({
+      examId: unpublishedExam.id,
+      studentId: f.student.user.id,
+      marksObtained: 99,
+      isAbsent: false,
+      enteredBy: f.mathTeacher.user.id,
+    })
+    await Mark.create({
+      examId: publishedExam.id,
+      studentId: f.sibling.user.id,
+      marksObtained: 20,
+      isAbsent: false,
+      enteredBy: f.mathTeacher.user.id,
+    })
+    await Attendance.create({
+      studentId: f.student.user.id,
+      sectionId: f.section.id,
+      date: '2026-12-16',
+      period: 0,
+      status: 'present',
+      markedBy: f.classTeacher.user.id,
+    })
+    await Attendance.create({
+      studentId: f.sibling.user.id,
+      sectionId: f.section.id,
+      date: '2026-12-16',
+      period: 0,
+      status: 'absent',
+      markedBy: f.classTeacher.user.id,
+    })
+    const assignment = await Assignment.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      title: 'Practice',
+      description: 'Complete questions',
+      maxMarks: 20,
+      dueDate: '2026-12-25',
+      status: 'published',
+    })
+    await Assignment.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      title: 'Draft work',
+      description: 'Not visible',
+      maxMarks: 20,
+      dueDate: '2026-12-26',
+      status: 'draft',
+    })
+    await Submission.create({
+      assignmentId: assignment.id,
+      studentId: f.student.user.id,
+      text: 'Submitted',
+      isLate: false,
+    })
+    await Resource.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      title: 'Revision notes',
+      description: 'Chapter notes',
+    })
+    const student = f.student.token
+    const sessionId = f.session.id
+    const getStudent = (kind) =>
+      api
+        .get(`/api/v1/student/${kind}?sessionId=${sessionId}`)
+        .auth(student, { type: 'bearer' })
+
+    const attendance = await getStudent('attendance').expect(200)
+    assert.equal(attendance.body.data.days, 1)
+    assert.equal(attendance.body.data.percentage, 100)
+    assert.equal(attendance.body.data.records.length, 1)
+
+    const results = await getStudent('results').expect(200)
+    assert.equal(results.body.data.length, 2)
+    assert.equal(results.body.data[0].isAbsent, true)
+    assert.equal(results.body.data[0].grade, 'Absent')
+    assert.equal(results.body.data[1].marksObtained, 80)
+    assert.equal(results.body.data[1].percentage, 80)
+    assert.equal(results.body.data[1].grade, 'A')
+
+    const assignments = await getStudent('assignments').expect(200)
+    assert.equal(assignments.body.data.length, 1)
+    assert.equal(assignments.body.data[0].submission.text, 'Submitted')
+    const exams = await getStudent('exams').expect(200)
+    assert.deepEqual(
+      exams.body.data.map((item) => item.name),
+      ['Published paper', 'Absent paper'],
+    )
+    const resources = await getStudent('resources').expect(200)
+    assert.equal(resources.body.data.length, 1)
+    const profile = await getStudent('profile').expect(200)
+    assert.equal(profile.body.data.student.id, f.student.user.id)
+    assert.equal(profile.body.data.enrollment.rollNo, 'A-01')
+    assert.equal(profile.body.data.section.name, 'A')
+    const dashboard = await getStudent('dashboard').expect(200)
+    assert.equal(dashboard.body.data.name, 'Student One')
+    assert.equal(dashboard.body.data.attendancePercent, 100)
+    assert.equal(dashboard.body.data.latestResult.isAbsent, true)
+    assert.equal(dashboard.body.data.assignments.length, 1)
+    const teachers = await getStudent('teachers').expect(200)
+    assert.equal(teachers.body.data[0].teacherId.name, 'Math teacher')
+
+    const parentResults = await parentView(
+      f.parent.user.id,
+      f.student.user.id,
+      'results',
+      { sessionId },
+    )
+    assert.equal(parentResults.length, 2)
+    await api
+      .get(`/api/v1/admin/exams?sessionId=${sessionId}`)
+      .auth(student, { type: 'bearer' })
+      .expect(403)
+    const siblingResults = await api
+      .get('/api/v1/student/results')
+      .auth(f.sibling.token, { type: 'bearer' })
+      .expect(200)
+    assert.equal(siblingResults.body.data.length, 1)
+    assert.equal(siblingResults.body.data[0].marksObtained, 20)
+  })
+
+  await t.test('exam CRUD cannot publish or change/archive published exams', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const body = {
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      name: 'Final',
+      date: '2026-12-20',
+      maxMarks: 100,
+    }
+    const create = (payload) =>
+      api
+        .post('/api/v1/admin/exams')
+        .auth(f.admin.token, { type: 'bearer' })
+        .send(payload)
+    await create({ ...body, published: true }).expect(400)
+    const response = await create(body).expect(201)
+    assert.equal(response.body.data.published, false)
+    const examId = response.body.data._id
+    await Exam.updateOne({ _id: examId }, { $set: { published: true } })
+    await api
+      .patch(`/api/v1/admin/exams/${examId}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ name: 'Changed' })
+      .expect(409)
+    await api
+      .delete(`/api/v1/admin/exams/${examId}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ reason: 'cleanup' })
+      .expect(409)
+
+    const draftResponse = await create({ ...body, name: 'Marked draft' }).expect(201)
+    await Mark.create({
+      examId: draftResponse.body.data._id,
+      studentId: f.student.user.id,
+      marksObtained: 80,
+      isAbsent: false,
+      enteredBy: f.mathTeacher.user.id,
+    })
+    await api
+      .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ maxMarks: 50 })
+      .expect(409)
+    await api
+      .delete(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ reason: 'cleanup' })
+      .expect(409)
+  })
 })
