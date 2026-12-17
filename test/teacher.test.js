@@ -223,10 +223,35 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await call('GET', '/teacher/classes').expect(401)
     await call('GET', '/teacher/classes', f.student).expect(403)
     await call('GET', '/teacher/classes', f.teacher, undefined, { extra: 1 }).expect(400)
+    const [archivedSection, archivedSubject, unrelatedSubject] = await Promise.all([
+      Section.create({
+        sessionId: f.session.id,
+        classId: f.schoolClass.id,
+        classTeacherId: f.lead.user.id,
+        name: 'Archived section',
+        capacity: 20,
+        archived: true,
+      }),
+      Subject.create({ classId: f.schoolClass.id, name: 'Archived subject', code: 'OLD', archived: true }),
+      Subject.create({ classId: f.anotherClass.id, name: 'Unrelated subject', code: 'OTHER' }),
+    ])
+    await Allocation.create([
+      { teacherId: f.teacher.user.id, sectionId: archivedSection.id, subjectId: f.subject.id },
+      { teacherId: f.teacher.user.id, sectionId: f.section.id, subjectId: archivedSubject.id },
+      { teacherId: f.teacher.user.id, sectionId: f.section.id, subjectId: unrelatedSubject.id },
+    ])
     const { data: classes } = await ok('GET', '/teacher/classes', f.teacher, 'array')
-    assert.equal(classes.length, 2)
-    assert.ok(classes.every((row) => row.teacherId === f.teacher.user.id && row.subjectId === f.subject.id))
-    assert.deepEqual(classes.map((row) => row.sectionId).sort(), [f.section.id, f.emptySection.id].sort())
+    assert.deepEqual(classes.map((row) => row.sectionId._id).sort(), [f.section.id, f.emptySection.id].sort())
+    const reference = (doc) => ({ _id: doc.id, name: doc.name, classId: f.schoolClass.id })
+    for (const section of [f.section, f.emptySection]) {
+      const row = classes.find((allocation) => allocation.sectionId._id === section.id)
+      assert.match(row._id, /^[a-f0-9]{24}$/)
+      assert.equal(row.teacherId, f.teacher.user.id)
+      assert.equal(row.archived, false)
+      assert.deepEqual(row.sectionId, reference(section))
+      assert.deepEqual(row.subjectId, reference(f.subject))
+    }
+    assert.ok(classes.some((row) => row._id === f.allocation.id))
 
     const rosterPath = '/teacher/classes/' + f.schoolClass.id + '/students'
     const query = { sectionId: f.section.id, subjectId: f.subject.id }
@@ -274,7 +299,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
     await call('GET', rosterPath, f.teacher, undefined, query).expect(403)
     const after = await ok('GET', '/teacher/classes', f.teacher, 'array')
-    assert.deepEqual(after.data.map((row) => row.sectionId), [f.emptySection.id])
+    assert.deepEqual(after.data.map((row) => row.sectionId), [reference(f.emptySection)])
   })
 
   await scenario('assignment CRUD, submission privacy, indexes and publication notifications', async (f) => {
@@ -325,8 +350,25 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     assert.deepEqual(ids(submissions.data), [visible.id])
     assert.deepEqual(submissions.data[0].studentId, { _id: f.student.user.id, name: f.student.user.name })
     await call('GET', draftPath + '/submissions', f.other).expect(403)
-    await call('PATCH', draftPath, f.teacher, { maxMarks: 90 }).expect(409)
-    assert.equal((await Assignment.findById(draft._id)).maxMarks, 100)
+    const persistedBefore = await Assignment.findById(draft._id).lean()
+    const notificationsBefore = await Notification.find().sort({ _id: 1 }).lean()
+    const auditsBefore = await Audit.countDocuments({ target: draft._id })
+    for (const bad of [
+      { status: 'draft', title: 'Rejected unpublish' },
+      { maxMarks: 90, description: 'Rejected marks edit' },
+    ]) {
+      await call('PATCH', draftPath, f.teacher, bad).expect(409)
+      assert.deepEqual(await Assignment.findById(draft._id).lean(), persistedBefore)
+      assert.deepEqual(await Notification.find().sort({ _id: 1 }).lean(), notificationsBefore)
+      assert.equal(await Audit.countDocuments({ target: draft._id }), auditsBefore)
+    }
+    const updated = await ok('PATCH', draftPath, f.teacher, 'document', {
+      body: { description: 'Updated after submissions', maxMarks: 100, status: 'published' },
+    })
+    assert.equal(updated.data.description, 'Updated after submissions')
+    assert.equal(updated.data.maxMarks, 100)
+    assert.equal(updated.data.status, 'published')
+    assert.deepEqual(await Notification.find().sort({ _id: 1 }).lean(), notificationsBefore)
 
     // Set distinct timestamps so pagination tests ordering independently of timing.
     await Assignment.updateOne({ _id: draft._id }, { $set: { createdAt: new Date(0) } }, {
@@ -581,6 +623,8 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     const listed = await ok('GET', path, f.lead, 'array')
     assert.deepEqual(ids(listed.data), [approve.id, reject.id].sort())
     assert.ok(listed.data.every((row) => row.status === 'pending' && row.sectionId === f.section.id))
+    await call('GET', path).expect(401)
+    await call('GET', path, f.student).expect(403)
     assert.deepEqual((await ok('GET', path, f.teacher, 'array')).data, [])
     await call('GET', path, f.lead, undefined, { page: 1 }).expect(400)
     const dashboard = await ok('GET', '/teacher/dashboard', f.lead, 'object')
@@ -593,11 +637,14 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     const approveResponse = await ok('PATCH', path + '/' + approve.id, f.lead, 'document', { body: approved })
     assert.equal(approveResponse.data.status, approved.status)
     assert.equal(approveResponse.data.note, approved.note)
+    assert.deepEqual(ids((await ok('GET', path, f.lead, 'array')).data), [reject.id])
     const rejected = { status: 'rejected', note: 'Rejected after review' }
     const rejectResponse = await ok('PATCH', path + '/' + reject.id, f.lead, 'document', { body: rejected })
     assert.equal(rejectResponse.data.status, rejected.status)
     assert.equal((await LeaveRequest.findById(reject.id)).note, rejected.note)
+    assert.deepEqual((await ok('GET', path, f.lead, 'array')).data, [])
     await call('PATCH', path + '/' + approve.id, f.lead, rejected).expect(409)
+    await call('PATCH', path + '/' + reject.id, f.lead, approved).expect(409)
     const notifications = await Notification.find({ userId: f.parent.user.id }).sort({ text: 1 })
     assert.deepEqual(notifications.map((row) => [row.text, row.read]), [
       ['Leave request approved', false], ['Leave request rejected', false],

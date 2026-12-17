@@ -95,7 +95,7 @@ async function teacherAcademicScope(teacherId) {
       { _id: { $in: [...allocationsBySection.keys()] } },
     ],
   })
-    .select('classId classTeacherId')
+    .select('name classId classTeacherId')
     .lean()
 
   const classIds = [...new Set(sections.map((section) => String(section.classId)))]
@@ -111,7 +111,7 @@ async function teacherAcademicScope(teacherId) {
     .select('_id')
     .lean()
   const subjects = await Subject.find({ _id: { $in: [...subjectIds] }, ...active })
-    .select('classId')
+    .select('name classId')
     .lean()
   const subjectsById = new Map(
     subjects.map((subject) => [String(subject._id), subject]),
@@ -140,12 +140,21 @@ async function teacherAcademicScope(teacherId) {
     sessionId: session._id,
     classTeacherSectionIds,
     validAllocationsBySection,
+    sections,
+    subjectsById,
   }
 }
 
 async function assignedClasses({ actor }) {
-  const { validAllocationsBySection } = await teacherAcademicScope(actor.id)
-  return [...validAllocationsBySection.values()].flat()
+  const { validAllocationsBySection, sections, subjectsById } = await teacherAcademicScope(actor.id)
+  const sectionsById = new Map(sections.map((section) => [String(section._id), section]))
+  const reference = ({ _id, name, classId }) => ({ _id, name, classId })
+
+  return [...validAllocationsBySection.values()].flat().map((allocation) => ({
+    ...allocation.toJSON(),
+    sectionId: reference(sectionsById.get(String(allocation.sectionId))),
+    subjectId: reference(subjectsById.get(String(allocation.subjectId))),
+  }))
 }
 
 function allocationPairs(validAllocationsBySection) {
@@ -194,14 +203,14 @@ export function findAssignmentSubmissions(assignmentId) {
   return Submission.find({ assignmentId, ...active }).populate('studentId', '_id name')
 }
 
-export async function checkAssignmentMaxMarks(assignment, nextMaxMarks) {
-  if (nextMaxMarks === undefined || nextMaxMarks === assignment.maxMarks) return
+async function checkAssignmentChanges(assignment, changes) {
+  const changesMaxMarks = changes.maxMarks !== undefined && changes.maxMarks !== assignment.maxMarks
+  const isDraft = (changes.status ?? assignment.status) === 'draft'
+  if (!changesMaxMarks && !isDraft) return
+  if (!(await Submission.exists({ assignmentId: assignment._id }))) return
 
-  check(
-    !(await Submission.exists({ assignmentId: assignment._id })),
-    409,
-    'Cannot change maximum marks after submissions exist',
-  )
+  check(!changesMaxMarks, 409, 'Cannot change maximum marks after submissions exist')
+  check(!isDraft, 409, 'Cannot set assignment to draft after submissions exist')
 }
 
 export async function checkSectionStudents(section, studentIds) {
@@ -277,7 +286,7 @@ function registerTeacherWorkWrites(path, Model, createFields, patchFields) {
       check(Object.keys(ctx.body).length, 400, 'Empty edit')
       const { doc, section } = await loadForWrite(ctx)
       const previousStatus = doc.status
-      if (isAssignment) await checkAssignmentMaxMarks(doc, ctx.body.maxMarks)
+      if (isAssignment) await checkAssignmentChanges(doc, ctx.body)
       doc.set(ctx.body)
       await doc.save()
       if (isAssignment) await notifyPublication(doc, section, previousStatus)
@@ -324,7 +333,7 @@ async function classTeacherLeaveScope({ sessionId, classTeacherSectionIds }) {
 
 export async function listTeacherLeaves({ actor }) {
   const filter = await classTeacherLeaveScope(await teacherAcademicScope(actor.id))
-  return filter ? LeaveRequest.find(filter) : []
+  return filter ? LeaveRequest.find({ ...filter, status: 'pending' }) : []
 }
 
 const leaveDecisionFields = { status: z.enum(['approved', 'rejected']), note: text }
