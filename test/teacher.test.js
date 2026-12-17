@@ -1,0 +1,672 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { devNull } from 'node:os'
+import test from 'node:test'
+import jwt from 'jsonwebtoken'
+import mongoose from 'mongoose'
+import request from 'supertest'
+import { startReplica } from './replica.js'
+
+Object.assign(process.env, {
+  DOTENV_PATH: devNull,
+  NODE_ENV: 'test',
+  MONGODB_URI: '',
+  JWT_SECRET: randomBytes(32).toString('hex'),
+  PORTAL: 'http://localhost:5173',
+  SITE: 'http://localhost:3000',
+  RAZORPAY_KEY_ID: '',
+})
+
+const { app } = await import('../src/app.js')
+await import('../src/communication/teacher.js')
+const { contract } = await import('../src/http.js')
+const { connect, env } = await import('../src/config.js')
+const { today } = await import('../src/schema.js')
+const { Audit, Login, ParentLink, User } = await import('../src/identity/models.js')
+const { Assignment, Notification, Resource, Submission } =
+  await import('../src/communication/models.js')
+const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, Section, Subject, Timetable } =
+  await import('../src/academics/models.js')
+const { LeaveRequest } = await import('../src/family/models.js')
+
+const api = request(app)
+const covered = new Set()
+const expectedRoutes = [
+  'GET /teacher/classes',
+  'GET /teacher/dashboard',
+  'GET /teacher/classes/:id/students',
+  'GET /teacher/timetable',
+  'GET /teacher/exams',
+  'GET /teacher/assignments',
+  'POST /teacher/assignments',
+  'GET /teacher/assignments/:id',
+  'PATCH /teacher/assignments/:id',
+  'DELETE /teacher/assignments/:id',
+  'GET /teacher/assignments/:id/submissions',
+  'GET /teacher/resources',
+  'POST /teacher/resources',
+  'GET /teacher/resources/:id',
+  'PATCH /teacher/resources/:id',
+  'DELETE /teacher/resources/:id',
+  'GET /teacher/attendance',
+  'POST /teacher/attendance/bulk',
+  'PATCH /teacher/attendance/:id',
+  'GET /teacher/marks',
+  'POST /teacher/marks/bulk',
+  'PATCH /teacher/marks/:id',
+  'GET /teacher/leaves',
+  'PATCH /teacher/leaves/:id',
+]
+
+function call(method, path, who, body, query) {
+  const req = api[method.toLowerCase()]('/api/v1' + path)
+  if (who) req.auth(who.token, { type: 'bearer' })
+  if (body !== undefined) req.send(body)
+  if (query) req.query(query)
+  return req
+}
+
+function success(response, method, path, shape) {
+  assert.equal(response.status, method === 'POST' ? 201 : 200)
+  assert.equal(response.body.success, true)
+  assert.equal(response.body.message, 'OK')
+  const { data } = response.body
+  if (shape === 'array') {
+    assert.ok(Array.isArray(data))
+  } else {
+    assert.ok(data && typeof data === 'object' && !Array.isArray(data))
+    if (shape === 'document') assert.match(data._id, /^[a-f0-9]{24}$/)
+  }
+  covered.add(method + ' ' + path.replace(/\/[a-f0-9]{24}(?=\/|$)/g, '/:id'))
+  return data
+}
+
+async function ok(method, path, who, shape, { body, query } = {}) {
+  const response = await call(method, path, who, body, query)
+    .expect(method === 'POST' ? 201 : 200)
+  return { data: success(response, method, path, shape), pagination: response.body.pagination }
+}
+
+function shiftDate(value, days) {
+  const date = new Date(value)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+let sequence = 0
+async function account(role, name = role) {
+  sequence += 1
+  const user = await User.create({
+    name, role, email: role + '-' + sequence + '@school.test',
+    passwordHash: 'test-password-hash',
+    ...(role === 'student' ? { code: 'ST-' + sequence, phone: 'test-private-phone' } : {}),
+  })
+  const login = await Login.create({
+    userId: user.id,
+    tokenHash: randomBytes(32).toString('hex'),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  })
+  const token = jwt.sign({ sub: user.id, sid: login.id }, env.JWT_SECRET, {
+    algorithm: 'HS256', expiresIn: '15m',
+  })
+  return { user, token }
+}
+
+async function fixture() {
+  const [admin, lead, teacher, other, student, peer, outsider, inactive, parent] =
+    await Promise.all([
+      account('admin'), account('teacher', 'Class lead'), account('teacher', 'Subject teacher'),
+      account('teacher', 'Other teacher'), account('student', 'Student One'),
+      account('student', 'Student Two'), account('student', 'Outside student'),
+      account('student', 'Archived student'), account('parent'),
+    ])
+  const day = today()
+  const session = await AcademicSession.create({
+    name: 'Current session', startDate: shiftDate(day, -30),
+    endDate: shiftDate(day, 30), isCurrent: true,
+  })
+  const historical = await AcademicSession.create({
+    name: 'Historical session', startDate: shiftDate(day, -100),
+    endDate: shiftDate(day, -31), isCurrent: false,
+  })
+  const [schoolClass, anotherClass] = await Class.create([{ name: 'Grade A' }, { name: 'Grade B' }])
+  const [section, otherSection, emptySection, oldSection] = await Section.create([
+    { name: 'A', classId: schoolClass.id, sessionId: session.id, capacity: 20, classTeacherId: lead.user.id },
+    { name: 'B', classId: schoolClass.id, sessionId: session.id, capacity: 20, classTeacherId: other.user.id },
+    { name: 'C', classId: schoolClass.id, sessionId: session.id, capacity: 20, classTeacherId: other.user.id },
+    { name: 'Old', classId: schoolClass.id, sessionId: historical.id, capacity: 20, classTeacherId: lead.user.id },
+  ])
+  const [subject, otherSubject] = await Subject.create([
+    { classId: schoolClass.id, code: 'MATH', name: 'Mathematics' },
+    { classId: schoolClass.id, code: 'SCI', name: 'Science' },
+  ])
+  const [allocation] = await Allocation.create([
+    { teacherId: teacher.user.id, sectionId: section.id, subjectId: subject.id },
+    { teacherId: teacher.user.id, sectionId: emptySection.id, subjectId: subject.id },
+    { teacherId: teacher.user.id, sectionId: oldSection.id, subjectId: subject.id },
+    { teacherId: other.user.id, sectionId: otherSection.id, subjectId: otherSubject.id },
+  ])
+  const enrollment = (studentId, target, rollNo, archived = false) => ({
+    studentId, sectionId: target.id, sessionId: target.sessionId, rollNo, archived,
+  })
+  const missingId = new mongoose.Types.ObjectId()
+  await Enrollment.create([
+    enrollment(student.user.id, section, '1'),
+    enrollment(peer.user.id, section, '2'),
+    enrollment(outsider.user.id, otherSection, '1'),
+    enrollment(inactive.user.id, section, '3'),
+    enrollment(student.user.id, oldSection, '1'),
+    enrollment(parent.user.id, section, '4'),
+    enrollment(missingId, section, '5'),
+  ])
+  const archived = await account('student', 'Archived enrollment')
+  await Enrollment.create(enrollment(archived.user.id, section, '6', true))
+  await User.updateOne({ _id: inactive.user.id }, { $set: { archived: true } })
+  await ParentLink.create({ parentId: parent.user.id, studentId: student.user.id, relation: 'guardian' })
+  return {
+    admin, lead, teacher, other, student, peer, outsider, inactive, parent, archived, missingId,
+    day, session, schoolClass, anotherClass, section, otherSection, emptySection, oldSection,
+    subject, otherSubject, allocation,
+  }
+}
+
+function work(f) {
+  return { sectionId: f.section.id, subjectId: f.subject.id, title: 'School work', description: 'Instructions' }
+}
+
+function assignment(f, values = {}) {
+  return {
+    ...work(f), teacherId: f.teacher.user.id, maxMarks: 100,
+    dueDate: shiftDate(f.day, 1), status: 'draft', ...values,
+  }
+}
+
+function exam(f, values = {}) {
+  return Exam.create({
+    sectionId: f.section.id, subjectId: f.subject.id, name: 'Assessment', date: f.day,
+    maxMarks: 100, published: false, ...values,
+  })
+}
+
+function leave(f, studentId, values = {}) {
+  return LeaveRequest.create({
+    studentId, parentId: f.parent.user.id, sectionId: f.section.id,
+    fromDate: f.day, toDate: f.day, reason: 'Appointment', status: 'pending', ...values,
+  })
+}
+
+function ids(rows) {
+  return rows.map((row) => row._id).sort()
+}
+
+test('teacher workflows on a disposable replica set', { timeout: 180000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
+  assert.equal(mongoose.connection.readyState, 0)
+  env.MONGODB_URI = uri
+  await connect()
+  assert.equal(mongoose.connection.name, 'schoolhub_test')
+
+  const teacherRoutes = contract.filter(({ path }) => path.startsWith('/teacher/'))
+  assert.deepEqual(teacherRoutes.map(({ method, path }) => method + ' ' + path).sort(), [...expectedRoutes].sort())
+  assert.ok(teacherRoutes.every(({ access }) => access === 'teacher'))
+
+  async function scenario(name, run) {
+    await t.test(name, async (subtest) => {
+      for (const Model of Object.values(mongoose.models)) await Model.deleteMany({})
+      await run(await fixture(), subtest)
+    })
+  }
+
+  await scenario('overview, roster and academic reads enforce current subject scope', async (f) => {
+    await call('GET', '/teacher/classes').expect(401)
+    await call('GET', '/teacher/classes', f.student).expect(403)
+    await call('GET', '/teacher/classes', f.teacher, undefined, { extra: 1 }).expect(400)
+    const { data: classes } = await ok('GET', '/teacher/classes', f.teacher, 'array')
+    assert.equal(classes.length, 2)
+    assert.ok(classes.every((row) => row.teacherId === f.teacher.user.id && row.subjectId === f.subject.id))
+    assert.deepEqual(classes.map((row) => row.sectionId).sort(), [f.section.id, f.emptySection.id].sort())
+
+    const rosterPath = '/teacher/classes/' + f.schoolClass.id + '/students'
+    const query = { sectionId: f.section.id, subjectId: f.subject.id }
+    const { data: roster } = await ok('GET', rosterPath, f.teacher, 'array', { query })
+    assert.deepEqual(roster.map((row) => row.studentId._id).sort(), [f.student.user.id, f.peer.user.id].sort())
+    for (const row of roster) {
+      assert.equal(row.sectionId, f.section.id)
+      assert.equal(row.sessionId, f.session.id)
+      assert.deepEqual(Object.keys(row.studentId).sort(), ['_id', 'code', 'name'])
+    }
+    const empty = await ok('GET', rosterPath, f.teacher, 'array', { query: { ...query, sectionId: f.emptySection.id } })
+    assert.deepEqual(empty.data, [])
+    await call('GET', rosterPath, f.lead, undefined, query).expect(403)
+    await call('GET', rosterPath, f.teacher, undefined, { ...query, subjectId: f.otherSubject.id }).expect(403)
+    await call('GET', rosterPath, f.teacher, undefined, { ...query, sectionId: f.oldSection.id }).expect(409)
+    await call('GET', rosterPath, f.teacher, undefined, { ...query, subjectId: 'invalid' }).expect(400)
+    await call('GET', '/teacher/classes/invalid/students', f.teacher, undefined, query).expect(400)
+    await call('GET', '/teacher/classes/' + f.anotherClass.id + '/students', f.teacher, undefined, query).expect(400)
+
+    const currentTimetable = await Timetable.create({
+      ...query, sessionId: f.session.id, teacherId: f.teacher.user.id, day: 1, period: 1, room: 'Lab',
+    })
+    await Timetable.create({
+      ...query, sectionId: f.oldSection.id, sessionId: f.oldSection.sessionId,
+      teacherId: f.teacher.user.id, day: 1, period: 1, room: 'Old room',
+    })
+    await Timetable.create({
+      ...query, sectionId: f.otherSection.id, subjectId: f.otherSubject.id,
+      sessionId: f.session.id, teacherId: f.other.user.id, day: 1, period: 1, room: 'Other room',
+    })
+    const currentExam = await exam(f)
+    await exam(f, { name: 'Unallocated', subjectId: f.otherSubject.id })
+    await exam(f, { sectionId: f.oldSection.id, name: 'Historical' })
+    assert.deepEqual(ids((await ok('GET', '/teacher/timetable', f.teacher, 'array')).data), [currentTimetable.id])
+    assert.deepEqual(ids((await ok('GET', '/teacher/exams', f.teacher, 'array')).data), [currentExam.id])
+
+    await Assignment.create(assignment(f))
+    await Assignment.create(assignment(f, { sectionId: f.oldSection.id, title: 'Historical assignment' }))
+    await Assignment.create(assignment(f, { archived: true }))
+    await Assignment.create(assignment(f, { teacherId: f.lead.user.id }))
+    assert.deepEqual((await ok('GET', '/teacher/dashboard', f.teacher, 'object')).data, {
+      allocations: 2, pendingLeaves: 0, assignments: 2,
+    })
+
+    await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
+    await call('GET', rosterPath, f.teacher, undefined, query).expect(403)
+    const after = await ok('GET', '/teacher/classes', f.teacher, 'array')
+    assert.deepEqual(after.data.map((row) => row.sectionId), [f.emptySection.id])
+  })
+
+  await scenario('assignment CRUD, submission privacy, indexes and publication notifications', async (f) => {
+    const path = '/teacher/assignments'
+    const body = { ...work(f), maxMarks: 100, dueDate: shiftDate(f.day, 1), status: 'draft' }
+    const { data: draft } = await ok('POST', path, f.teacher, 'document', { body })
+    assert.equal(draft.status, 'draft')
+    assert.equal(draft.teacherId, f.teacher.user.id)
+    assert.equal(await Notification.countDocuments(), 0)
+    const draftPath = path + '/' + draft._id
+    const { data: published } = await ok('POST', path, f.teacher, 'document', {
+      body: { ...body, title: 'Published directly', status: 'published' },
+    })
+    assert.equal(published.status, 'published')
+    const recipientIds = [f.student.user.id, f.peer.user.id].sort()
+    const notifications = async (title) => (
+      await Notification.find({ text: 'Assignment published: ' + title })
+    ).map((row) => String(row.userId)).sort()
+    assert.deepEqual(await notifications(published.title), recipientIds)
+    const transition = await ok('PATCH', draftPath, f.teacher, 'document', { body: { status: 'published' } })
+    assert.equal(transition.data.status, 'published')
+    assert.deepEqual(await notifications(draft.title), recipientIds)
+    await ok('PATCH', draftPath, f.teacher, 'document', { body: { title: 'Ordinary edit' } })
+    assert.equal(await Notification.countDocuments(), 4)
+    const detail = await ok('GET', draftPath, f.teacher, 'document')
+    assert.equal(detail.data.title, 'Ordinary edit')
+    await call('GET', draftPath, f.other).expect(404)
+    await call('PATCH', draftPath, f.other, { title: 'Wrong owner' }).expect(403)
+    await call('DELETE', draftPath, f.other, { reason: 'Wrong owner' }).expect(403)
+    await call('POST', path, f.lead, body).expect(403)
+    await call('POST', path, f.teacher, { ...body, subjectId: f.otherSubject.id }).expect(403)
+    await call('POST', path, f.teacher, { ...body, sectionId: f.oldSection.id }).expect(409)
+    for (const bad of [{ maxMarks: 0 }, { maxMarks: 1.5 }, { maxMarks: 100000001 }, { dueDate: '2026-02-30' },
+      { dueDate: 'not-a-date' }, { teacherId: f.other.user.id }, { extra: true }]) {
+      await call('POST', path, f.teacher, { ...body, ...bad }).expect(400)
+    }
+    for (const bad of [{}, { sectionId: f.otherSection.id }, { subjectId: f.otherSubject.id }, { teacherId: f.other.user.id }]) {
+      await call('PATCH', draftPath, f.teacher, bad).expect(400)
+    }
+
+    const visible = await Submission.create({
+      assignmentId: draft._id, studentId: f.student.user.id, text: 'Answer', isLate: false,
+    })
+    await Submission.create({
+      assignmentId: draft._id, studentId: f.peer.user.id, text: 'Archived answer', isLate: false, archived: true,
+    })
+    const submissions = await ok('GET', draftPath + '/submissions', f.teacher, 'array')
+    assert.deepEqual(ids(submissions.data), [visible.id])
+    assert.deepEqual(submissions.data[0].studentId, { _id: f.student.user.id, name: f.student.user.name })
+    await call('GET', draftPath + '/submissions', f.other).expect(403)
+    await call('PATCH', draftPath, f.teacher, { maxMarks: 90 }).expect(409)
+    assert.equal((await Assignment.findById(draft._id)).maxMarks, 100)
+
+    // Set distinct timestamps so pagination tests ordering independently of timing.
+    await Assignment.updateOne({ _id: draft._id }, { $set: { createdAt: new Date(0) } }, {
+      timestamps: false, overwriteImmutable: true,
+    })
+    const listed = await ok('GET', path, f.teacher, 'array', { query: { page: 1, limit: 1 } })
+    assert.deepEqual(ids(listed.data), [published._id])
+    assert.deepEqual(listed.pagination, { page: 1, limit: 1, total: 2, totalPages: 2 })
+    const second = await ok('GET', path, f.teacher, 'array', { query: { page: 2, limit: 1 } })
+    assert.deepEqual(ids(second.data), [draft._id])
+    const archived = await ok('DELETE', draftPath, f.teacher, 'document', { body: { reason: 'Replaced' } })
+    assert.equal(archived.data.archived, true)
+    assert.equal((await Assignment.findById(draft._id)).archiveReason, 'Replaced')
+    await call('GET', draftPath, f.teacher).expect(404)
+    await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
+    await call('GET', path + '/' + published._id, f.teacher).expect(404)
+    await call('PATCH', path + '/' + published._id, f.teacher, { title: 'Revoked' }).expect(403)
+    await call('GET', path + '/' + published._id + '/submissions', f.teacher).expect(403)
+  })
+
+  await scenario('resource CRUD preserves scope and accepts optional HTTPS URLs', async (f) => {
+    const path = '/teacher/resources'
+    const body = work(f)
+    const { data: plain } = await ok('POST', path, f.teacher, 'document', { body })
+    assert.equal(plain.teacherId, f.teacher.user.id)
+    assert.ok(!('url' in plain))
+    const url = 'https://school.test/lesson'
+    const { data: linked } = await ok('POST', path, f.teacher, 'document', { body: { ...body, url } })
+    assert.equal(linked.url, url)
+    const key = path + '/' + plain._id
+    const updated = await ok('PATCH', key, f.teacher, 'document', { body: { title: 'Updated resource', url } })
+    assert.equal(updated.data.url, url)
+    assert.equal((await ok('GET', key, f.teacher, 'document')).data.title, 'Updated resource')
+    const paged = await ok('GET', path, f.teacher, 'array', { query: { limit: 1, page: 2 } })
+    assert.equal(paged.data.length, 1)
+    assert.deepEqual(paged.pagination, { page: 2, limit: 1, total: 2, totalPages: 2 })
+    for (const invalid of ['http://school.test/lesson', 'not a URL']) {
+      await call('POST', path, f.teacher, { ...body, url: invalid }).expect(400)
+      await call('PATCH', key, f.teacher, { url: invalid }).expect(400)
+    }
+    await call('GET', key, f.other).expect(404)
+    await call('PATCH', key, f.other, { title: 'Wrong owner' }).expect(403)
+    await call('POST', path, f.lead, body).expect(403)
+    await call('POST', path, f.teacher, { ...body, subjectId: f.otherSubject.id }).expect(403)
+    for (const bad of [{ sectionId: f.otherSection.id }, { subjectId: f.otherSubject.id }, { teacherId: f.other.user.id }]) {
+      await call('PATCH', key, f.teacher, bad).expect(400)
+    }
+    await call('DELETE', key, f.teacher, {}).expect(400)
+    const archived = await ok('DELETE', key, f.teacher, 'document', { body: { reason: 'Superseded' } })
+    assert.equal(archived.data.archived, true)
+    assert.equal((await Resource.findById(plain._id)).archiveReason, 'Superseded')
+    await call('GET', key, f.teacher).expect(404)
+    await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
+    await call('GET', path + '/' + linked._id, f.teacher).expect(404)
+    await call('DELETE', path + '/' + linked._id, f.teacher, { reason: 'Revoked' }).expect(403)
+  })
+
+  await scenario('attendance validates the full roster and preserves correction history', async (f) => {
+    const path = '/teacher/attendance'
+    const bulk = path + '/bulk'
+    const entry = (who, status = 'present') => ({ studentId: who.user.id, status })
+    const daily = {
+      sectionId: f.section.id, date: f.day, period: 0, entries: [entry(f.student)],
+    }
+    const subject = { ...daily, subjectId: f.subject.id, period: 1 }
+    const wrongStudent = { ...daily, entries: [entry(f.student), entry(f.outsider)] }
+    const inactiveStudent = { ...daily, entries: [entry(f.student), entry(f.inactive)] }
+    for (const bad of [
+      { ...daily, subjectId: f.subject.id },
+      { ...daily, period: 1 },
+      { ...daily, period: 9 },
+      { ...daily, date: shiftDate(f.day, 1) },
+      { ...daily, date: shiftDate(f.day, -31) },
+      { ...daily, entries: [entry(f.student), entry(f.student)] },
+      { ...daily, entries: [] },
+      { ...daily, entries: Array.from({ length: 101 }, () => entry(f.student)) },
+      { ...daily, entries: [entry(f.archived)] },
+      { ...daily, entries: [entry(f.student, 'unknown')] },
+      { ...daily, entries: [{ ...entry(f.student), sectionId: f.otherSection.id }] },
+      wrongStudent,
+      inactiveStudent,
+    ]) {
+      await call('POST', bulk, f.lead, bad).expect(400)
+      assert.equal(await Attendance.countDocuments(), 0)
+    }
+    await call('POST', bulk, f.teacher, daily).expect(403)
+    await call('POST', bulk, f.lead, subject).expect(403)
+    await call('POST', bulk, f.teacher, { ...subject, subjectId: f.otherSubject.id }).expect(403)
+    await call('POST', bulk, f.teacher, { ...subject, sectionId: f.oldSection.id }).expect(409)
+    const dayRows = await ok('POST', bulk, f.lead, 'array', { body: daily })
+    assert.equal(dayRows.data.length, 1)
+    assert.equal(dayRows.data[0].period, 0)
+    assert.equal(dayRows.data[0].markedBy, f.lead.user.id)
+    assert.ok(!('subjectId' in dayRows.data[0]))
+    const subjectRows = await ok('POST', bulk, f.teacher, 'array', { body: subject })
+    const row = subjectRows.data[0]
+    assert.equal(subjectRows.data.length, 1)
+    assert.equal(row.subjectId, f.subject.id)
+    assert.equal(row.markedBy, f.teacher.user.id)
+    const listed = await ok('GET', path, f.teacher, 'array')
+    assert.deepEqual(ids(listed.data), [row._id])
+    await call('POST', bulk, f.teacher, {
+      ...subject, entries: [entry(f.peer), entry(f.student)],
+    }).expect(409)
+    assert.equal(await Attendance.countDocuments(), 2)
+    assert.equal(await Attendance.countDocuments({ studentId: f.peer.user.id }), 0)
+
+    const key = path + '/' + row._id
+    const reason = 'Student arrived after roll call'
+    await call('PATCH', key, f.lead, { status: 'late', reason }).expect(403)
+    const correction = await ok('PATCH', key, f.teacher, 'document', { body: { status: 'late', reason } })
+    assert.equal(correction.data.status, 'late')
+    assert.equal((await Attendance.findById(row._id)).status, 'late')
+    const audit = await Audit.find({ target: row._id, action: 'PATCH /teacher/attendance/:id' })
+    assert.equal(audit.length, 1)
+    assert.equal(String(audit[0].actorId), f.teacher.user.id)
+    assert.equal(audit[0].reason, reason)
+    assert.deepEqual(JSON.parse(audit[0].before), { status: 'present' })
+    await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
+    await call('PATCH', key, f.teacher, { status: 'absent', reason }).expect(403)
+    assert.deepEqual((await ok('GET', path, f.teacher, 'array')).data, [])
+  })
+
+  await scenario('marks validate bounds and ownership and use the persisted exam version', async (f) => {
+    const path = '/teacher/marks'
+    const bulk = path + '/bulk'
+    const paper = await exam(f)
+    const published = await exam(f, { name: 'Published paper', published: true })
+    const inaccessible = await exam(f, { name: 'Unallocated paper', subjectId: f.otherSubject.id })
+    const entry = (who, marksObtained = 100, isAbsent = false) => ({
+      studentId: who.user.id, marksObtained, isAbsent,
+    })
+    const body = { examId: paper.id, entries: [entry(f.student)] }
+    for (const entries of [
+      [entry(f.student, -1)], [entry(f.student, 1.5)], [entry(f.student, 101)],
+      [entry(f.student, 1, true)], [entry(f.student), entry(f.student)],
+      [entry(f.student), entry(f.peer, 101)], [entry(f.student), entry(f.outsider)],
+      [entry(f.inactive)], [], Array.from({ length: 101 }, () => entry(f.student)),
+    ]) {
+      await call('POST', bulk, f.teacher, { ...body, entries }).expect(400)
+      assert.equal(await Mark.countDocuments(), 0)
+    }
+    await call('POST', bulk, f.teacher, { ...body, examId: published.id }).expect(409)
+    await call('POST', bulk, f.teacher, { ...body, examId: inaccessible.id }).expect(403)
+    await call('POST', bulk, f.lead, body).expect(403)
+    assert.equal((await Exam.findById(paper.id)).__v, paper.__v)
+    const created = await ok('POST', bulk, f.teacher, 'array', { body })
+    assert.equal(created.data.length, 1)
+    const row = created.data[0]
+    assert.equal(row.examId, paper.id)
+    assert.equal(row.marksObtained, paper.maxMarks)
+    assert.equal(row.enteredBy, f.teacher.user.id)
+    assert.equal((await Exam.findById(paper.id)).__v, paper.__v + 1)
+    await call('POST', bulk, f.teacher, { ...body, entries: [entry(f.peer), entry(f.student)] }).expect(409)
+    assert.equal(await Mark.countDocuments(), 1)
+    assert.equal(await Mark.countDocuments({ studentId: f.peer.user.id }), 0)
+    assert.equal((await Exam.findById(paper.id)).__v, paper.__v + 1)
+
+    const listed = await ok('GET', path, f.teacher, 'array')
+    assert.deepEqual(ids(listed.data), [row._id])
+    const key = path + '/' + row._id
+    const correction = { marksObtained: 0, isAbsent: true, reason: 'Absence confirmed' }
+    await call('PATCH', key, f.other, correction).expect(403)
+    const corrected = await ok('PATCH', key, f.teacher, 'document', { body: correction })
+    assert.equal(corrected.data.marksObtained, 0)
+    assert.equal(corrected.data.isAbsent, true)
+    const stored = await Mark.findById(row._id)
+    assert.equal(stored.marksObtained, 0)
+    assert.equal(stored.isAbsent, true)
+    assert.equal((await Exam.findById(paper.id)).__v, paper.__v + 2)
+    const audits = await Audit.find({ target: row._id, action: 'PATCH /teacher/marks/:id' })
+    assert.equal(audits.length, 1)
+    assert.equal(String(audits[0].actorId), f.teacher.user.id)
+    assert.equal(audits[0].reason, correction.reason)
+    assert.deepEqual(JSON.parse(audits[0].before), { marksObtained: 100, isAbsent: false })
+    // Publication is a fixture state here. No publication HTTP route exists.
+    await Exam.updateOne({ _id: paper.id }, { $set: { published: true }, $inc: { __v: 1 } })
+    await call('PATCH', key, f.teacher, correction).expect(409)
+    await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
+    assert.deepEqual((await ok('GET', path, f.teacher, 'array')).data, [])
+  })
+
+  await scenario('first mark creation retries after a concurrent admin exam edit', async (f, subtest) => {
+    const paper = await exam(f)
+    const originalUpdate = Exam.updateOne
+    let arrive
+    let release
+    let lockCalls = 0
+    const atLock = new Promise((resolve) => { arrive = resolve })
+    const canLock = new Promise((resolve) => { release = resolve })
+    subtest.mock.method(Exam, 'updateOne', async function (filter, update, options) {
+      if (String(filter._id) === paper.id && update.$inc?.__v === 1) {
+        lockCalls += 1
+        if (lockCalls === 1) {
+          assert.equal(filter.__v, paper.__v)
+          assert.equal(filter.published, false)
+          arrive()
+          await canLock
+        }
+      }
+      return originalUpdate.call(this, filter, update, options)
+    })
+    const firstMark = call('POST', '/teacher/marks/bulk', f.teacher, {
+      examId: paper.id,
+      entries: [{ studentId: f.student.user.id, marksObtained: 80, isAbsent: false }],
+    }).then((response) => response)
+    try {
+      await Promise.race([
+        atLock,
+        firstMark.then((response) => assert.fail('Marks request finished before locking: ' + response.status)),
+      ])
+      const edit = await call('PATCH', '/admin/exams/' + paper.id, f.admin, { maxMarks: 50 }).expect(200)
+      assert.equal(edit.body.data.maxMarks, 50)
+      assert.equal((await Exam.findById(paper.id)).__v, paper.__v + 1)
+    } finally {
+      release()
+      await firstMark
+    }
+    const rejected = await firstMark
+    assert.equal(rejected.status, 400)
+    assert.equal(rejected.body.message, 'Invalid exam marks')
+    assert.equal(await Mark.countDocuments({ examId: paper.id }), 0)
+    assert.equal(await Audit.countDocuments({ target: paper.id, action: 'POST /teacher/marks/bulk' }), 0)
+    const stored = await Exam.findById(paper.id)
+    assert.equal(stored.maxMarks, 50)
+    assert.equal(stored.__v, paper.__v + 1)
+
+    // Reverse the ordering: committed first marks now prevent an admin edit.
+    await ok('POST', '/teacher/marks/bulk', f.teacher, 'array', {
+      body: { examId: paper.id, entries: [{ studentId: f.student.user.id, marksObtained: 50, isAbsent: false }] },
+    })
+    await call('PATCH', '/admin/exams/' + paper.id, f.admin, { maxMarks: 49 }).expect(409)
+    assert.equal((await Exam.findById(paper.id)).__v, paper.__v + 2)
+    assert.equal((await Mark.findOne({ examId: paper.id })).marksObtained, 50)
+  })
+
+  await scenario('leave listing, dashboard and decisions use active student accounts', async (f) => {
+    const path = '/teacher/leaves'
+    const [approve, reject] = await Promise.all([
+      leave(f, f.student.user.id, { note: 'Awaiting review' }),
+      leave(f, f.peer.user.id),
+    ])
+    const excluded = await Promise.all([
+      leave(f, f.inactive.user.id),
+      leave(f, f.parent.user.id),
+      leave(f, f.missingId),
+      leave(f, f.archived.user.id),
+      leave(f, f.outsider.user.id),
+      leave(f, f.student.user.id, { sectionId: f.oldSection.id }),
+      leave(f, f.student.user.id, { archived: true }),
+    ])
+    const listed = await ok('GET', path, f.lead, 'array')
+    assert.deepEqual(ids(listed.data), [approve.id, reject.id].sort())
+    assert.ok(listed.data.every((row) => row.status === 'pending' && row.sectionId === f.section.id))
+    assert.deepEqual((await ok('GET', path, f.teacher, 'array')).data, [])
+    await call('GET', path, f.lead, undefined, { page: 1 }).expect(400)
+    const dashboard = await ok('GET', '/teacher/dashboard', f.lead, 'object')
+    assert.deepEqual(dashboard.data, { allocations: 0, pendingLeaves: 2, assignments: 0 })
+    const approved = { status: 'approved', note: 'Approved after review' }
+    await call('PATCH', path + '/' + approve.id, f.teacher, approved).expect(404)
+    for (const record of excluded) await call('PATCH', path + '/' + record.id, f.lead, approved).expect(404)
+    await call('PATCH', path + '/' + approve.id, f.lead, { status: 'approved' }).expect(400)
+    await call('PATCH', path + '/' + approve.id, f.lead, { status: 'pending', note: 'Wrong state' }).expect(400)
+    const approveResponse = await ok('PATCH', path + '/' + approve.id, f.lead, 'document', { body: approved })
+    assert.equal(approveResponse.data.status, approved.status)
+    assert.equal(approveResponse.data.note, approved.note)
+    const rejected = { status: 'rejected', note: 'Rejected after review' }
+    const rejectResponse = await ok('PATCH', path + '/' + reject.id, f.lead, 'document', { body: rejected })
+    assert.equal(rejectResponse.data.status, rejected.status)
+    assert.equal((await LeaveRequest.findById(reject.id)).note, rejected.note)
+    await call('PATCH', path + '/' + approve.id, f.lead, rejected).expect(409)
+    const notifications = await Notification.find({ userId: f.parent.user.id }).sort({ text: 1 })
+    assert.deepEqual(notifications.map((row) => [row.text, row.read]), [
+      ['Leave request approved', false], ['Leave request rejected', false],
+    ])
+    assert.equal(await Notification.countDocuments(), 2)
+    const audits = await Audit.find({ target: approve.id, action: 'PATCH /teacher/leaves/:id' })
+    assert.equal(audits.length, 1)
+    assert.equal(String(audits[0].actorId), f.lead.user.id)
+    assert.equal(audits[0].reason, approved.note)
+    assert.deepEqual(JSON.parse(audits[0].before), { status: 'pending', note: 'Awaiting review' })
+    assert.equal((await ok('GET', '/teacher/dashboard', f.lead, 'object')).data.pendingLeaves, 0)
+  })
+
+  await scenario('competing leave decisions persist a single update, notification and audit', async (f) => {
+    const pending = await leave(f, f.student.user.id)
+    const key = '/teacher/leaves/' + pending.id
+    const responses = await Promise.all([
+      call('PATCH', key, f.lead, { status: 'approved', note: 'Approve' }),
+      call('PATCH', key, f.lead, { status: 'rejected', note: 'Reject' }),
+    ])
+    responses.sort((a, b) => a.status - b.status)
+    assert.deepEqual(responses.map((response) => response.status), [200, 409])
+    const winner = success(responses[0], 'PATCH', key, 'document')
+    const stored = await LeaveRequest.findById(pending.id)
+    assert.equal(stored.status, winner.status)
+    assert.equal(stored.note, winner.note)
+    assert.equal(stored.__v, pending.__v + 1)
+    const notifications = await Notification.find()
+    assert.equal(notifications.length, 1)
+    assert.equal(String(notifications[0].userId), f.parent.user.id)
+    assert.equal(notifications[0].text, 'Leave request ' + winner.status)
+    const audits = await Audit.find({ target: pending.id, action: 'PATCH /teacher/leaves/:id' })
+    assert.equal(audits.length, 1)
+    assert.equal(audits[0].reason, winner.note)
+  })
+
+  await scenario('an induced audit failure rolls back leave and publication writes', async (f, subtest) => {
+    const pending = await leave(f, f.student.user.id)
+    const draft = await Assignment.create(assignment(f))
+    const originalCreate = Audit.create
+    const failures = new Set([
+      'PATCH /teacher/leaves/:id', 'PATCH /teacher/assignments/:id',
+    ])
+    let injected = 0
+    subtest.mock.method(Audit, 'create', async function (entry, ...args) {
+      if (failures.has(entry?.action)) {
+        // Observe each related notification inside the route's transaction before failing.
+        const expected = entry.action.includes('/leaves/') ? 1 : 2
+        assert.equal(await Notification.countDocuments(), expected)
+        injected += 1
+        throw new Error('Injected teacher audit failure')
+      }
+      return originalCreate.call(this, entry, ...args)
+    })
+    await call('PATCH', '/teacher/leaves/' + pending.id, f.lead, {
+      status: 'approved', note: 'Rollback test',
+    }).expect(500)
+    await call('PATCH', '/teacher/assignments/' + draft.id, f.teacher, { status: 'published' }).expect(500)
+    assert.equal(injected, 2)
+    const storedLeave = await LeaveRequest.findById(pending.id)
+    assert.equal(storedLeave.status, 'pending')
+    assert.equal(storedLeave.note, undefined)
+    assert.equal(storedLeave.__v, pending.__v)
+    const storedAssignment = await Assignment.findById(draft.id)
+    assert.equal(storedAssignment.status, 'draft')
+    assert.equal(storedAssignment.__v, draft.__v)
+    assert.equal(await Notification.countDocuments(), 0)
+    assert.equal(await Audit.countDocuments(), 0)
+  })
+
+  assert.deepEqual([...covered].sort(), [...expectedRoutes].sort())
+})
