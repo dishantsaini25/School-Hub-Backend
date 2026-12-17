@@ -299,36 +299,24 @@ crud(
 )
 
 export const reads = Object.freeze({
-  dashboard: 'dashboard',
-  attendance: 'attendance',
-  results: 'results',
-  assignments: 'assignments',
-  profile: 'profile',
-  teachers: 'teachers',
-  timetable: 'timetable',
-  exams: 'exams',
-  resources: 'resources',
+  dashboard: 'StudentDashboard',
+  attendance: 'AttendanceSummary',
+  results: 'StudentResults[]',
+  assignments: 'StudentAssignments[]',
+  profile: 'StudentProfile',
+  teachers: 'TeacherAllocations[]',
+  timetable: 'Timetable[]',
+  exams: 'Exam[]',
+  resources: 'Resource[]',
 })
 
 const readQuery = { sessionId: id.optional() }
 
 async function studentRead({ actor, query }, kind) {
-  return academicView(actor.id, reads[kind], query)
+  return academicView(actor.id, kind, query)
 }
 
-const studentRoutes = [
-  ['dashboard', 'StudentDashboard'],
-  ['attendance', 'AttendanceSummary'],
-  ['results', 'StudentResults[]'],
-  ['assignments', 'StudentAssignments[]'],
-  ['profile', 'StudentProfile'],
-  ['teachers', 'TeacherAllocations[]'],
-  ['timetable', 'Timetable[]'],
-  ['exams', 'Exam[]'],
-  ['resources', 'Resource[]'],
-]
-
-for (const [kind, output] of studentRoutes) {
+for (const [kind, output] of Object.entries(reads)) {
   route(
     'GET',
     '/student/' + kind,

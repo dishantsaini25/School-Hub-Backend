@@ -123,17 +123,17 @@ async function attendanceRead(studentId, context) {
   const filter = {
     studentId,
     sectionId: context.section._id,
-    period: 0,
     ...active,
   }
-  const records = await Attendance.find(filter).sort({ date: 1, _id: 1 })
-  const attended = records.filter((record) =>
+  const records = await Attendance.find(filter).sort({ date: 1, period: 1, _id: 1 })
+  const dailyRecords = records.filter((record) => record.period === 0)
+  const attended = dailyRecords.filter((record) =>
     ['present', 'late'].includes(record.status),
   ).length
   return {
-    days: records.length,
-    percentage: records.length
-      ? Math.round((attended / records.length) * 10000) / 100
+    days: dailyRecords.length,
+    percentage: dailyRecords.length
+      ? Math.round((attended / dailyRecords.length) * 10000) / 100
       : null,
     records,
   }
@@ -162,8 +162,8 @@ async function resultsRead(studentId, context) {
     return [
       {
         examId: exam.id,
-        examName: exam.name,
-        subjectName: exam.subjectId?.name,
+        name: exam.name,
+        subject: exam.subjectId?.name,
         date: exam.date,
         marksObtained: mark.marksObtained,
         maxMarks: exam.maxMarks,
@@ -237,11 +237,11 @@ async function monthlyAttendanceRead(studentId, context) {
 }
 
 async function progressRead(studentId, context) {
-  const [results, monthlyAttendance] = await Promise.all([
+  const [results, monthly] = await Promise.all([
     resultsRead(studentId, context),
     monthlyAttendanceRead(studentId, context),
   ])
-  return { results, monthlyAttendance }
+  return { results, monthly }
 }
 
 export async function view(studentId, kind, query = {}) {

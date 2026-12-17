@@ -47,4 +47,5 @@ attendance summary has zero days and a null percentage. Result grades are A+
 (90%+), A (80-89.99%), B (60-79.99%), C (40-59.99%), and F (below 40%);
 absences use `isAbsent` and do not have a separate grade. Parent progress is
 available through the shared academic view and contains `results` and
-`monthlyAttendance`; it is not exposed as a student `/progress` endpoint.
+`monthly`; it is not exposed as a student `/progress` endpoint. The monthly
+items contain the month, daily attendance count, and attendance percentage.

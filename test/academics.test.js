@@ -35,6 +35,7 @@ const {
   Timetable,
   states,
 } = await import('../src/academics/models.js')
+const { LeaveRequest } = await import('../src/family/models.js')
 const { reads } = await import('../src/academics/routes.js')
 const { allowed, parentView, seat } = await import('../src/academics/service.js')
 
@@ -197,6 +198,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(mongoose.model('Assignment'), Assignment)
     assert.equal(mongoose.model('Resource'), Resource)
     assert.equal(mongoose.model('Submission'), Submission)
+    assert.equal(mongoose.model('LeaveRequest'), LeaveRequest)
     assert.equal(Attendance.schema.path('enrollmentId'), undefined)
     assert.equal(Attendance.schema.path('isPublished'), undefined)
     assert.equal(Timetable.schema.path('dayOfWeek'), undefined)
@@ -215,9 +217,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.ok(
       activeUniqueKeys(Timetable).includes('sessionId teacherId day period'),
     )
-    assert.ok(
-      activeUniqueKeys(Timetable).includes('sessionId sectionId day period'),
-    )
+    assert.ok(activeUniqueKeys(Timetable).includes('sectionId day period'))
     assert.ok(activeUniqueKeys(Mark).includes('examId studentId'))
   })
 
@@ -233,7 +233,24 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'exams',
       'resources',
     ])
-    assert.ok(Object.values(reads).every((value) => typeof value === 'string'))
+    assert.deepEqual(reads, {
+      dashboard: 'StudentDashboard',
+      attendance: 'AttendanceSummary',
+      results: 'StudentResults[]',
+      assignments: 'StudentAssignments[]',
+      profile: 'StudentProfile',
+      teachers: 'TeacherAllocations[]',
+      timetable: 'Timetable[]',
+      exams: 'Exam[]',
+      resources: 'Resource[]',
+    })
+    for (const [kind, output] of Object.entries(reads)) {
+      assert.equal(
+        contract.find(({ method, path }) => method === 'GET' && path === `/student/${kind}`)
+          ?.output,
+        output,
+      )
+    }
   })
 
   await t.test('route inventory exposes 20 admin CRUD and 9 student reads', async () => {
@@ -909,13 +926,21 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(attendance.body.data.percentage, 100)
     assert.deepEqual(
       attendance.body.data.records.map((record) => record.date),
-      ['2026-11-30', '2026-12-15', '2026-12-16'],
+      [
+        '2026-11-30',
+        '2026-12-15',
+        '2026-12-16',
+        '2026-12-16',
+      ],
     )
-    assert.ok(attendance.body.data.records.every((record) => record.period === 0))
+    assert.deepEqual(
+      attendance.body.data.records.map((record) => record.period),
+      [0, 0, 0, 1],
+    )
 
     const results = await getStudent('results').expect(200)
     assert.deepEqual(
-      results.body.data.map((result) => result.examName),
+      results.body.data.map((result) => result.name),
       [
         'Published paper',
         'Absent paper',
@@ -937,13 +962,13 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.deepEqual(Object.keys(results.body.data[0]).sort(), [
       'date',
       'examId',
-      'examName',
       'grade',
       'isAbsent',
       'marksObtained',
       'maxMarks',
+      'name',
       'percentage',
-      'subjectName',
+      'subject',
     ])
     assert.deepEqual(
       results.body.data.slice(2).map((result) => result.percentage),
@@ -1003,7 +1028,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(dashboard.body.data.section, 'A')
     assert.equal(typeof dashboard.body.data.section, 'string')
     assert.equal(dashboard.body.data.attendancePercent, 100)
-    assert.equal(dashboard.body.data.latestResult.examName, '39.99 percent')
+    assert.equal(dashboard.body.data.latestResult.name, '39.99 percent')
     assert.ok(!('exam' in dashboard.body.data.latestResult))
     assert.equal(dashboard.body.data.assignments, 2)
     assert.equal(typeof dashboard.body.data.assignments, 'number')
@@ -1018,13 +1043,13 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.deepEqual(Object.keys(dashboard.body.data.latestResult).sort(), [
       'date',
       'examId',
-      'examName',
       'grade',
       'isAbsent',
       'marksObtained',
       'maxMarks',
+      'name',
       'percentage',
-      'subjectName',
+      'subject',
     ])
     const teachers = await getStudent('teachers').expect(200)
     assert.equal(teachers.body.data[0].teacherId.name, 'Math teacher')
@@ -1053,22 +1078,22 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       { sessionId },
     )
     assert.deepEqual(Object.keys(parentProgress).sort(), [
-      'monthlyAttendance',
+      'monthly',
       'results',
     ])
     assert.equal(parentProgress.results.length, 9)
     assert.deepEqual(Object.keys(parentProgress.results[0]).sort(), [
       'date',
       'examId',
-      'examName',
       'grade',
       'isAbsent',
       'marksObtained',
       'maxMarks',
+      'name',
       'percentage',
-      'subjectName',
+      'subject',
     ])
-    assert.deepEqual(parentProgress.monthlyAttendance, [
+    assert.deepEqual(parentProgress.monthly, [
       { month: '2026-11', days: 1, percentage: 100 },
       { month: '2026-12', days: 2, percentage: 100 },
     ])
@@ -1078,7 +1103,10 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       .expect(200)
     assert.equal(noDailyAttendance.body.data.days, 0)
     assert.equal(noDailyAttendance.body.data.percentage, null)
-    assert.deepEqual(noDailyAttendance.body.data.records, [])
+    assert.deepEqual(
+      noDailyAttendance.body.data.records.map((record) => record.period),
+      [1],
+    )
     const emptyDashboard = await api
       .get(`/api/v1/student/dashboard?sessionId=${sessionId}`)
       .auth(noDailyStudent.token, { type: 'bearer' })
