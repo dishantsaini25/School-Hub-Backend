@@ -8,6 +8,8 @@ import { check } from './schema.js'
 import './identity/routes.js'
 import './identity/cms.js'
 import './academics/routes.js'
+import './communication/teacher.js'
+import './family/routes.js'
 
 export const app = express()
 app.use(helmet(), cookieParser())

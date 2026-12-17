@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
+import mongoose from 'mongoose'
 
 Object.assign(process.env, {
-  DOTENV_PATH: devNull,
+  DOTENV_CONFIG_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
   JWT_SECRET: randomBytes(32).toString('hex'),
@@ -16,9 +17,9 @@ Object.assign(process.env, {
 await import('../src/app.js')
 const { contract } = await import('../src/http.js')
 
-test('combined API contract has 113 unique operations and one health route', () => {
+test('combined startup API contract has 163 unique operations and one health route', () => {
   const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 113)
+  assert.equal(keys.length, 163)
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
   assert.deepEqual(
@@ -32,4 +33,19 @@ test('combined API contract has 113 unique operations and one health route', () 
       'POST /auth/refresh',
     ],
   )
+})
+
+test('normal app startup registers all 36 Mongoose models', () => {
+  const expected = [
+    'User', 'Login', 'ParentLink', 'Audit',
+    'Media', 'Enquiry', 'CMS_pages', 'CMS_heroes', 'CMS_gallery',
+    'CMS_notices', 'CMS_events', 'CMS_faqs', 'CMS_settings',
+    'AcademicSession', 'Class', 'Section', 'Subject', 'Enrollment',
+    'Allocation', 'Attendance', 'Timetable', 'Exam', 'Mark',
+    'Assignment', 'Resource', 'Submission', 'Conversation', 'Message',
+    'Notification',
+    'LeaveRequest', 'Application', 'FeeStructure', 'Invoice', 'Payment',
+    'WebhookEvent', 'Knowledge',
+  ]
+  assert.deepEqual(mongoose.modelNames().sort(), expected.sort())
 })
