@@ -84,7 +84,7 @@ test('exactly three ParentLink operations require admin authentication', async (
     'GET ' + path,
     'POST ' + path,
   ])
-  assert.equal(contract.length, 49)
+  assert.equal(contract.length, 84)
   for (const route of routes) {
     assert.equal(route.access, 'admin')
     await api[route.method.toLowerCase()](
