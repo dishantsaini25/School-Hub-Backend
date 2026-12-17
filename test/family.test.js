@@ -23,8 +23,6 @@ Object.assign(process.env, {
 
 const { app } = await import('../src/app.js')
 const { contract, router } = await import('../src/http.js')
-const appOperationCount = contract.length
-await import('../src/family/routes.js')
 const { Audit, User, Login, ParentLink } = await import('../src/identity/models.js')
 const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, Section, Subject, Timetable } =
   await import('../src/academics/models.js')
@@ -244,7 +242,7 @@ async function failAudit(t, action, observe, run) {
   }
 }
 
-test('Family academic route registration preserves the app contract', () => {
+test('normal app startup registers the complete family route contract', () => {
   const shapes = {
     attendance: 'days, percentage, records[]',
     timetable: 'Timetable[]',
@@ -259,10 +257,9 @@ test('Family academic route registration preserves the app contract', () => {
     '/parent/children',
     ...['leaves', 'invoices', 'dashboard', ...Object.keys(shapes)].map((kind) => childPath + kind),
   ]
-  assert.equal(appOperationCount, 113)
   const operations = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(operations.length, 139)
-  assert.equal(new Set(operations).size, 139)
+  assert.equal(operations.length, 163)
+  assert.equal(new Set(operations).size, operations.length)
   assert.deepEqual(
     operations.filter((key) => key.startsWith('GET /parent/children')).sort(),
     expectedPaths.map((path) => 'GET ' + path).sort(),
@@ -311,8 +308,11 @@ test('Family academic route registration preserves the app contract', () => {
       { sectionId: id, rollNo: text, studentEmail: email, studentPassword: password, parentPassword: password }],
   ]
   const schema = (fields) => z.toJSONSchema(z.strictObject(fields), { io: 'input' })
+  const familyOperations = contract
+    .filter(({ path }) => /^\/(?:parent|public|admin\/(?:fee-structures|invoices|applications))(?:\/|$)/.test(path))
+    .map(({ method, path }) => method + ' ' + path)
   assert.equal(expected.length, 26)
-  assert.deepEqual(contract.slice(appOperationCount).map(({ method, path }) => method + ' ' + path).sort(),
+  assert.deepEqual(familyOperations.sort(),
     expected.map(([method, path]) => method + ' ' + path).sort())
   for (const [method, path, access, status, output, body = {}, query = {}, list = false, limit] of expected) {
     assert.deepEqual(
