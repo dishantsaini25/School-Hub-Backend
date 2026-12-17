@@ -161,7 +161,7 @@ crud(
       await get(AcademicSession, doc.sessionId)
       const section = await get(Section, doc.sectionId)
       check(same(section.sessionId, doc.sessionId), 400, 'Section session mismatch')
-      if (doc.isNew) await seat(doc)
+      await seat(doc)
     },
     remove: async (doc) => {
       const exams = await Exam.find({ sectionId: doc.sectionId, ...active }).select('_id')
@@ -313,16 +313,15 @@ crud(
 )
 
 export const reads = Object.freeze({
-  dashboard: (studentId, query = {}) => academicView(studentId, 'dashboard', query),
-  attendance: (studentId, query = {}) => academicView(studentId, 'attendance', query),
-  results: (studentId, query = {}) => academicView(studentId, 'results', query),
-  assignments: (studentId, query = {}) => academicView(studentId, 'assignments', query),
-  profile: (studentId, query = {}) => academicView(studentId, 'profile', query),
-  teachers: (studentId, query = {}) => academicView(studentId, 'teachers', query),
-  timetable: (studentId, query = {}) => academicView(studentId, 'timetable', query),
-  exams: (studentId, query = {}) => academicView(studentId, 'exams', query),
-  resources: (studentId, query = {}) => academicView(studentId, 'resources', query),
-  progress: (studentId, query = {}) => academicView(studentId, 'progress', query),
+  dashboard: 'dashboard',
+  attendance: 'attendance',
+  results: 'results',
+  assignments: 'assignments',
+  profile: 'profile',
+  teachers: 'teachers',
+  timetable: 'timetable',
+  exams: 'exams',
+  resources: 'resources',
 })
 
 const readQuery = { sessionId: id.optional() }
@@ -335,7 +334,7 @@ const dateQuery = {
 async function studentRead({ actor, query }, kind) {
   if (kind === 'attendance' && query.fromDate && query.toDate)
     check(query.fromDate <= query.toDate, 400, 'Start date must not follow end date')
-  return reads[kind](actor.id, query)
+  return academicView(actor.id, reads[kind], query)
 }
 
 const studentRoutes = [

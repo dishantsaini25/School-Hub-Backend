@@ -1,5 +1,5 @@
 import { active, check, get, same } from '../schema.js'
-import { linked } from '../identity/auth.js'
+import { account, linked } from '../identity/auth.js'
 import { User } from '../identity/models.js'
 import {
   AcademicSession,
@@ -42,21 +42,17 @@ export async function enrolled(studentId, sessionId) {
 export async function guardSection(sectionId) {
   const section = await get(Section, sectionId)
   const session = await current()
-  check(same(section.sessionId, session._id), 403, 'Section is not in the current session')
+  check(same(section.sessionId, session._id), 409, 'Section is not in the current session')
   return section
 }
 
 export async function allowed(teacherId, sectionId, subjectId = undefined) {
   const section = await guardSection(sectionId)
-  check(
-    await User.exists({ _id: teacherId, role: 'teacher', ...active }),
-    403,
-    'Teacher unavailable',
-  )
+  check(await account(teacherId, 'teacher'), 403, 'Teacher unavailable')
 
   if (!subjectId) {
     check(same(section.classTeacherId, teacherId), 403, 'Class teacher required')
-    return true
+    return section
   }
   check(
     await Allocation.exists({
@@ -68,13 +64,27 @@ export async function allowed(teacherId, sectionId, subjectId = undefined) {
     403,
     'Subject allocation required',
   )
-  return true
+  return section
 }
 
 export async function seat(doc) {
-  check(doc?.isNew, 400, 'Seat reservation requires a new enrollment')
+  check(doc, 400, 'Enrollment required')
+  check(await account(doc.studentId, 'student'), 404, 'Student unavailable')
+  const session = await get(AcademicSession, doc.sessionId)
   const section = await get(Section, doc.sectionId)
-  check(same(section.sessionId, doc.sessionId), 400, 'Section session mismatch')
+  check(same(section.sessionId, session._id), 400, 'Section session mismatch')
+
+  const currentEnrollment = { _id: { $ne: doc._id } }
+  check(
+    !(await Enrollment.exists({
+      studentId: doc.studentId,
+      sessionId: session._id,
+      ...currentEnrollment,
+      ...active,
+    })),
+    409,
+    'Student is already enrolled in this academic session',
+  )
 
   // A shared Section write makes concurrent reservations conflict and retry
   // before the enrollment count is checked inside the surrounding transaction.
@@ -87,6 +97,7 @@ export async function seat(doc) {
 
   const enrollmentCount = await Enrollment.countDocuments({
     sectionId: section._id,
+    ...currentEnrollment,
     ...active,
   })
   check(enrollmentCount < section.capacity, 409, 'Section is full')

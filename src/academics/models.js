@@ -113,7 +113,7 @@ export const Allocation = model(
   ['teacherId sectionId subjectId'],
 )
 
-export const attendanceStates = ['present', 'absent', 'late', 'leave']
+export const states = ['present', 'absent', 'late', 'leave']
 
 export const Attendance = model(
   'Attendance',
@@ -144,7 +144,7 @@ export const Attendance = model(
         },
       ],
     },
-    status: choice(attendanceStates),
+    status: choice(states),
     markedBy: user,
   },
   ['studentId date period'],
