@@ -14,10 +14,14 @@ const pages = {
   limit: z.coerce.number().int().min(1).max(100).default(25),
 }
 
-export async function page(query, { page, limit }) {
+export async function page(
+  query,
+  { page, limit },
+  sort = { createdAt: -1, _id: -1 },
+) {
   const total = await query.clone().countDocuments()
   const rows = await query
-    .sort({ createdAt: -1, _id: -1 })
+    .sort(sort)
     .skip((page - 1) * limit)
     .limit(limit)
   return {
@@ -162,7 +166,7 @@ export function crud(
     doc.set(values)
     await validate(doc, ctx)
     await doc.save()
-    await after(doc, previous)
+    await after(doc, previous, ctx)
     return doc
   }
 

@@ -9,6 +9,7 @@ export const User = model(
     email: { type: String, lowercase: true, unique: true },
     role: choice(roles),
     passwordHash: { type: String, select: false },
+    academicScheduleVersion: { type: Number, default: 0 },
     'code?': String,
     'phone?': String,
   },

@@ -59,7 +59,15 @@ export function model(name, fields, keys = [], lookup = []) {
     optimisticConcurrency: true,
     toJSON: {
       transform(_, output) {
-        for (const key of ['passwordHash', 'tokenHash', '__v', 'vectors'])
+        for (const key of [
+          'passwordHash',
+          'tokenHash',
+          '__v',
+          'vectors',
+          'enrolledCount',
+          'timetableVersion',
+          'academicScheduleVersion',
+        ])
           delete output[key]
         return output
       },
