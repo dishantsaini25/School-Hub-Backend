@@ -9,7 +9,7 @@ import { startReplica } from './replica.js'
 
 const secret = () => randomBytes(24).toString('hex')
 Object.assign(process.env, {
-  DOTENV_CONFIG_PATH: devNull,
+  DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
   JWT_SECRET: secret(),
