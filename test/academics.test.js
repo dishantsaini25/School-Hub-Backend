@@ -37,7 +37,7 @@ const {
 } = await import('../src/academics/models.js')
 const { LeaveRequest } = await import('../src/family/models.js')
 const { reads } = await import('../src/academics/routes.js')
-const { allowed, parentView, seat } = await import('../src/academics/service.js')
+const { allowed, parentView, seat, view } = await import('../src/academics/service.js')
 
 const api = request(app)
 let sequence = 0
@@ -208,42 +208,58 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(Mark.schema.path('marksObtained').instance, 'Number')
     assert.equal(Mark.schema.path('isAbsent').instance, 'Boolean')
 
+    const activeUniqueIndexes = (Model) =>
+      Model.schema.indexes().filter(([, options]) => options.unique)
     const activeUniqueKeys = (Model) =>
-      Model.schema
-        .indexes()
-        .filter(([, options]) => options.unique)
-        .map(([keys]) => Object.keys(keys).join(' '))
+      activeUniqueIndexes(Model).map(([keys]) => Object.keys(keys).join(' '))
     assert.ok(activeUniqueKeys(Attendance).includes('studentId date period'))
-    assert.ok(
-      activeUniqueKeys(Timetable).includes('sessionId teacherId day period'),
+    assert.deepEqual(
+      activeUniqueIndexes(Timetable).map(([keys, options]) => ({
+        keys: Object.keys(keys),
+        unique: options.unique,
+        partialFilterExpression: options.partialFilterExpression,
+      })),
+      [
+        {
+          keys: ['teacherId', 'sessionId', 'day', 'period'],
+          unique: true,
+          partialFilterExpression: { archived: false },
+        },
+        {
+          keys: ['sectionId', 'day', 'period'],
+          unique: true,
+          partialFilterExpression: { archived: false },
+        },
+      ],
     )
     assert.ok(activeUniqueKeys(Timetable).includes('sectionId day period'))
     assert.ok(activeUniqueKeys(Mark).includes('examId studentId'))
   })
 
   await t.test('shared reads export has nine string-valued entries', async () => {
+    assert.deepEqual(reads, {
+      dashboard:
+        'name, section, rollNo, attendancePercent, latestResult, assignments',
+      attendance: 'days, percentage, records[]',
+      timetable: 'Timetable[]',
+      exams: 'Exam[]',
+      results: 'published paper scores, percentage, grade[]',
+      teachers: 'Allocation[] with names',
+      assignments: 'Assignment[] with submission',
+      profile: 'student, enrollment, section',
+      resources: 'Resource[]',
+    })
     assert.deepEqual(Object.keys(reads), [
       'dashboard',
       'attendance',
-      'results',
-      'assignments',
-      'profile',
-      'teachers',
       'timetable',
       'exams',
+      'results',
+      'teachers',
+      'assignments',
+      'profile',
       'resources',
     ])
-    assert.deepEqual(reads, {
-      dashboard: 'StudentDashboard',
-      attendance: 'AttendanceSummary',
-      results: 'StudentResults[]',
-      assignments: 'StudentAssignments[]',
-      profile: 'StudentProfile',
-      teachers: 'TeacherAllocations[]',
-      timetable: 'Timetable[]',
-      exams: 'Exam[]',
-      resources: 'Resource[]',
-    })
     for (const [kind, output] of Object.entries(reads)) {
       assert.equal(
         contract.find(({ method, path }) => method === 'GET' && path === `/student/${kind}`)
@@ -303,7 +319,8 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       sectionId: f.section.id,
       rollNo: 'A-01',
     })
-    await assert.rejects(transaction(() => seat(wrongRole)), (error) => error.http === 404)
+    await assert.rejects(transaction(() => seat(wrongRole)), (error) => error.http === 400)
+    await enroll(f, f.mathTeacher, 'A-01').expect(400)
     const unknownStudent = new Enrollment({
       studentId: new mongoose.Types.ObjectId(),
       sessionId: f.session.id,
@@ -312,7 +329,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     })
     await assert.rejects(
       transaction(() => seat(unknownStudent)),
-      (error) => error.http === 404,
+      (error) => error.http === 400,
     )
 
     await User.updateOne({ _id: f.student.user.id }, { $set: { archived: true } })
@@ -324,7 +341,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     })
     await assert.rejects(
       transaction(() => seat(inactiveStudent)),
-      (error) => error.http === 404,
+      (error) => error.http === 400,
     )
     await User.updateOne({ _id: f.student.user.id }, { $set: { archived: false } })
 
@@ -348,6 +365,16 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       rollNo: 'A-01',
     })
     await assert.rejects(transaction(() => seat(mismatch)), (error) => error.http === 400)
+    const missingSection = new Enrollment({
+      studentId: f.student.user.id,
+      sessionId: f.session.id,
+      sectionId: new mongoose.Types.ObjectId(),
+      rollNo: 'A-01',
+    })
+    await assert.rejects(
+      transaction(() => seat(missingSection)),
+      (error) => error.http === 404,
+    )
 
     await enroll(f, f.student, 'A-01').expect(201)
     const enrollment = await Enrollment.findOne({ studentId: f.student.user.id })
@@ -471,7 +498,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     await api
       .patch(`/api/v1/admin/allocations/${allocation.id}`)
       .auth(f.admin.token, { type: 'bearer' })
-      .send({ teacherId: f.otherTeacher.user.id })
+      .send({ teacherId: f.classTeacher.user.id })
       .expect(409)
     await api
       .patch(`/api/v1/admin/allocations/${allocation.id}`)
@@ -572,6 +599,120 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(updated.teacherId.toString(), f.otherTeacher.user.id)
     assert.equal(updated.sectionId.toString(), f.section.id)
     assert.equal(updated.subjectId.toString(), f.math.id)
+  })
+
+  await t.test('allocation guard checks timetable by section and subject', async () => {
+    await clearDatabase()
+    const f = await fixture({ extraSection: true })
+    await api
+      .post('/api/v1/admin/timetables')
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        teacherId: f.otherTeacher.user.id,
+        day: 1,
+        period: 1,
+        room: 'R1',
+      })
+      .expect(201)
+    const allocation = await Allocation.findOne({
+      teacherId: f.mathTeacher.user.id,
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+    })
+    const response = await api
+      .patch(`/api/v1/admin/allocations/${allocation.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ teacherId: f.classTeacher.user.id })
+      .expect(409)
+    assert.equal(
+      response.body.message,
+      'Allocation with timetable entries cannot be modified',
+    )
+  })
+
+  await t.test('timetable PATCH permits validated section and subject changes', async () => {
+    await clearDatabase()
+    const f = await fixture({ extraSection: true })
+    await api
+      .post('/api/v1/admin/timetables')
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        teacherId: f.mathTeacher.user.id,
+        day: 1,
+        period: 1,
+        room: 'R1',
+      })
+      .expect(201)
+    const response = await api
+      .post('/api/v1/admin/timetables')
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        teacherId: f.mathTeacher.user.id,
+        day: 3,
+        period: 1,
+        room: 'R3',
+      })
+      .expect(201)
+    const patch = (body) =>
+      api
+        .patch(`/api/v1/admin/timetables/${response.body.data._id}`)
+        .auth(f.admin.token, { type: 'bearer' })
+        .send(body)
+    await patch({
+      sectionId: f.secondSection.id,
+      subjectId: f.science.id,
+      day: 2,
+      period: 2,
+      room: 'R2',
+    }).expect(200)
+    const updated = await Timetable.findById(response.body.data._id)
+    assert.equal(updated.sectionId.toString(), f.secondSection.id)
+    assert.equal(updated.subjectId.toString(), f.science.id)
+    assert.equal(updated.sessionId.toString(), f.session.id)
+    await patch({ sectionId: f.section.id }).expect(403)
+    await patch({ subjectId: f.wrongClassSubject.id }).expect(400)
+    await patch({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      day: 1,
+      period: 1,
+    }).expect(409)
+    await patch({ sessionId: f.session.id }).expect(400)
+  })
+
+  await t.test('exam PATCH permits validated section and subject changes', async () => {
+    await clearDatabase()
+    const f = await fixture({ extraSection: true })
+    const response = await api
+      .post('/api/v1/admin/exams')
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        name: 'Final',
+        date: '2026-12-20',
+        maxMarks: 100,
+      })
+      .expect(201)
+    const path = `/api/v1/admin/exams/${response.body.data._id}`
+    const patch = (body) =>
+      api.patch(path).auth(f.admin.token, { type: 'bearer' }).send(body)
+    await patch({
+      sectionId: f.secondSection.id,
+      subjectId: f.science.id,
+    }).expect(200)
+    const updated = await Exam.findById(response.body.data._id)
+    assert.equal(updated.sectionId.toString(), f.secondSection.id)
+    assert.equal(updated.subjectId.toString(), f.science.id)
+    await patch({ subjectId: f.wrongClassSubject.id }).expect(400)
+    await patch({ published: true }).expect(400)
+    await patch({ publishedBy: f.admin.user.id }).expect(400)
   })
 
   await t.test('authorization separates daily attendance from exact subject allocations', async () => {
@@ -961,7 +1102,6 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(results.body.data[1].isAbsent, true)
     assert.deepEqual(Object.keys(results.body.data[0]).sort(), [
       'date',
-      'examId',
       'grade',
       'isAbsent',
       'marksObtained',
@@ -979,8 +1119,8 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(assignments.body.data.length, 2)
     assert.equal(assignments.body.data[0].submission, null)
     assert.equal(assignments.body.data[1].submission.text, 'Submitted')
-    assert.ok(!('code' in assignments.body.data[0].subjectId))
-    assert.ok(!('phone' in assignments.body.data[0].teacherId))
+    assert.equal(assignments.body.data[0].subjectId, f.math.id)
+    assert.equal(assignments.body.data[0].teacherId, f.mathTeacher.user.id)
     const exams = await getStudent('exams').expect(200)
     assert.deepEqual(
       exams.body.data.map((item) => item.name),
@@ -1000,29 +1140,26 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.ok(!('code' in exams.body.data[0].subjectId))
     const resources = await getStudent('resources').expect(200)
     assert.equal(resources.body.data.length, 1)
-    assert.equal(resources.body.data[0].subjectId.name, 'Mathematics')
-    assert.ok(!('code' in resources.body.data[0].subjectId))
-    assert.ok(!('phone' in resources.body.data[0].teacherId))
+    assert.equal(resources.body.data[0].subjectId, f.math.id)
+    assert.equal(resources.body.data[0].teacherId, f.mathTeacher.user.id)
     const profile = await getStudent('profile').expect(200)
     assert.deepEqual(Object.keys(profile.body.data).sort(), [
       'enrollment',
       'section',
       'student',
     ])
-    assert.equal(profile.body.data.student.id, f.student.user.id)
-    assert.ok(!('code' in profile.body.data.student))
-    assert.deepEqual(Object.keys(profile.body.data.student).sort(), [
-      'email',
-      'id',
-      'name',
-      'phone',
-    ])
+    assert.equal(profile.body.data.student._id, f.student.user.id)
+    assert.equal(profile.body.data.student.name, 'Student One')
+    assert.equal(profile.body.data.student.role, 'student')
+    assert.ok(!('passwordHash' in profile.body.data.student))
+    assert.ok(!('class' in profile.body.data.section))
+    assert.equal(profile.body.data.section._id, f.section.id)
     assert.equal(typeof profile.body.data.enrollment, 'object')
     assert.equal(typeof profile.body.data.enrollment.rollNo, 'string')
     assert.equal(typeof profile.body.data.section, 'object')
     assert.equal(profile.body.data.enrollment.rollNo, 'A-01')
     assert.equal(profile.body.data.section.name, 'A')
-    assert.equal(typeof profile.body.data.section.class.name, 'string')
+    assert.equal(profile.body.data.section.classId, f.classA.id)
     const dashboard = await getStudent('dashboard').expect(200)
     assert.equal(dashboard.body.data.name, 'Student One')
     assert.equal(dashboard.body.data.section, 'A')
@@ -1042,7 +1179,6 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     ])
     assert.deepEqual(Object.keys(dashboard.body.data.latestResult).sort(), [
       'date',
-      'examId',
       'grade',
       'isAbsent',
       'marksObtained',
@@ -1084,7 +1220,6 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(parentProgress.results.length, 9)
     assert.deepEqual(Object.keys(parentProgress.results[0]).sort(), [
       'date',
-      'examId',
       'grade',
       'isAbsent',
       'marksObtained',
@@ -1094,9 +1229,13 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'subject',
     ])
     assert.deepEqual(parentProgress.monthly, [
-      { month: '2026-11', days: 1, percentage: 100 },
-      { month: '2026-12', days: 2, percentage: 100 },
+      { month: '2026-11', percentage: 100 },
+      { month: '2026-12', percentage: 100 },
     ])
+    assert.deepEqual(
+      await view(noDailyStudent.user.id, 'progress', { sessionId }),
+      { results: [], monthly: [] },
+    )
     const noDailyAttendance = await api
       .get(`/api/v1/student/attendance?sessionId=${sessionId}`)
       .auth(noDailyStudent.token, { type: 'bearer' })
@@ -1145,6 +1284,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
         .auth(f.admin.token, { type: 'bearer' })
         .send(payload)
     await create({ ...body, published: true }).expect(400)
+    await create({ ...body, publishedBy: f.admin.user.id }).expect(400)
     const response = await create(body).expect(201)
     assert.equal(response.body.data.published, false)
     const examId = response.body.data._id
@@ -1182,6 +1322,16 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
       .auth(f.admin.token, { type: 'bearer' })
       .send({ maxMarks: 50 })
+      .expect(409)
+    await api
+      .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ sectionId: new mongoose.Types.ObjectId() })
+      .expect(409)
+    await api
+      .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ subjectId: new mongoose.Types.ObjectId() })
       .expect(409)
     await api
       .delete(`/api/v1/admin/exams/${draftResponse.body.data._id}`)

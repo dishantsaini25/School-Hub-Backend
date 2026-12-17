@@ -177,7 +177,7 @@ export const Timetable = model(
   [],
   [
     [
-      { sessionId: 1, teacherId: 1, day: 1, period: 1 },
+      { teacherId: 1, sessionId: 1, day: 1, period: 1 },
       { unique: true, partialFilterExpression: { archived: false } },
     ],
     [

@@ -39,8 +39,8 @@ Student reads are scoped to the signed-in student's enrollment for the optional
 active exams regardless of publication status, while results include marks only
 for published exams. Attendance summaries use daily (period-zero) records, and
 assignments use the communication module's published status. Enrollment writes
-reserve capacity transactionally, and timetable uniqueness is enforced by
-session, day, period, teacher, and section.
+reserve capacity transactionally. Timetable uniqueness is enforced by
+teacher/session/day/period and section/day/period.
 
 Attendance and results are returned in chronological order. An empty daily
 attendance summary has zero days and a null percentage. Result grades are A+
@@ -48,4 +48,4 @@ attendance summary has zero days and a null percentage. Result grades are A+
 absences use `isAbsent` and do not have a separate grade. Parent progress is
 available through the shared academic view and contains `results` and
 `monthly`; it is not exposed as a student `/progress` endpoint. The monthly
-items contain the month, daily attendance count, and attendance percentage.
+items contain the month and attendance percentage.

@@ -69,7 +69,7 @@ export async function allowed(teacherId, sectionId, subjectId = undefined) {
 
 export async function seat(doc) {
   check(doc, 400, 'Enrollment required')
-  check(await account(doc.studentId, 'student'), 404, 'Student unavailable')
+  check(await account(doc.studentId, 'student'), 400, 'Student unavailable')
   const session = await get(AcademicSession, doc.sessionId)
   const section = await get(Section, doc.sectionId)
   check(same(section.sessionId, session._id), 400, 'Section session mismatch')
@@ -161,7 +161,6 @@ async function resultsRead(studentId, context) {
       : Math.round((mark.marksObtained / exam.maxMarks) * 10000) / 100
     return [
       {
-        examId: exam.id,
         name: exam.name,
         subject: exam.subjectId?.name,
         date: exam.date,
@@ -190,8 +189,6 @@ async function assignmentsRead(studentId, context) {
     status: 'published',
     ...active,
   })
-    .populate('subjectId', 'name')
-    .populate('teacherId', 'name')
     .sort({ dueDate: 1, _id: 1 })
   const submissions = await Submission.find({
     studentId,
@@ -231,7 +228,6 @@ async function monthlyAttendanceRead(studentId, context) {
   }
   return [...months.values()].map(({ month, days, attended }) => ({
     month,
-    days,
     percentage: Math.round((attended / days) * 10000) / 100,
   }))
 }
@@ -246,18 +242,13 @@ async function progressRead(studentId, context) {
 
 export async function view(studentId, kind, query = {}) {
   const context = await academicContext(studentId, query)
-  const { student, enrollment, section, classRecord } = context
+  const { student, enrollment, section } = context
   switch (kind) {
     case 'profile':
       return {
-        student: {
-          id: student.id,
-          name: student.name,
-          email: student.email,
-          phone: student.phone,
-        },
+        student,
         enrollment,
-        section: { ...section.toJSON(), class: classRecord },
+        section,
       }
     case 'attendance':
       return attendanceRead(studentId, context)
@@ -285,8 +276,6 @@ export async function view(studentId, kind, query = {}) {
         .sort({ date: 1, _id: 1 })
     case 'resources':
       return Resource.find({ sectionId: section._id, ...active })
-        .populate('subjectId', 'name')
-        .populate('teacherId', 'name')
         .sort({ createdAt: -1, _id: -1 })
     case 'dashboard': {
       const [attendance, results, assignments] = await Promise.all([

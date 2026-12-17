@@ -158,7 +158,6 @@ crud(
   {
     patch: { rollNo: text },
     validate: async (doc) => {
-      check(await account(doc.studentId, 'student'), 404, 'Student unavailable')
       await get(AcademicSession, doc.sessionId)
       const section = await get(Section, doc.sectionId)
       check(same(section.sessionId, doc.sessionId), 400, 'Section session mismatch')
@@ -204,20 +203,16 @@ crud(
       const section = await get(Section, doc.sectionId)
       const subject = await get(Subject, doc.subjectId)
       check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
-      if (ctx.key) {
-        const previous = await Allocation.findOne({ _id: ctx.key, ...active })
-        if (previous && !same(previous.teacherId, doc.teacherId))
-          check(
-            !(await Timetable.exists({
-              teacherId: previous.teacherId,
-              sectionId: previous.sectionId,
-              subjectId: previous.subjectId,
-              ...active,
-            })),
-            409,
-            'Allocation with timetable entries cannot be changed',
-          )
-      }
+      if (ctx.key)
+        check(
+          !(await Timetable.exists({
+            ...active,
+            sectionId: doc.sectionId,
+            subjectId: doc.subjectId,
+          })),
+          409,
+          'Allocation with timetable entries cannot be modified',
+        )
     },
     remove: async (doc) =>
       check(
@@ -245,7 +240,14 @@ crud(
     room: text,
   },
   {
-    patch: { teacherId: id, day, period, room: text },
+    patch: {
+      sectionId: id,
+      subjectId: id,
+      teacherId: id,
+      day,
+      period,
+      room: text,
+    },
     validate: async (doc) => {
       const section = await get(Section, doc.sectionId)
       const subject = await get(Subject, doc.subjectId)
@@ -265,7 +267,13 @@ crud(
   Exam,
   { sectionId: id, subjectId: id, name: text, date, maxMarks: positive },
   {
-    patch: { name: text, date, maxMarks: positive },
+    patch: {
+      sectionId: id,
+      subjectId: id,
+      name: text,
+      date,
+      maxMarks: positive,
+    },
     validate: async (doc, ctx) => {
       if (ctx.key) {
         const previous = await get(Exam, ctx.key)
@@ -299,14 +307,15 @@ crud(
 )
 
 export const reads = Object.freeze({
-  dashboard: 'StudentDashboard',
-  attendance: 'AttendanceSummary',
-  results: 'StudentResults[]',
-  assignments: 'StudentAssignments[]',
-  profile: 'StudentProfile',
-  teachers: 'TeacherAllocations[]',
+  dashboard:
+    'name, section, rollNo, attendancePercent, latestResult, assignments',
+  attendance: 'days, percentage, records[]',
   timetable: 'Timetable[]',
   exams: 'Exam[]',
+  results: 'published paper scores, percentage, grade[]',
+  teachers: 'Allocation[] with names',
+  assignments: 'Assignment[] with submission',
+  profile: 'student, enrollment, section',
   resources: 'Resource[]',
 })
 
