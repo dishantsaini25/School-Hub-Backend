@@ -2,8 +2,8 @@ import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { Allocation, Enrollment, Section } from '../academics/models.js'
 import { crud, route } from '../http.js'
-import { active, check, get, password, role, same, text } from '../schema.js'
-import { login, logout, refresh } from './auth.js'
+import { active, check, get, id, password, reason, role, same, text } from '../schema.js'
+import { account, login, logout, refresh } from './auth.js'
 import { ParentLink, User } from './models.js'
 
 export const email = z.email().max(160).toLowerCase()
@@ -97,3 +97,36 @@ for (const [resource, fixedRole] of [
     },
   )
 }
+
+route(
+  'POST',
+  '/admin/parent-links',
+  'admin',
+  { parentId: id, studentId: id, relation: text },
+  'ParentLink',
+  async ({ body }) => {
+    check(
+      (await account(body.parentId, 'parent')) &&
+        (await account(body.studentId, 'student')),
+      400,
+      'Check both roles',
+    )
+    return ParentLink.create(body)
+  },
+)
+
+route('GET', '/admin/parent-links', 'admin', {}, 'ParentLink[]', () =>
+  ParentLink.find(active),
+)
+
+route(
+  'DELETE',
+  '/admin/parent-links/:id',
+  'admin',
+  reason,
+  'ParentLink',
+  async ({ key, body }) =>
+    (await get(ParentLink, key))
+      .set({ archived: true, archiveReason: body.reason })
+      .save(),
+)
