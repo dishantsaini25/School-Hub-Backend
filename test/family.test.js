@@ -31,7 +31,7 @@ const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, 
 const { Assignment, Notification, Submission } = await import('../src/communication/models.js')
 const { Application, FeeStructure, Invoice, LeaveRequest, Payment } = await import('../src/family/models.js')
 const { email } = await import('../src/identity/routes.js')
-const { date, id, password, text, today } = await import('../src/schema.js')
+const { date, id, password, positive, text, today } = await import('../src/schema.js')
 const api = request(app)
 const childrenPath = '/api/v1/parent/children'
 const leavesPath = (studentId) => childrenPath + '/' + studentId + '/leaves'
@@ -261,8 +261,8 @@ test('Family academic route registration preserves the app contract', () => {
   ]
   assert.equal(appOperationCount, 113)
   const operations = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(operations.length, 131)
-  assert.equal(new Set(operations).size, 131)
+  assert.equal(operations.length, 139)
+  assert.equal(new Set(operations).size, 139)
   assert.deepEqual(
     operations.filter((key) => key.startsWith('GET /parent/children')).sort(),
     expectedPaths.map((path) => 'GET ' + path).sort(),
@@ -281,6 +281,7 @@ test('Family academic route registration preserves the app contract', () => {
     page: z.coerce.number().int().min(1).max(10000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(25),
   }
+  const feeFields = { sessionId: id, classId: id, head: text, amountPaise: positive }
   const expected = [
     ['GET', '/parent/children', 'parent', 200, 'ParentLink[] with student name'],
     ['GET', childPath + 'leaves', 'parent', 200, 'LeaveRequest[]'],
@@ -291,6 +292,14 @@ test('Family academic route registration preserves the app contract', () => {
       ['GET', childPath + kind, 'parent', 200, shape, {}, { sessionId: id.optional() }],
     ),
     ['POST', childPath + 'leaves', 'parent', 201, 'LeaveRequest', { fromDate: date, toDate: date, reason: text }],
+    ['GET', '/parent/payments', 'parent', 200, 'Payment[]'],
+    ['GET', '/admin/fee-structures', 'admin', 200, 'FeeStructure[]', {}, listQuery, true],
+    ['POST', '/admin/fee-structures', 'admin', 201, 'FeeStructure', feeFields],
+    ['GET', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure'],
+    ['PATCH', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure', z.object(feeFields).partial().shape],
+    ['DELETE', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure', { reason: text }],
+    ['GET', '/admin/invoices', 'admin', 200, 'Invoice[]', {}, listQuery, true],
+    ['POST', '/admin/invoices', 'admin', 201, 'Invoice', { studentId: id, feeId: id, dueDate: date }],
     ['GET', '/public/classes', 'public', 200, 'Class[]'],
     ['POST', '/public/applications', 'public', 201, 'applicationId, statusToken',
       { studentName: text, guardianName: text, email, classId: id }, {}, false, 5],
@@ -302,7 +311,7 @@ test('Family academic route registration preserves the app contract', () => {
       { sectionId: id, rollNo: text, studentEmail: email, studentPassword: password, parentPassword: password }],
   ]
   const schema = (fields) => z.toJSONSchema(z.strictObject(fields), { io: 'input' })
-  assert.equal(expected.length, 18)
+  assert.equal(expected.length, 26)
   assert.deepEqual(contract.slice(appOperationCount).map(({ method, path }) => method + ' ' + path).sort(),
     expected.map(([method, path]) => method + ' ' + path).sort())
   for (const [method, path, access, status, output, body = {}, query = {}, list = false, limit] of expected) {
@@ -739,6 +748,7 @@ test('Family endpoint integration', { timeout: 120_000 }, async (t) => {
   t.diagnostic('Existing read scenarios: 145, HTTP requests: ' + requestCount)
   await t.test('Leave submission HTTP', (st) => leaveSubmission(st, f))
   await t.test('Admission HTTP', (st) => admission(st, f, alternateSession, alternateSection))
+  await t.test('Payment history and fee management HTTP', (st) => billing(st, f, alternateSession))
   t.diagnostic('Total family HTTP requests: ' + requestCount)
 })
 
@@ -1383,4 +1393,223 @@ async function admissionWrites({
       await enrollRejected(applicationId, 409, 'Approval and payment required', enrollmentBody())
     })
   })
+}
+
+async function billing(t, f, alternateSession) {
+  const start = requestCount
+  let scenarios = 0
+  const scenario = (name, run) => {
+    scenarios++
+    return t.test(name, run)
+  }
+  const admin = await user('Billing Admin', 'admin')
+  const adminToken = await sessionFor(admin)
+  const parentPayments = '/api/v1/parent/payments'
+  const fees = '/api/v1/admin/fee-structures'
+  const invoices = '/api/v1/admin/invoices'
+  const invoiceAction = 'POST /admin/invoices'
+  const shortPath = (path) => path.slice('/api/v1'.length)
+  const submit = (method, path, status, body) => send(method, path, status, { body, token: adminToken })
+  const noWrites = async (run) => {
+    const models = [FeeStructure, Invoice, Payment, Audit]
+    const before = await snapshot(models)
+    await run()
+    assert.deepEqual(await snapshot(models), before)
+  }
+  const deny = (method, path, status, message, body, fields, token = adminToken) =>
+    noWrites(() => rejected(method, path, status, message, { body, token }, fields))
+  const otherClass = await Class.create({ name: 'Billing Other Class' })
+  const archivedClass = await Class.create({ name: 'Billing Archived Class', archived: true })
+  const archivedSession = await AcademicSession.create({
+    name: 'Billing Archived Session', startDate: '2024-04-01', endDate: '2025-03-31',
+    archived: true, isCurrent: false,
+  })
+  const feeBody = { sessionId: f.session.id, classId: f.classDoc.id, head: 'Billing Tuition', amountPaise: 36000 }
+  const archivedFee = await FeeStructure.create({ ...feeBody, head: 'Billing Archived Fee', archived: true })
+  const invoiceFixture = { studentId: f.child.id, head: 'Billing fixture', amountPaise: 2500, dueDate: '2027-01-01', paid: false }
+  const payments = []
+  for (const [payerId, status, archived] of [
+    [f.parent.id, 'created', false],
+    [f.parent.id, 'paid', true],
+    [f.secondLeave.parentId, 'paid', false],
+    [undefined, 'creating', false],
+  ]) {
+    const invoice = await Invoice.create(invoiceFixture)
+    payments.push(await Payment.create({ payerId, invoiceId: invoice.id, status, archived }))
+  }
+  await scenario('payments: returns all own records and excludes other or unset payers', async () => {
+    const result = await read(parentPayments, f.parentToken)
+    const sort = (rows) => rows.sort((a, b) => a._id.localeCompare(b._id))
+    expectData({ ...result, data: sort(result.data) }, sort(payments.slice(0, 2).map(json)))
+    expectData(await read(parentPayments, f.otherToken), [json(payments[2])])
+  })
+  await scenario('payments: empty authenticated history', async () => {
+    expectData(await read(parentPayments, f.emptyToken), [])
+  })
+  for (const [query, token, status, message, fields] of [
+    ['', undefined, 401, 'Sign in again'],
+    ['', f.expiredToken, 401, 'Session expired'],
+    ['', f.teacherToken, 403, 'Role denied'],
+    ['?payerId=' + f.parent.id, f.otherToken, 400, 'INVALID', { '': 'Unrecognized key: "payerId"' }],
+    ['?parentId=' + f.parent.id, f.otherToken, 400, 'INVALID', { '': 'Unrecognized key: "parentId"' }],
+  ]) {
+    await scenario('payments: rejects ' + (query.split('=')[0] || message), () =>
+      rejected('get', parentPayments + query, status, message, { token }, fields))
+  }
+
+  const checkList = async (path, Model, filter) => {
+    const rows = await Model.find(filter).sort({ createdAt: -1, _id: -1 })
+    assert.ok(rows.length >= 2)
+    for (const page of [1, 2]) {
+      const response = await submit('get', path + '?page=' + page + '&limit=1', 200)
+      assert.deepEqual(response.body, {
+        success: true, message: 'OK', data: [json(rows[page - 1])],
+        pagination: { page, limit: 1, total: rows.length, totalPages: rows.length },
+      })
+    }
+  }
+  const checkAudit = async (action, key, reason) => {
+    const rows = await Audit.find({ action, actorId: admin.id, ...(key ? { target: key } : {}) })
+    assert.ok(rows.some((row) => row.reason === reason))
+  }
+
+  let fee
+  let second
+  await scenario('fees: creates and retrieves the persisted fee', async () => {
+    const response = await submit('post', fees, 201, { ...feeBody, head: ' ' + feeBody.head + ' ' })
+    fee = await FeeStructure.findById(response.body.data._id)
+    expectData(response.body, json(fee))
+    assert.deepEqual([String(fee.sessionId), String(fee.classId), fee.head, fee.amountPaise, fee.archived],
+      [feeBody.sessionId, feeBody.classId, feeBody.head, feeBody.amountPaise, false])
+    expectData((await submit('get', fees + '/' + fee.id, 200)).body, json(fee))
+    await checkAudit('POST ' + shortPath(fees), fee.id)
+    second = await FeeStructure.create({ ...feeBody, head: 'Billing Second Fee' })
+  })
+  const feePath = fees + '/' + fee.id
+  const secondPath = fees + '/' + second.id
+  await scenario('fees: active-only pagination and archive exclusion', async () => {
+    await checkList(fees, FeeStructure, { archived: false })
+    await deny('get', fees + '/' + archivedFee.id, 404, 'Record unavailable')
+  })
+  await scenario('fees: partial update persists and retains class, session, and head', async () => {
+    const response = await submit('patch', feePath, 200, { amountPaise: 41000 })
+    fee = await FeeStructure.findById(fee.id)
+    expectData(response.body, json(fee))
+    assert.deepEqual([fee.amountPaise, fee.head, String(fee.classId), String(fee.sessionId)],
+      [41000, feeBody.head, feeBody.classId, feeBody.sessionId])
+    await checkAudit('PATCH ' + shortPath(fees) + '/:id', fee.id)
+  })
+  for (const [label, method, path, status, message, body, fields] of [
+    ['duplicate create', 'post', fees, 409, 'CONFLICT', feeBody],
+    ['duplicate patch', 'patch', secondPath, 409, 'CONFLICT', { head: fee.head }],
+    ['empty patch', 'patch', feePath, 400, 'Empty edit', {}],
+    ['missing archive reason', 'delete', feePath, 400, 'INVALID', {}, { reason: requiredText }],
+    ['malformed fee ID', 'get', fees + '/invalid', 400, 'INVALID', undefined, { '': badId }],
+    ['unavailable fee ID', 'get', fees + '/' + missingId(), 404, 'Record unavailable'],
+    ['invalid list page', 'get', fees + '?page=0', 400, 'INVALID', undefined, { page: 'Too small: expected number to be >=1' }],
+    ['unexpected field', 'post', fees, 400, 'INVALID', { ...feeBody, archived: true }, { '': 'Unrecognized key: "archived"' }],
+  ]) {
+    await scenario('fees: denies ' + label, () => deny(method, path, status, message, body, fields))
+  }
+  for (const [field, label, value, status, message, fields] of [
+    ['classId', 'invalid class ID', 'invalid', 400, 'INVALID', { classId: badId }],
+    ['sessionId', 'invalid session ID', 'invalid', 400, 'INVALID', { sessionId: badId }],
+    ['classId', 'unavailable class', missingId(), 404, 'Record unavailable'],
+    ['sessionId', 'unavailable session', missingId(), 404, 'Record unavailable'],
+    ['classId', 'archived class', archivedClass.id, 404, 'Record unavailable'],
+    ['sessionId', 'archived session', archivedSession.id, 404, 'Record unavailable'],
+    ...[
+      ['zero', 0, 'Too small: expected number to be >=1'],
+      ['negative', -1, 'Too small: expected number to be >=1'],
+      ['fractional', 12.5, 'Invalid input: expected int, received number'],
+      ['string', 'bad', 'Invalid input: expected number, received string'],
+    ].map(([name, amount, error]) => ['amountPaise', name + ' amount', amount, 400, 'INVALID', { amountPaise: error }]),
+  ]) {
+    await scenario('fees: validates ' + label, () =>
+      deny('post', fees, status, message, { ...feeBody, [field]: value }, fields))
+  }
+  await scenario('fees: patch validates references and preserves the record on failure', () =>
+    deny('patch', feePath, 404, 'Record unavailable', { sessionId: archivedSession.id }))
+  await scenario('fees: archives with reason, hides the old record, and allows reuse', async () => {
+    const reason = 'Replace billing schedule'
+    const response = await submit('delete', secondPath, 200, { reason: ' ' + reason + ' ' })
+    const archived = await FeeStructure.findById(second.id)
+    expectData(response.body, json(archived))
+    assert.equal(archived.archived, true)
+    assert.equal(archived.archiveReason, reason)
+    await checkAudit('DELETE ' + shortPath(fees) + '/:id', second.id, reason)
+    await deny('get', secondPath, 404, 'Record unavailable')
+    const replacement = (await submit('post', fees, 201, { ...feeBody, head: second.head })).body.data
+    assert.notEqual(replacement._id, second.id)
+    assert.equal((await FeeStructure.findById(replacement._id)).archived, false)
+    const listing = await submit('get', fees, 200)
+    assert.ok(listing.body.data.some(({ _id }) => _id === replacement._id))
+    assert.ok(listing.body.data.every(({ _id, archived }) => _id !== second.id && !archived))
+  })
+
+  const invoiceBody = { studentId: f.child.id, feeId: fee.id, dueDate: '2027-01-03' }
+  for (const [method, path, payload] of [
+    ['get', fees], ['post', fees, feeBody], ['get', feePath],
+    ['patch', feePath, { head: 'Never saved' }], ['delete', feePath, { reason: 'Never saved' }],
+    ['get', invoices], ['post', invoices, invoiceBody],
+  ]) {
+    await scenario('billing admin authorization: ' + method + ' ' + path.replace(/\/[a-f0-9]{24}$/, '/:id'), async () => {
+      await deny(method, path, 401, 'Sign in again', payload, undefined, null)
+      await deny(method, path, 403, 'Role denied', payload, undefined, f.parentToken)
+    })
+  }
+  await scenario('invoices: paginated listing includes archived invoices as in V4', async () => {
+    const archived = await Invoice.create({ ...invoiceFixture, archived: true })
+    await checkList(invoices, Invoice, {})
+    const list = await submit('get', invoices + '?limit=100', 200)
+    assert.ok(list.body.data.some(({ _id }) => _id === archived.id))
+  })
+  await scenario('invoices: issue with server-derived pricing, audit, parent visibility and snapshot', async () => {
+    const response = await submit('post', invoices, 201, invoiceBody)
+    const invoice = await Invoice.findById(response.body.data._id)
+    expectData(response.body, json(invoice))
+    assert.deepEqual([String(invoice.studentId), invoice.head, invoice.amountPaise, invoice.dueDate,
+      invoice.paid, invoice.applicationId], [f.child.id, fee.head, fee.amountPaise, invoiceBody.dueDate, false, undefined])
+    await checkAudit(invoiceAction, invoice.id)
+    await submit('patch', feePath, 200, { amountPaise: fee.amountPaise + 1000 })
+    const listed = await read(invoicesPath(f.child.id), f.parentToken)
+    assert.deepEqual(listed.data.find(({ _id }) => _id === invoice.id), json(invoice))
+    assert.equal((await Invoice.findById(invoice.id)).amountPaise, fee.amountPaise)
+  })
+  const wrongClassFee = await FeeStructure.create({ ...feeBody, classId: otherClass.id })
+  const otherSessionFee = await FeeStructure.create({ ...feeBody, sessionId: alternateSession.id })
+  const archivedSessionFee = await FeeStructure.create({ ...feeBody, sessionId: archivedSession.id })
+  for (const [label, body, status, message, fields] of [
+    ['unavailable fee', { feeId: missingId() }, 404, 'Record unavailable'],
+    ['archived fee', { feeId: archivedFee.id }, 404, 'Record unavailable'],
+    ['missing enrollment', { studentId: missingId() }, 404, 'Student is not enrolled in this academic session'],
+    ['wrong session for student', { studentId: f.noLeaveChild.id, feeId: otherSessionFee.id }, 404, 'Student is not enrolled in this academic session'],
+    ['wrong class', { feeId: wrongClassFee.id }, 400, 'Invalid request'],
+    ['archived academic session', { feeId: archivedSessionFee.id }, 404, 'Academic session unavailable'],
+    ['invalid student ID', { studentId: 'invalid' }, 400, 'INVALID', { studentId: badId }],
+    ['invalid fee ID', { feeId: 'invalid' }, 400, 'INVALID', { feeId: badId }],
+    ['invalid date', { dueDate: '2027-02-30' }, 400, 'INVALID', { dueDate: 'Invalid ISO date' }],
+    ...Object.entries({ amountPaise: 1, head: 'Fake', paid: true, applicationId: missingId(), extra: 1 })
+      .map(([key, value]) => ['client-supplied ' + key, { [key]: value }, 400, 'INVALID', { '': 'Unrecognized key: "' + key + '"' }]),
+  ]) {
+    await scenario('invoices: denies ' + label, () =>
+      deny('post', invoices, status, message, { ...invoiceBody, ...body }, fields))
+  }
+  await scenario('invoices: denies an unavailable enrollment section', async () => {
+    await Section.updateOne({ _id: f.section.id }, { archived: true }, { timestamps: false })
+    try {
+      await deny('post', invoices, 404, 'Record unavailable', invoiceBody)
+    } finally {
+      await Section.updateOne({ _id: f.section.id }, { archived: false }, { timestamps: false })
+    }
+  })
+  await scenario('invoices: rolls back insertion when the later audit write fails', async (st) => {
+    const match = { studentId: f.child.id, dueDate: '2027-02-01' }
+    await noWrites(() => failAudit(st, invoiceAction, async () => {
+      assert.equal(await Invoice.countDocuments(match), 1)
+    }, () => rejected('post', invoices, 500, 'INTERNAL', {
+      body: { ...invoiceBody, dueDate: match.dueDate }, token: adminToken,
+    })))
+  })
+  t.diagnostic('Step 23 HTTP scenarios: ' + scenarios + ', requests: ' + (requestCount - start))
 }

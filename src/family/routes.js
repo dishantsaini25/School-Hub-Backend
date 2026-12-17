@@ -1,14 +1,14 @@
 import { timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { Class, Enrollment, Section } from '../academics/models.js'
+import { AcademicSession, Class, Enrollment, Section } from '../academics/models.js'
 import { reads } from '../academics/routes.js'
 import { current, enrolled, seat, view } from '../academics/service.js'
 import { notify } from '../communication/models.js'
 import { digest, linked, secret } from '../identity/auth.js'
 import { ParentLink, User } from '../identity/models.js'
 import { email, makeUser } from '../identity/routes.js'
-import { page, route } from '../http.js'
-import { active, check, date, get, id, one, password, same, text, today } from '../schema.js'
+import { crud, page, route } from '../http.js'
+import { active, check, date, get, id, one, password, positive, same, text, today } from '../schema.js'
 import { Application, FeeStructure, Invoice, LeaveRequest, Payment } from './models.js'
 
 route(
@@ -122,6 +122,53 @@ route(
       parentId: actor.id,
       sectionId: section.id,
       status: 'pending',
+    })
+  },
+)
+
+route('GET', '/parent/payments', 'parent', {}, 'Payment[]', ({ actor }) =>
+  Payment.find({ payerId: actor.id }),
+)
+
+crud(
+  '/admin/fee-structures',
+  FeeStructure,
+  { sessionId: id, classId: id, head: text, amountPaise: positive },
+  {
+    validate: async (fee) => {
+      await get(Class, fee.classId)
+      await get(AcademicSession, fee.sessionId)
+    },
+  },
+)
+
+route(
+  'GET',
+  '/admin/invoices',
+  'admin',
+  {},
+  'Invoice[]',
+  ({ query }) => page(Invoice.find(), query),
+  { list: true },
+)
+
+route(
+  'POST',
+  '/admin/invoices',
+  'admin',
+  { studentId: id, feeId: id, dueDate: date },
+  'Invoice',
+  async ({ body }) => {
+    const fee = await get(FeeStructure, body.feeId)
+    const enrollment = await enrolled(body.studentId, fee.sessionId)
+    const section = await get(Section, enrollment.sectionId)
+    check(same(section.classId, fee.classId))
+    return Invoice.create({
+      studentId: body.studentId,
+      dueDate: body.dueDate,
+      head: fee.head,
+      amountPaise: fee.amountPaise,
+      paid: false,
     })
   },
 )
