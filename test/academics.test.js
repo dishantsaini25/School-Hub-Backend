@@ -8,7 +8,7 @@ import request from 'supertest'
 import { startReplica } from './replica.js'
 
 Object.assign(process.env, {
-  DOTENV_CONFIG_PATH: devNull,
+  DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
   JWT_SECRET: randomBytes(32).toString('hex'),
@@ -269,18 +269,26 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     }
   })
 
-  await t.test('route inventory exposes 20 admin CRUD and 9 student reads', async () => {
-    const paths = new Set(contract.map(({ method, path }) => `${method} ${path}`))
-    for (const resource of ['enrollments', 'allocations', 'timetables', 'exams']) {
-      for (const key of [
-        `GET /admin/${resource}`,
-        `GET /admin/${resource}/:id`,
-        `POST /admin/${resource}`,
-        `PATCH /admin/${resource}/:id`,
-        `DELETE /admin/${resource}/:id`,
-      ])
-        assert.ok(paths.has(key), key)
-    }
+  await t.test('route inventory exposes 40 admin CRUD operations and 9 student reads', async () => {
+    const resources = [
+      'sessions', 'classes', 'sections', 'subjects',
+      'enrollments', 'allocations', 'timetables', 'exams',
+    ]
+    const adminPaths = resources.map((resource) => '/admin/' + resource)
+    const adminRoutes = contract.filter(({ path }) =>
+      adminPaths.some((base) => path === base || path.startsWith(base + '/')),
+    )
+    assert.deepEqual(
+      adminRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
+      adminPaths.flatMap((path) => [
+        `GET ${path}`,
+        `GET ${path}/:id`,
+        `POST ${path}`,
+        `PATCH ${path}/:id`,
+        `DELETE ${path}/:id`,
+      ]).sort(),
+    )
+    assert.ok(adminRoutes.every(({ access }) => access === 'admin'))
     const reads = [
       'dashboard',
       'attendance',
@@ -292,12 +300,12 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'exams',
       'resources',
     ]
-    for (const kind of reads) assert.ok(paths.has(`GET /student/${kind}`))
-    assert.ok(!paths.has('GET /student/progress'))
-    assert.equal(
-      contract.filter(({ path }) => path.startsWith('/student/')).length,
-      9,
+    const studentRoutes = contract.filter(({ path }) => path.startsWith('/student/'))
+    assert.deepEqual(
+      studentRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
+      reads.map((kind) => `GET /student/${kind}`).sort(),
     )
+    assert.ok(studentRoutes.every(({ access }) => access === 'student'))
   })
 
   await t.test('enrollment creation, duplicate guards, and roll number uniqueness', async () => {

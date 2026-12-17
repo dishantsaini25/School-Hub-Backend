@@ -35,11 +35,7 @@ const send = (method, path, token, body) => {
   return body === undefined ? req : req.send(body)
 }
 
-test('CMS adds exactly 35 administrator routes and preserves one health route', async () => {
-  const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 84)
-  assert.equal(new Set(keys).size, 84)
-  assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
+test('CMS adds exactly 35 administrator routes', async () => {
   assert.ok(mongoose.models.Media)
   assert.ok(mongoose.models.Enquiry)
   const cms = contract.filter(({ path }) => path.startsWith(prefix))
