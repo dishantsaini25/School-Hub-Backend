@@ -35,7 +35,9 @@ Student reads: `/student/dashboard`, `/student/attendance`, `/student/results`,
 `/student/timetable`, `/student/exams`, and `/student/resources`.
 
 Student reads are scoped to the signed-in student's enrollment for the optional
-`sessionId` query parameter (current session by default). Results and exams are
-restricted to published exams; assignments use the communication module's
-published status. Enrollment writes reserve capacity transactionally, and
-timetable uniqueness is enforced by session, day, period, teacher, and section.
+`sessionId` query parameter (current session by default). Exam schedules include
+active exams regardless of publication status, while results include marks only
+for published exams. Attendance summaries use daily (period-zero) records, and
+assignments use the communication module's published status. Enrollment writes
+reserve capacity transactionally, and timetable uniqueness is enforced by
+session, day, period, teacher, and section.

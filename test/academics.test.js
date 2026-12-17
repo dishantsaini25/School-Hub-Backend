@@ -380,6 +380,21 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       period: 1,
       room: 'R1',
     }).expect(201)
+    const allocation = await Allocation.findOne({
+      teacherId: f.mathTeacher.user.id,
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+    })
+    await api
+      .patch(`/api/v1/admin/allocations/${allocation.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ teacherId: f.otherTeacher.user.id })
+      .expect(409)
+    await api
+      .patch(`/api/v1/admin/allocations/${allocation.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ sectionId: f.secondSection.id })
+      .expect(400)
     await createTimetable({
       sectionId: f.secondSection.id,
       subjectId: f.science.id,
@@ -406,12 +421,74 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     }).expect(400)
     await createTimetable({
       sectionId: f.section.id,
+      subjectId: f.science.id,
+      teacherId: f.otherTeacher.user.id,
+      day: 2,
+      period: 1,
+      room: 'R5',
+    }).expect(403)
+    await createTimetable({
+      sectionId: f.section.id,
       subjectId: f.math.id,
       teacherId: f.mathTeacher.user.id,
       day: 7,
       period: 9,
-      room: 'R5',
+      room: 'R6',
     }).expect(400)
+    await createTimetable({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 3,
+      period: 1,
+      room: 'R7',
+      sessionId: f.session.id,
+    }).expect(400)
+    const previousSession = await AcademicSession.create({
+      name: '2025-26',
+      startDate: '2025-04-01',
+      endDate: '2026-03-31',
+      isCurrent: false,
+    })
+    const previousSection = await Section.create({
+      sessionId: previousSession.id,
+      classId: f.classA.id,
+      name: 'Previous',
+      capacity: 10,
+      classTeacherId: f.classTeacher.user.id,
+    })
+    await Allocation.create({
+      teacherId: f.mathTeacher.user.id,
+      sectionId: previousSection.id,
+      subjectId: f.math.id,
+    })
+    await createTimetable({
+      sectionId: previousSection.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      day: 3,
+      period: 1,
+      room: 'R8',
+    }).expect(409)
+  })
+
+  await t.test('allocation patches may change teacher but preserve academic scope', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const allocation = await Allocation.findOne({
+      teacherId: f.mathTeacher.user.id,
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+    })
+    await api
+      .patch(`/api/v1/admin/allocations/${allocation.id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ teacherId: f.otherTeacher.user.id })
+      .expect(200)
+    const updated = await Allocation.findById(allocation.id)
+    assert.equal(updated.teacherId.toString(), f.otherTeacher.user.id)
+    assert.equal(updated.sectionId.toString(), f.section.id)
+    assert.equal(updated.subjectId.toString(), f.math.id)
   })
 
   await t.test('authorization separates daily attendance from exact subject allocations', async () => {
@@ -557,8 +634,18 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
   await t.test('student reads are scoped and hide unpublished exams and results', async () => {
     await clearDatabase()
     const f = await fixture()
+    await User.updateOne(
+      { _id: f.student.user.id },
+      { $set: { code: 'STUDENT-01', phone: '5550101' } },
+    )
+    await User.updateOne(
+      { _id: f.mathTeacher.user.id },
+      { $set: { code: 'TEACHER-01', phone: '5550102' } },
+    )
     await enroll(f, f.student, 'A-01').expect(201)
     await enroll(f, f.sibling, 'A-02').expect(201)
+    const noDailyStudent = await account('student', 'No daily attendance')
+    await enroll(f, noDailyStudent, 'A-03').expect(201)
     const publishedExam = await Exam.create({
       sectionId: f.section.id,
       subjectId: f.math.id,
@@ -584,6 +671,28 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       maxMarks: 100,
       published: false,
     })
+    for (const [name, date, marks] of [
+      ['Ninety percent', '2026-12-13', 90],
+      ['Sixty percent', '2026-12-14', 60],
+      ['Forty percent', '2026-12-15', 40],
+      ['Below forty percent', '2026-12-16', 39],
+    ]) {
+      const exam = await Exam.create({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        name,
+        date,
+        maxMarks: 100,
+        published: true,
+      })
+      await Mark.create({
+        examId: exam.id,
+        studentId: f.student.user.id,
+        marksObtained: marks,
+        isAbsent: false,
+        enteredBy: f.mathTeacher.user.id,
+      })
+    }
     await Mark.create({
       examId: publishedExam.id,
       studentId: f.student.user.id,
@@ -615,9 +724,34 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     await Attendance.create({
       studentId: f.student.user.id,
       sectionId: f.section.id,
-      date: '2026-12-16',
+      date: '2026-11-30',
       period: 0,
       status: 'present',
+      markedBy: f.classTeacher.user.id,
+    })
+    await Attendance.create({
+      studentId: f.student.user.id,
+      sectionId: f.section.id,
+      date: '2026-12-15',
+      period: 0,
+      status: 'present',
+      markedBy: f.classTeacher.user.id,
+    })
+    await Attendance.create({
+      studentId: f.student.user.id,
+      sectionId: f.section.id,
+      date: '2026-12-16',
+      period: 1,
+      subjectId: f.math.id,
+      status: 'absent',
+      markedBy: f.mathTeacher.user.id,
+    })
+    await Attendance.create({
+      studentId: f.student.user.id,
+      sectionId: f.section.id,
+      date: '2026-12-16',
+      period: 0,
+      status: 'late',
       markedBy: f.classTeacher.user.id,
     })
     await Attendance.create({
@@ -628,6 +762,15 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       status: 'absent',
       markedBy: f.classTeacher.user.id,
     })
+    await Attendance.create({
+      studentId: noDailyStudent.user.id,
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      date: '2026-12-16',
+      period: 1,
+      status: 'present',
+      markedBy: f.mathTeacher.user.id,
+    })
     const assignment = await Assignment.create({
       sectionId: f.section.id,
       subjectId: f.math.id,
@@ -636,6 +779,16 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       description: 'Complete questions',
       maxMarks: 20,
       dueDate: '2026-12-25',
+      status: 'published',
+    })
+    await Assignment.create({
+      sectionId: f.section.id,
+      subjectId: f.math.id,
+      teacherId: f.mathTeacher.user.id,
+      title: 'Unsubmitted practice',
+      description: 'Complete the extension',
+      maxMarks: 10,
+      dueDate: '2026-12-24',
       status: 'published',
     })
     await Assignment.create({
@@ -654,6 +807,18 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       text: 'Submitted',
       isLate: false,
     })
+    await api
+      .post('/api/v1/admin/timetables')
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({
+        sectionId: f.section.id,
+        subjectId: f.math.id,
+        teacherId: f.mathTeacher.user.id,
+        day: 1,
+        period: 1,
+        room: 'R1',
+      })
+      .expect(201)
     await Resource.create({
       sectionId: f.section.id,
       subjectId: f.math.id,
@@ -669,39 +834,88 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
         .auth(student, { type: 'bearer' })
 
     const attendance = await getStudent('attendance').expect(200)
-    assert.equal(attendance.body.data.days, 1)
+    assert.equal(attendance.body.data.days, 3)
     assert.equal(attendance.body.data.percentage, 100)
-    assert.equal(attendance.body.data.records.length, 1)
+    assert.deepEqual(
+      attendance.body.data.records.map((record) => record.date),
+      ['2026-11-30', '2026-12-15', '2026-12-16'],
+    )
+    assert.ok(attendance.body.data.records.every((record) => record.period === 0))
 
     const results = await getStudent('results').expect(200)
-    assert.equal(results.body.data.length, 2)
-    assert.equal(results.body.data[0].isAbsent, true)
-    assert.equal(results.body.data[0].grade, 'Absent')
-    assert.equal(results.body.data[1].marksObtained, 80)
-    assert.equal(results.body.data[1].percentage, 80)
-    assert.equal(results.body.data[1].grade, 'A')
+    assert.deepEqual(
+      results.body.data.map((result) => result.examName),
+      [
+        'Published paper',
+        'Absent paper',
+        'Ninety percent',
+        'Sixty percent',
+        'Forty percent',
+        'Below forty percent',
+      ],
+    )
+    assert.ok(results.body.data.every((result) => !('exam' in result)))
+    assert.deepEqual(
+      results.body.data.map((result) => result.grade),
+      ['A', 'F', 'A+', 'B', 'C', 'F'],
+    )
+    assert.equal(results.body.data[1].isAbsent, true)
+    assert.equal(results.body.data[2].percentage, 90)
+    assert.equal(results.body.data[3].percentage, 60)
+    assert.equal(results.body.data[4].percentage, 40)
+    assert.equal(results.body.data[5].percentage, 39)
 
     const assignments = await getStudent('assignments').expect(200)
-    assert.equal(assignments.body.data.length, 1)
-    assert.equal(assignments.body.data[0].submission.text, 'Submitted')
+    assert.equal(assignments.body.data.length, 2)
+    assert.equal(assignments.body.data[0].submission, null)
+    assert.equal(assignments.body.data[1].submission.text, 'Submitted')
+    assert.ok(!('code' in assignments.body.data[0].subjectId))
+    assert.ok(!('phone' in assignments.body.data[0].teacherId))
     const exams = await getStudent('exams').expect(200)
     assert.deepEqual(
       exams.body.data.map((item) => item.name),
-      ['Published paper', 'Absent paper'],
+      [
+        'Published paper',
+        'Absent paper',
+        'Draft paper',
+        'Ninety percent',
+        'Sixty percent',
+        'Forty percent',
+        'Below forty percent',
+      ],
     )
+    assert.ok(!('code' in exams.body.data[0].subjectId))
     const resources = await getStudent('resources').expect(200)
     assert.equal(resources.body.data.length, 1)
+    assert.equal(resources.body.data[0].subjectId.name, 'Mathematics')
+    assert.ok(!('code' in resources.body.data[0].subjectId))
+    assert.ok(!('phone' in resources.body.data[0].teacherId))
     const profile = await getStudent('profile').expect(200)
     assert.equal(profile.body.data.student.id, f.student.user.id)
+    assert.ok(!('code' in profile.body.data.student))
     assert.equal(profile.body.data.enrollment.rollNo, 'A-01')
     assert.equal(profile.body.data.section.name, 'A')
     const dashboard = await getStudent('dashboard').expect(200)
     assert.equal(dashboard.body.data.name, 'Student One')
+    assert.equal(dashboard.body.data.section, 'A')
+    assert.equal(typeof dashboard.body.data.section, 'string')
     assert.equal(dashboard.body.data.attendancePercent, 100)
-    assert.equal(dashboard.body.data.latestResult.isAbsent, true)
-    assert.equal(dashboard.body.data.assignments.length, 1)
+    assert.equal(dashboard.body.data.latestResult.examName, 'Below forty percent')
+    assert.ok(!('exam' in dashboard.body.data.latestResult))
+    assert.equal(dashboard.body.data.assignments, 2)
+    assert.equal(typeof dashboard.body.data.assignments, 'number')
     const teachers = await getStudent('teachers').expect(200)
     assert.equal(teachers.body.data[0].teacherId.name, 'Math teacher')
+    assert.ok(!('code' in teachers.body.data[0].teacherId))
+    assert.ok(!('phone' in teachers.body.data[0].teacherId))
+    assert.equal(teachers.body.data[0].subjectId.name, 'Mathematics')
+    assert.ok(!('code' in teachers.body.data[0].subjectId))
+    const timetable = await getStudent('timetable').expect(200)
+    assert.equal(timetable.body.data[0].teacherId.name, 'Math teacher')
+    assert.equal(timetable.body.data[0].subjectId.name, 'Mathematics')
+    assert.ok(!('code' in timetable.body.data[0].teacherId))
+    assert.ok(!('phone' in timetable.body.data[0].teacherId))
+    assert.ok(!('code' in timetable.body.data[0].subjectId))
 
     const parentResults = await parentView(
       f.parent.user.id,
@@ -709,7 +923,35 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'results',
       { sessionId },
     )
-    assert.equal(parentResults.length, 2)
+    assert.equal(parentResults.length, 6)
+    const parentProgress = await parentView(
+      f.parent.user.id,
+      f.student.user.id,
+      'progress',
+      { sessionId },
+    )
+    assert.equal(parentProgress.results.length, 6)
+    assert.deepEqual(parentProgress.monthlyAttendance, [
+      { month: '2026-11', days: 1, percentage: 100 },
+      { month: '2026-12', days: 2, percentage: 100 },
+    ])
+    const noDailyAttendance = await api
+      .get(`/api/v1/student/attendance?sessionId=${sessionId}`)
+      .auth(noDailyStudent.token, { type: 'bearer' })
+      .expect(200)
+    assert.equal(noDailyAttendance.body.data.days, 0)
+    assert.equal(noDailyAttendance.body.data.percentage, null)
+    assert.deepEqual(noDailyAttendance.body.data.records, [])
+    const emptyDashboard = await api
+      .get(`/api/v1/student/dashboard?sessionId=${sessionId}`)
+      .auth(noDailyStudent.token, { type: 'bearer' })
+      .expect(200)
+    assert.equal(emptyDashboard.body.data.attendancePercent, null)
+    assert.equal(emptyDashboard.body.data.latestResult, null)
+    await api
+      .get(`/api/v1/student/attendance?sessionId=${sessionId}&fromDate=2026-12-01`)
+      .auth(student, { type: 'bearer' })
+      .expect(400)
     await api
       .get(`/api/v1/admin/exams?sessionId=${sessionId}`)
       .auth(student, { type: 'bearer' })
@@ -761,6 +1003,11 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       isAbsent: false,
       enteredBy: f.mathTeacher.user.id,
     })
+    await api
+      .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ name: 'Changed marked paper' })
+      .expect(409)
     await api
       .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
       .auth(f.admin.token, { type: 'bearer' })

@@ -16,6 +16,7 @@ import {
   Timetable,
 } from './models.js'
 import {
+  allowed,
   seat,
   view as academicView,
 } from './service.js'
@@ -200,10 +201,8 @@ crud(
     patch: { teacherId: id },
     validate: async (doc, ctx) => {
       check(await account(doc.teacherId, 'teacher'), 404, 'Teacher unavailable')
-      const [section, subject] = await Promise.all([
-        get(Section, doc.sectionId),
-        get(Subject, doc.subjectId),
-      ])
+      const section = await get(Section, doc.sectionId)
+      const subject = await get(Subject, doc.subjectId)
       check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
       if (ctx.key) {
         const previous = await Allocation.findOne({ _id: ctx.key, ...active })
@@ -251,18 +250,12 @@ crud(
       const section = await get(Section, doc.sectionId)
       const subject = await get(Subject, doc.subjectId)
       check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
-      check(await account(doc.teacherId, 'teacher'), 404, 'Teacher unavailable')
-      check(
-        await Allocation.exists({
-          teacherId: doc.teacherId,
-          sectionId: section._id,
-          subjectId: subject._id,
-          ...active,
-        }),
-        409,
-        'Teacher allocation required',
+      const authorizedSection = await allowed(
+        doc.teacherId,
+        doc.sectionId,
+        doc.subjectId,
       )
-      doc.sessionId = section.sessionId
+      doc.sessionId = authorizedSection.sessionId
     },
   },
 )
@@ -274,32 +267,25 @@ crud(
   {
     patch: { name: text, date, maxMarks: positive },
     validate: async (doc, ctx) => {
+      if (ctx.key) {
+        const previous = await get(Exam, ctx.key)
+        check(!previous.published, 409, 'Published exams cannot be modified')
+        check(
+          !(await Mark.exists({ examId: ctx.key, ...active })),
+          409,
+          'Exams with active marks cannot be modified',
+        )
+      }
       const section = await get(Section, doc.sectionId)
-      const [session, subject] = await Promise.all([
-        get(AcademicSession, section.sessionId),
-        get(Subject, doc.subjectId),
-      ])
+      const session = await get(AcademicSession, section.sessionId)
+      const subject = await get(Subject, doc.subjectId)
       check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
       check(
         doc.date >= session.startDate && doc.date <= session.endDate,
         400,
         'Exam date must be within the academic session',
       )
-      if (!ctx.key) {
-        doc.published = false
-      } else {
-        const previous = await get(Exam, ctx.key)
-        check(!previous.published, 409, 'Published exams cannot be modified')
-        const existingMarks = await Mark.find({
-          examId: ctx.key,
-          ...active,
-        }).select('marksObtained')
-        check(
-          existingMarks.every((mark) => mark.marksObtained <= doc.maxMarks),
-          409,
-          'Maximum marks cannot be below an existing result',
-        )
-      }
+      if (!ctx.key) doc.published = false
     },
     remove: async (doc) => {
       check(!doc.published, 409, 'Published exams cannot be archived')
@@ -325,15 +311,8 @@ export const reads = Object.freeze({
 })
 
 const readQuery = { sessionId: id.optional() }
-const dateQuery = {
-  ...readQuery,
-  fromDate: date.optional(),
-  toDate: date.optional(),
-}
 
 async function studentRead({ actor, query }, kind) {
-  if (kind === 'attendance' && query.fromDate && query.toDate)
-    check(query.fromDate <= query.toDate, 400, 'Start date must not follow end date')
   return academicView(actor.id, reads[kind], query)
 }
 
@@ -357,6 +336,6 @@ for (const [kind, output] of studentRoutes) {
     {},
     output,
     (ctx) => studentRead(ctx, kind),
-    { query: kind === 'attendance' ? dateQuery : readQuery },
+    { query: readQuery },
   )
 }

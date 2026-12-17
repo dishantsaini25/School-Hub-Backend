@@ -119,32 +119,22 @@ async function academicContext(studentId, query) {
   return { student, enrollment, section, session, classRecord }
 }
 
-async function attendanceRead(studentId, query, context) {
+async function attendanceRead(studentId, context) {
   const filter = {
     studentId,
     sectionId: context.section._id,
+    period: 0,
     ...active,
-    ...(query.fromDate || query.toDate
-      ? {
-          date: {
-            ...(query.fromDate ? { $gte: query.fromDate } : {}),
-            ...(query.toDate ? { $lte: query.toDate } : {}),
-          },
-        }
-      : {}),
   }
-  const records = await Attendance.find(filter).sort({ date: -1, period: 1 })
-  const daily = records.filter((record) => record.period === 0)
-  const relevant = daily.length ? daily : records
-  const days = new Set(relevant.map((record) => record.date)).size
-  const attended = relevant.filter((record) =>
+  const records = await Attendance.find(filter).sort({ date: 1, _id: 1 })
+  const attended = records.filter((record) =>
     ['present', 'late'].includes(record.status),
   ).length
   return {
-    days,
-    percentage: relevant.length
-      ? Math.round((attended / relevant.length) * 10000) / 100
-      : 0,
+    days: records.length,
+    percentage: records.length
+      ? Math.round((attended / records.length) * 10000) / 100
+      : null,
     records,
   }
 }
@@ -155,13 +145,13 @@ async function resultsRead(studentId, context) {
     published: true,
     ...active,
   })
-    .populate('subjectId', 'name code')
-    .sort({ date: -1, _id: -1 })
+    .populate('subjectId', 'name')
+    .sort({ date: 1, _id: 1 })
   const marks = await Mark.find({
     studentId,
     examId: { $in: exams.map((exam) => exam._id) },
     ...active,
-  }).populate('examId')
+  })
   const byExam = new Map(marks.map((mark) => [String(mark.examId?._id), mark]))
   const results = exams.flatMap((exam) => {
     const mark = byExam.get(String(exam._id))
@@ -171,12 +161,15 @@ async function resultsRead(studentId, context) {
       : Math.round((mark.marksObtained / exam.maxMarks) * 10000) / 100
     return [
       {
-        exam,
+        examId: exam.id,
+        examName: exam.name,
+        subjectName: exam.subjectId?.name,
+        date: exam.date,
         marksObtained: mark.marksObtained,
         maxMarks: exam.maxMarks,
         isAbsent: mark.isAbsent,
         percentage,
-        grade: mark.isAbsent ? 'Absent' : grade(percentage),
+        grade: grade(percentage),
       },
     ]
   })
@@ -186,9 +179,8 @@ async function resultsRead(studentId, context) {
 function grade(percentage) {
   if (percentage >= 90) return 'A+'
   if (percentage >= 80) return 'A'
-  if (percentage >= 70) return 'B'
-  if (percentage >= 60) return 'C'
-  if (percentage >= 50) return 'D'
+  if (percentage >= 60) return 'B'
+  if (percentage >= 40) return 'C'
   return 'F'
 }
 
@@ -198,7 +190,7 @@ async function assignmentsRead(studentId, context) {
     status: 'published',
     ...active,
   })
-    .populate('subjectId', 'name code')
+    .populate('subjectId', 'name')
     .populate('teacherId', 'name')
     .sort({ dueDate: 1, _id: 1 })
   const submissions = await Submission.find({
@@ -217,35 +209,39 @@ async function assignmentsRead(studentId, context) {
 
 async function teachersRead(context) {
   return Allocation.find({ sectionId: context.section._id, ...active })
-    .populate('teacherId', 'name code phone')
-    .populate('subjectId', 'name code')
+    .populate('teacherId', 'name')
+    .populate('subjectId', 'name')
     .sort({ createdAt: 1, _id: 1 })
 }
 
-async function progressRead(studentId, context) {
-  const results = await resultsRead(studentId, context)
-  const subjects = new Map()
-  for (const result of results) {
-    const subject = result.exam.subjectId
-    const key = String(subject?._id)
-    const summary = subjects.get(key) || {
-      subjectId: subject?._id,
-      subject: subject?.name,
-      marksObtained: 0,
-      maxMarks: 0,
-      exams: 0,
-    }
-    summary.marksObtained += result.isAbsent ? 0 : result.marksObtained
-    summary.maxMarks += result.maxMarks
-    summary.exams += 1
-    subjects.set(key, summary)
+async function monthlyAttendanceRead(studentId, context) {
+  const records = await Attendance.find({
+    studentId,
+    sectionId: context.section._id,
+    period: 0,
+    ...active,
+  }).sort({ date: 1, _id: 1 })
+  const months = new Map()
+  for (const record of records) {
+    const month = record.date.slice(0, 7)
+    const summary = months.get(month) || { month, days: 0, attended: 0 }
+    summary.days += 1
+    if (['present', 'late'].includes(record.status)) summary.attended += 1
+    months.set(month, summary)
   }
-  return [...subjects.values()].map((summary) => ({
-    ...summary,
-    percentage: summary.maxMarks
-      ? Math.round((summary.marksObtained / summary.maxMarks) * 10000) / 100
-      : 0,
+  return [...months.values()].map(({ month, days, attended }) => ({
+    month,
+    days,
+    percentage: Math.round((attended / days) * 10000) / 100,
   }))
+}
+
+async function progressRead(studentId, context) {
+  const [results, monthlyAttendance] = await Promise.all([
+    resultsRead(studentId, context),
+    monthlyAttendanceRead(studentId, context),
+  ])
+  return { results, monthlyAttendance }
 }
 
 export async function view(studentId, kind, query = {}) {
@@ -258,14 +254,13 @@ export async function view(studentId, kind, query = {}) {
           id: student.id,
           name: student.name,
           email: student.email,
-          code: student.code,
           phone: student.phone,
         },
         enrollment,
         section: { ...section.toJSON(), class: classRecord },
       }
     case 'attendance':
-      return attendanceRead(studentId, query, context)
+      return attendanceRead(studentId, context)
     case 'results':
       return resultsRead(studentId, context)
     case 'assignments':
@@ -279,34 +274,33 @@ export async function view(studentId, kind, query = {}) {
         ...active,
       })
         .populate('teacherId', 'name')
-        .populate('subjectId', 'name code')
+        .populate('subjectId', 'name')
         .sort({ day: 1, period: 1 })
     case 'exams':
       return Exam.find({
         sectionId: section._id,
-        published: true,
         ...active,
       })
-        .populate('subjectId', 'name code')
+        .populate('subjectId', 'name')
         .sort({ date: 1, _id: 1 })
     case 'resources':
       return Resource.find({ sectionId: section._id, ...active })
-        .populate('subjectId', 'name code')
+        .populate('subjectId', 'name')
         .populate('teacherId', 'name')
         .sort({ createdAt: -1, _id: -1 })
     case 'dashboard': {
       const [attendance, results, assignments] = await Promise.all([
-        attendanceRead(studentId, query, context),
+        attendanceRead(studentId, context),
         resultsRead(studentId, context),
         assignmentsRead(studentId, context),
       ])
       return {
         name: student.name,
-        section: { ...section.toJSON(), class: classRecord },
+        section: section.name,
         rollNo: enrollment.rollNo,
         attendancePercent: attendance.percentage,
-        latestResult: results[0] || null,
-        assignments,
+        latestResult: results.at(-1) || null,
+        assignments: assignments.length,
       }
     }
     case 'progress':
