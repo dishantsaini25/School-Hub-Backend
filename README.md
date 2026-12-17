@@ -41,3 +41,10 @@ for published exams. Attendance summaries use daily (period-zero) records, and
 assignments use the communication module's published status. Enrollment writes
 reserve capacity transactionally, and timetable uniqueness is enforced by
 session, day, period, teacher, and section.
+
+Attendance and results are returned in chronological order. An empty daily
+attendance summary has zero days and a null percentage. Result grades are A+
+(90%+), A (80-89.99%), B (60-79.99%), C (40-59.99%), and F (below 40%);
+absences use `isAbsent` and do not have a separate grade. Parent progress is
+available through the shared academic view and contains `results` and
+`monthlyAttendance`; it is not exposed as a student `/progress` endpoint.

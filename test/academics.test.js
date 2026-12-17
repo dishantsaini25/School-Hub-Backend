@@ -180,6 +180,20 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
 
   await t.test('model contracts, periods, and model registration', async () => {
     assert.deepEqual(states, ['present', 'absent', 'late', 'leave'])
+    assert.ok(
+      [
+        AcademicSession,
+        Class,
+        Section,
+        Subject,
+        Enrollment,
+        Allocation,
+        Attendance,
+        Timetable,
+        Exam,
+        Mark,
+      ].every((Model) => Model?.modelName),
+    )
     assert.equal(mongoose.model('Assignment'), Assignment)
     assert.equal(mongoose.model('Resource'), Resource)
     assert.equal(mongoose.model('Submission'), Submission)
@@ -273,6 +287,16 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       rollNo: 'A-01',
     })
     await assert.rejects(transaction(() => seat(wrongRole)), (error) => error.http === 404)
+    const unknownStudent = new Enrollment({
+      studentId: new mongoose.Types.ObjectId(),
+      sessionId: f.session.id,
+      sectionId: f.section.id,
+      rollNo: 'A-01',
+    })
+    await assert.rejects(
+      transaction(() => seat(unknownStudent)),
+      (error) => error.http === 404,
+    )
 
     await User.updateOne({ _id: f.student.user.id }, { $set: { archived: true } })
     const inactiveStudent = new Enrollment({
@@ -364,6 +388,48 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       .send({ capacity: 1 })
       .expect(409)
     assert.equal((await Section.findById(f.section.id)).capacity, 3)
+  })
+
+  await t.test('capacity updates serialize with concurrent enrollment', async () => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 2 })
+    await enroll(f, f.student, 'A-01').expect(201)
+    const [capacityResponse, enrollmentResponse] = await Promise.all([
+      api
+        .patch(`/api/v1/admin/sections/${f.section.id}`)
+        .auth(f.admin.token, { type: 'bearer' })
+        .send({ capacity: 1 }),
+      enroll(f, f.sibling, 'A-02'),
+    ])
+    assert.ok(
+      (capacityResponse.status === 200 && enrollmentResponse.status === 409) ||
+        (capacityResponse.status === 409 && enrollmentResponse.status === 201),
+    )
+    const section = await Section.findById(f.section.id)
+    const enrollmentCount = await Enrollment.countDocuments({
+      sectionId: f.section.id,
+      archived: false,
+    })
+    assert.ok(enrollmentCount <= section.capacity)
+  })
+
+  await t.test('enrollment retries a transient seat-lock transaction failure', async (t) => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 1 })
+    const update = Section.updateOne
+    let attempts = 0
+    t.mock.method(Section, 'updateOne', function (...args) {
+      attempts += 1
+      if (attempts === 1) {
+        const error = new mongoose.mongo.MongoServerError({ message: 'retry' })
+        error.addErrorLabel('TransientTransactionError')
+        throw error
+      }
+      return update.apply(this, args)
+    })
+    await enroll(f, f.student, 'A-01').expect(201)
+    assert.equal(attempts, 2)
+    assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 1)
   })
 
   await t.test('teacher and section timetable slots are unique and class scope is validated', async () => {
@@ -494,10 +560,12 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
   await t.test('authorization separates daily attendance from exact subject allocations', async () => {
     await clearDatabase()
     const f = await fixture()
-    assert.equal(
-      (await allowed(f.classTeacher.user.id, f.section.id)).id,
+    const classTeacherSection = await allowed(
+      f.classTeacher.user.id,
       f.section.id,
     )
+    assert.ok(classTeacherSection instanceof Section)
+    assert.equal(classTeacherSection.id, f.section.id)
     assert.equal(
       (await allowed(f.mathTeacher.user.id, f.section.id, f.math.id)).id,
       f.section.id,
@@ -672,17 +740,20 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       published: false,
     })
     for (const [name, date, marks] of [
-      ['Ninety percent', '2026-12-13', 90],
-      ['Sixty percent', '2026-12-14', 60],
-      ['Forty percent', '2026-12-15', 40],
-      ['Below forty percent', '2026-12-16', 39],
+      ['89.99 percent', '2026-12-13', 8999],
+      ['Ninety percent', '2026-12-14', 9000],
+      ['79.99 percent', '2026-12-15', 7999],
+      ['Sixty percent', '2026-12-16', 6000],
+      ['59.99 percent', '2026-12-17', 5999],
+      ['Forty percent', '2026-12-18', 4000],
+      ['39.99 percent', '2026-12-19', 3999],
     ]) {
       const exam = await Exam.create({
         sectionId: f.section.id,
         subjectId: f.math.id,
         name,
         date,
-        maxMarks: 100,
+        maxMarks: 10000,
         published: true,
       })
       await Mark.create({
@@ -848,22 +919,36 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       [
         'Published paper',
         'Absent paper',
+        '89.99 percent',
         'Ninety percent',
+        '79.99 percent',
         'Sixty percent',
+        '59.99 percent',
         'Forty percent',
-        'Below forty percent',
+        '39.99 percent',
       ],
     )
     assert.ok(results.body.data.every((result) => !('exam' in result)))
     assert.deepEqual(
       results.body.data.map((result) => result.grade),
-      ['A', 'F', 'A+', 'B', 'C', 'F'],
+      ['A', 'F', 'A', 'A+', 'B', 'B', 'C', 'C', 'F'],
     )
     assert.equal(results.body.data[1].isAbsent, true)
-    assert.equal(results.body.data[2].percentage, 90)
-    assert.equal(results.body.data[3].percentage, 60)
-    assert.equal(results.body.data[4].percentage, 40)
-    assert.equal(results.body.data[5].percentage, 39)
+    assert.deepEqual(Object.keys(results.body.data[0]).sort(), [
+      'date',
+      'examId',
+      'examName',
+      'grade',
+      'isAbsent',
+      'marksObtained',
+      'maxMarks',
+      'percentage',
+      'subjectName',
+    ])
+    assert.deepEqual(
+      results.body.data.slice(2).map((result) => result.percentage),
+      [89.99, 90, 79.99, 60, 59.99, 40, 39.99],
+    )
 
     const assignments = await getStudent('assignments').expect(200)
     assert.equal(assignments.body.data.length, 2)
@@ -878,10 +963,13 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
         'Published paper',
         'Absent paper',
         'Draft paper',
+        '89.99 percent',
         'Ninety percent',
+        '79.99 percent',
         'Sixty percent',
+        '59.99 percent',
         'Forty percent',
-        'Below forty percent',
+        '39.99 percent',
       ],
     )
     assert.ok(!('code' in exams.body.data[0].subjectId))
@@ -891,19 +979,53 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.ok(!('code' in resources.body.data[0].subjectId))
     assert.ok(!('phone' in resources.body.data[0].teacherId))
     const profile = await getStudent('profile').expect(200)
+    assert.deepEqual(Object.keys(profile.body.data).sort(), [
+      'enrollment',
+      'section',
+      'student',
+    ])
     assert.equal(profile.body.data.student.id, f.student.user.id)
     assert.ok(!('code' in profile.body.data.student))
+    assert.deepEqual(Object.keys(profile.body.data.student).sort(), [
+      'email',
+      'id',
+      'name',
+      'phone',
+    ])
+    assert.equal(typeof profile.body.data.enrollment, 'object')
+    assert.equal(typeof profile.body.data.enrollment.rollNo, 'string')
+    assert.equal(typeof profile.body.data.section, 'object')
     assert.equal(profile.body.data.enrollment.rollNo, 'A-01')
     assert.equal(profile.body.data.section.name, 'A')
+    assert.equal(typeof profile.body.data.section.class.name, 'string')
     const dashboard = await getStudent('dashboard').expect(200)
     assert.equal(dashboard.body.data.name, 'Student One')
     assert.equal(dashboard.body.data.section, 'A')
     assert.equal(typeof dashboard.body.data.section, 'string')
     assert.equal(dashboard.body.data.attendancePercent, 100)
-    assert.equal(dashboard.body.data.latestResult.examName, 'Below forty percent')
+    assert.equal(dashboard.body.data.latestResult.examName, '39.99 percent')
     assert.ok(!('exam' in dashboard.body.data.latestResult))
     assert.equal(dashboard.body.data.assignments, 2)
     assert.equal(typeof dashboard.body.data.assignments, 'number')
+    assert.deepEqual(Object.keys(dashboard.body.data).sort(), [
+      'assignments',
+      'attendancePercent',
+      'latestResult',
+      'name',
+      'rollNo',
+      'section',
+    ])
+    assert.deepEqual(Object.keys(dashboard.body.data.latestResult).sort(), [
+      'date',
+      'examId',
+      'examName',
+      'grade',
+      'isAbsent',
+      'marksObtained',
+      'maxMarks',
+      'percentage',
+      'subjectName',
+    ])
     const teachers = await getStudent('teachers').expect(200)
     assert.equal(teachers.body.data[0].teacherId.name, 'Math teacher')
     assert.ok(!('code' in teachers.body.data[0].teacherId))
@@ -923,14 +1045,29 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'results',
       { sessionId },
     )
-    assert.equal(parentResults.length, 6)
+    assert.equal(parentResults.length, 9)
     const parentProgress = await parentView(
       f.parent.user.id,
       f.student.user.id,
       'progress',
       { sessionId },
     )
-    assert.equal(parentProgress.results.length, 6)
+    assert.deepEqual(Object.keys(parentProgress).sort(), [
+      'monthlyAttendance',
+      'results',
+    ])
+    assert.equal(parentProgress.results.length, 9)
+    assert.deepEqual(Object.keys(parentProgress.results[0]).sort(), [
+      'date',
+      'examId',
+      'examName',
+      'grade',
+      'isAbsent',
+      'marksObtained',
+      'maxMarks',
+      'percentage',
+      'subjectName',
+    ])
     assert.deepEqual(parentProgress.monthlyAttendance, [
       { month: '2026-11', days: 1, percentage: 100 },
       { month: '2026-12', days: 2, percentage: 100 },
@@ -1007,6 +1144,11 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
       .auth(f.admin.token, { type: 'bearer' })
       .send({ name: 'Changed marked paper' })
+      .expect(409)
+    await api
+      .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
+      .auth(f.admin.token, { type: 'bearer' })
+      .send({ date: '2026-12-21' })
       .expect(409)
     await api
       .patch(`/api/v1/admin/exams/${draftResponse.body.data._id}`)
