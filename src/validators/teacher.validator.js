@@ -1,6 +1,6 @@
 import { id, date, long, positive, reason, text, pages } from '../validators/common.validator.js'
 import { z } from 'zod'
-import { states } from '../models/attendance.model.js'
+import { states } from '../utils/attendanceStates.util.js'
 
 export const assignmentPatchFields = {
   title: text,

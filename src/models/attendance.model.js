@@ -1,8 +1,9 @@
 import { model, choice } from '../utils/schema.util.js'
 import { user, sectionId, subjectId } from '../utils/modelRefs.util.js'
 import { date } from '../validators/common.validator.js'
+import { states } from '../utils/attendanceStates.util.js'
 
-export const states = ['present', 'absent', 'late', 'leave']
+export { states }
 
 export const Attendance = model(
   'Attendance',

@@ -1,4 +1,5 @@
-import express from 'express'
+import { router } from './routers/index.js'
+import { contract } from './contracts/index.js'
 import { z } from 'zod'
 import { transaction } from './config.js'
 import { authorize } from './middleware/auth.middleware.js'
@@ -12,8 +13,7 @@ import { pages } from './validators/common.validator.js'
 
 export { audit, errors, limiter, page }
 
-export const router = express.Router()
-export const contract = []
+export { router, contract }
 export const { route, crud } = bindLegacyRoutes(router, contract)
 
 export function bindLegacyRoutes(destination, metadata) {
