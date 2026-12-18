@@ -26,6 +26,11 @@ import {
   listApplicationsSchema,
   reviewApplicationSchema,
   enrollApplicationSchema,
+  queryPolicySchema,
+  createPaymentOrderSchema,
+  verifyPaymentSchema,
+  handlePaymentWebhookSchema,
+  readPaymentReceiptSchema,
 } from '../validators/family.validator.js'
 import { entry } from './entry.js'
 
@@ -250,5 +255,45 @@ export const familyContract = [
     status: 201,
     output: 'Enrollment',
     schema: enrollApplicationSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/ai/query',
+    access: 'any',
+    status: 200,
+    output: 'answer, grounded, sources[]',
+    schema: queryPolicySchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/payments/orders',
+    access: 'payer',
+    status: 201,
+    output: 'paymentId, orderId, keyId, amount, currency',
+    schema: createPaymentOrderSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/payments/verify',
+    access: 'payer',
+    status: 200,
+    output: 'paymentId, status',
+    schema: verifyPaymentSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/payments/webhook',
+    access: 'signed',
+    status: 200,
+    output: 'paymentId, status or null',
+    schema: handlePaymentWebhookSchema,
+  }),
+  entry({
+    method: 'GET',
+    path: '/payments/:id/receipt',
+    access: 'payer',
+    status: 200,
+    output: 'receiptNo, amountPaise, paidAt, currency',
+    schema: readPaymentReceiptSchema,
   }),
 ]

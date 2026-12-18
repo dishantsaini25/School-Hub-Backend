@@ -140,3 +140,32 @@ export const enrollApplicationSchema = {
   }),
   query: z.strictObject({}),
 }
+
+export const queryPolicySchema = {
+  body: z.strictObject({ question: z.string().trim().min(3).max(500) }),
+  query: z.strictObject({}),
+}
+
+export const createPaymentOrderSchema = {
+  body: z.strictObject({ invoiceId: id }),
+  query: z.strictObject({}),
+}
+
+export const verifyPaymentSchema = {
+  body: z.strictObject({
+    razorpay_order_id: text,
+    razorpay_payment_id: z.string().regex(/^pay_[a-zA-Z0-9]+$/),
+    razorpay_signature: text,
+  }),
+  query: z.strictObject({}),
+}
+
+export const handlePaymentWebhookSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}
+
+export const readPaymentReceiptSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}
