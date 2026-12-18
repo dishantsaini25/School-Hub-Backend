@@ -1,11 +1,4 @@
-import express from 'express'
-import { bindLegacyRoutes } from '../http.js'
+import { familyRouter } from './family.router.js'
 
-// These bindings are removed at C4-J after the native routers are in place.
-function legacyRouter() {
-  const router = express.Router()
-  const contract = []
-  return { router, contract, ...bindLegacyRoutes(router, contract) }
-}
-
-export const family = legacyRouter()
+// Compatibility for the Family suite until C4-J.
+export const family = { router: familyRouter }
