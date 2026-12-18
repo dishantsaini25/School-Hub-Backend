@@ -213,3 +213,10 @@ export const listEnquiriesSchema = {
   body: z.strictObject({}),
   query: z.strictObject(pages),
 }
+
+export const listAuditLogsSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject(pages),
+}
+
+export const readAdminDashboardSchema = publicReadSchema()

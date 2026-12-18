@@ -46,6 +46,8 @@ import {
   archiveMediaSchema,
   submitEnquirySchema,
   listEnquiriesSchema,
+  listAuditLogsSchema,
+  readAdminDashboardSchema,
 } from '../validators/cms.validator.js'
 import { entry } from './entry.js'
 
@@ -433,5 +435,22 @@ export const cmsContract = [
     output: 'Enquiry[]',
     schema: listEnquiriesSchema,
     list: true,
+  }),
+  entry({
+    method: 'GET',
+    path: '/admin/audit-logs',
+    access: 'admin',
+    status: 200,
+    output: 'Audit[]',
+    schema: listAuditLogsSchema,
+    list: true,
+  }),
+  entry({
+    method: 'GET',
+    path: '/admin/dashboard',
+    access: 'admin',
+    status: 200,
+    output: 'students, pending, unpaid, recent',
+    schema: readAdminDashboardSchema,
   }),
 ]
