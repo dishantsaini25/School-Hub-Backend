@@ -38,6 +38,13 @@ import {
   createCmsSettingSchema,
   updateCmsSettingSchema,
   archiveCmsSettingSchema,
+  listPublicGallerySchema,
+  listPublicNoticesSchema,
+  listPublicEventsSchema,
+  listPublicFaqsSchema,
+  listPublicSettingsSchema,
+  readPublicHomeSchema,
+  readPublicPageSchema,
 } from '../validators/cms.validator.js'
 
 export const cmsRouter = express.Router()
@@ -285,4 +292,53 @@ cmsRouter.delete(
   authorize('admin'),
   validateRequest(archiveCmsSettingSchema),
   cmsController.archiveCmsSetting,
+)
+
+cmsRouter.get(
+  '/public/gallery',
+  authorize('public'),
+  validateRequest(listPublicGallerySchema),
+  cmsController.listPublicGallery,
+)
+
+cmsRouter.get(
+  '/public/notices',
+  authorize('public'),
+  validateRequest(listPublicNoticesSchema),
+  cmsController.listPublicNotices,
+)
+
+cmsRouter.get(
+  '/public/events',
+  authorize('public'),
+  validateRequest(listPublicEventsSchema),
+  cmsController.listPublicEvents,
+)
+
+cmsRouter.get(
+  '/public/faqs',
+  authorize('public'),
+  validateRequest(listPublicFaqsSchema),
+  cmsController.listPublicFaqs,
+)
+
+cmsRouter.get(
+  '/public/settings',
+  authorize('public'),
+  validateRequest(listPublicSettingsSchema),
+  cmsController.listPublicSettings,
+)
+
+cmsRouter.get(
+  '/public/home',
+  authorize('public'),
+  validateRequest(readPublicHomeSchema),
+  cmsController.readPublicHome,
+)
+
+cmsRouter.get(
+  '/public/pages/:slug',
+  authorize('public'),
+  validateRequest(readPublicPageSchema),
+  cmsController.readPublicPage,
 )
