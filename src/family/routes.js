@@ -7,9 +7,12 @@ import { notify } from '../communication/models.js'
 import { digest, linked, secret } from '../identity/auth.js'
 import { ParentLink, User } from '../identity/models.js'
 import { email, makeUser } from '../identity/routes.js'
-import { crud, page, route } from '../http.js'
+import { page } from '../http.js'
+import { family } from '../routers/legacy.js'
 import { active, check, date, get, id, one, password, positive, same, text, today } from '../schema.js'
 import { Application, FeeStructure, Invoice, LeaveRequest, Payment } from './models.js'
+
+const { crud, route } = family
 
 route(
   'GET',

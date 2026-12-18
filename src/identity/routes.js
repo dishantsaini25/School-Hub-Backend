@@ -1,16 +1,18 @@
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { Allocation, Enrollment, Section } from '../academics/models.js'
-import { crud, route } from '../http.js'
+import { auth, health, identity } from '../routers/legacy.js'
 import { active, check, get, id, password, reason, role, same, text } from '../schema.js'
 import { account, login, logout, refresh } from './auth.js'
 import { ParentLink, User } from './models.js'
 
 export const email = z.email().max(160).toLowerCase()
 
-route('GET', '/health', 'public', {}, 'status', () => ({ status: 'up' }))
+const { crud, route } = identity
 
-route(
+health.route('GET', '/health', 'public', {}, 'status', () => ({ status: 'up' }))
+
+auth.route(
   'POST',
   '/auth/login',
   'public',
@@ -20,7 +22,7 @@ route(
   { status: 200, limit: 15 },
 )
 
-route(
+auth.route(
   'POST',
   '/auth/refresh',
   'public',
@@ -30,11 +32,11 @@ route(
   { status: 200, limit: 30 },
 )
 
-route('POST', '/auth/logout', 'any', {}, 'null', logout, { status: 200 })
-route('GET', '/auth/me', 'any', {}, 'User', (ctx) => get(User, ctx.actor.id))
+auth.route('POST', '/auth/logout', 'any', {}, 'null', logout, { status: 200 })
+auth.route('GET', '/auth/me', 'any', {}, 'User', (ctx) => get(User, ctx.actor.id))
 
 // The password-change branch of logout revokes every session for this user.
-route(
+auth.route(
   'PATCH',
   '/auth/password',
   'any',

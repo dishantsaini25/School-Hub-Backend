@@ -13,8 +13,9 @@ import {
 } from '../academics/models.js'
 import { allowed, current, enrolled } from '../academics/service.js'
 import { LeaveRequest } from '../family/models.js'
-import { audit, page, route } from '../http.js'
+import { audit, page } from '../http.js'
 import { account } from '../identity/auth.js'
+import { teacher } from '../routers/legacy.js'
 import {
   active,
   check,
@@ -30,6 +31,8 @@ import {
   today,
 } from '../schema.js'
 import { Assignment, Resource, Submission, notify } from './models.js'
+
+const { route } = teacher
 
 export const assignmentPatchFields = {
   title: text,

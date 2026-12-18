@@ -22,7 +22,8 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract, router } = await import('../src/http.js')
+const { contract } = await import('../src/http.js')
+const { family } = await import('../src/routers/legacy.js')
 const { Audit, User, Login, ParentLink } = await import('../src/identity/models.js')
 const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, Section, Subject, Timetable } =
   await import('../src/academics/models.js')
@@ -148,7 +149,7 @@ function expectError(body, code, message, fieldErrors = {}) {
 }
 
 function rateMiddleware(method, path) {
-  const layer = router.stack.find((entry) =>
+  const layer = family.router.stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method.toLowerCase()],
   )
   return layer?.route.stack.find(({ handle }) => typeof handle.resetKey === 'function')?.handle

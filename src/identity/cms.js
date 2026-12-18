@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { crud } from '../http.js'
+import { cms } from '../routers/legacy.js'
 import { choice, date, get, id, long, model, ref, text } from '../schema.js'
 
 export const Media = model('Media', { url: String, publicId: String })
@@ -34,7 +34,7 @@ for (const [type, { fields, input, keys, validate }] of Object.entries(catalog))
     { title: String, body: String, status: choice(statuses), ...fields },
     keys,
   )
-  crud(
+  cms.crud(
     '/admin/cms/' + type,
     Model,
     { title: text, body: long, status: z.enum(statuses), ...input },

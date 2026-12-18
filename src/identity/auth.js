@@ -1,13 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { env, production } from '../config.js'
 import { active, check } from '../schema.js'
+import { secret, digest } from '../utils/crypto.util.js'
 import { User, Login, ParentLink } from './models.js'
 
-export const secret = () => randomBytes(32).toString('hex')
-export const digest = (value) =>
-  createHash('sha256').update(value).digest('hex')
+export { secret, digest }
+
 export const account = (key, role) =>
   User.findOne({ _id: key, role, ...active })
 

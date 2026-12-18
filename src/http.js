@@ -1,62 +1,30 @@
 import express from 'express'
-import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { transaction } from './config.js'
-import { identify } from './identity/auth.js'
-import { Audit } from './identity/models.js'
+import { authorize } from './middleware/auth.middleware.js'
+import { errors } from './middleware/error.middleware.js'
+import { limiter } from './middleware/rateLimit.middleware.js'
 import { active, check, id, one, reason } from './schema.js'
+import { audit } from './services/audit.service.js'
+import { page } from './utils/pagination.util.js'
+import { sendList, sendSuccess } from './utils/response.util.js'
+import { pages } from './validators/common.validator.js'
+
+export { audit, errors, limiter, page }
 
 export const router = express.Router()
 export const contract = []
+export const { route, crud } = bindLegacyRoutes(router, contract)
 
-const pages = {
-  page: z.coerce.number().int().min(1).max(10000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-}
-
-export async function page(query, { page, limit }) {
-  const total = await query.clone().countDocuments()
-  const rows = await query
-    .sort({ createdAt: -1, _id: -1 })
-    .skip((page - 1) * limit)
-    .limit(limit)
-  return {
-    rows,
-    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
-  }
-}
-
-export const limiter = (limit) =>
-  rateLimit({
-    windowMs: 60000,
-    limit,
-    handler: (req, res, next) =>
-      next(Object.assign(new Error('Try again later'), { http: 429 })),
-  })
-
-export const audit = (actor, action, target, reason, before) =>
-  Audit.create({ actorId: actor?.id, action, target, reason, before })
-
-function authorize(access) {
-  return async (req, res, next) => {
-    // Handlers with their own signature or status token verify it separately.
-    if (['public', 'signed', 'applicant'].includes(access)) return next()
-    if (access === 'payer' && req.get('X-Status-Token')) return next()
-
-    const token = req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]
-    req.actor = await identify(token)
-    const roles = access === 'payer' ? ['parent'] : access.split('|')
-    check(
-      access === 'any' || roles.includes(req.actor.role),
-      403,
-      'Role denied',
-    )
-    next()
-  }
+export function bindLegacyRoutes(destination, metadata) {
+  const route = registerRoute.bind(null, destination, metadata)
+  return { route, crud: registerCrud.bind(null, route) }
 }
 
 // A single declaration drives Express routing and the exported API contract.
-export function route(
+function registerRoute(
+  destination,
+  metadata,
   method,
   path,
   access,
@@ -72,7 +40,7 @@ export function route(
     ...(options.list ? pages : {}),
   })
   const status = options.status ?? (method === 'POST' ? 201 : 200)
-  contract.push({
+  metadata.push({
     method,
     path,
     access,
@@ -83,7 +51,7 @@ export function route(
     list: Boolean(options.list),
   })
 
-  router[method.toLowerCase()](
+  destination[method.toLowerCase()](
     path,
     ...(options.limit ? [limiter(options.limit)] : []),
     authorize(access),
@@ -116,15 +84,14 @@ export function route(
       const result =
         write && !options.external ? await transaction(run) : await run()
       ctx.afterCommit?.()
-      const payload = options.list
-        ? { data: result.rows, pagination: result.pagination }
-        : { data: result }
-      res.status(status).json({ success: true, message: 'OK', ...payload })
+      if (options.list) sendList(res, status, result)
+      else sendSuccess(res, status, result)
     },
   )
 }
 
-export function crud(
+function registerCrud(
+  route,
   path,
   Model,
   fields,
@@ -181,43 +148,5 @@ export function crud(
     doc.archived = true
     doc.archiveReason = ctx.body.reason
     return doc.save()
-  })
-}
-
-const errorCodes = {
-  400: 'INVALID',
-  401: 'UNAUTHORIZED',
-  403: 'FORBIDDEN',
-  404: 'NOT_FOUND',
-  409: 'CONFLICT',
-  429: 'LIMIT',
-  500: 'INTERNAL',
-}
-
-function errorStatus(error) {
-  if (error.http) return error.http
-  if (error.code === 11000 || error.name === 'VersionError') return 409
-  if (
-    error instanceof z.ZodError ||
-    ['ValidationError', 'MulterError', 'CastError'].includes(error.name) ||
-    [400, 413].includes(error.status)
-  )
-    return 400
-  return 500
-}
-
-export function errors(error, req, res, next) {
-  if (res.headersSent) return next(error)
-  const status = errorStatus(error)
-  const code = errorCodes[status]
-  const fieldErrors = Object.fromEntries(
-    (error.issues || []).map((issue) => [issue.path.join('.'), issue.message]),
-  )
-  if (status === 500) console.error(req.method, req.route?.path, error.name)
-  res.status(status).json({
-    success: false,
-    code,
-    message: error.http ? error.message : code,
-    fieldErrors,
   })
 }

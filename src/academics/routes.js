@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { crud, route } from '../http.js'
+import { academics, student } from '../routers/legacy.js'
 import { account } from '../identity/auth.js'
 import { active, check, date, get, id, positive, same, text } from '../schema.js'
 import { Assignment, Resource, Submission } from '../communication/models.js'
@@ -20,6 +20,8 @@ import {
   seat,
   view as academicView,
 } from './service.js'
+
+const { crud } = academics
 
 const period = z.number().int().min(1).max(8)
 const day = z.number().int().min(1).max(6)
@@ -326,7 +328,7 @@ async function studentRead({ actor, query }, kind) {
 }
 
 for (const [kind, output] of Object.entries(reads)) {
-  route(
+  student.route(
     'GET',
     '/student/' + kind,
     'student',
