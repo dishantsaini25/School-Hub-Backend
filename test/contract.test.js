@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
 import mongoose from 'mongoose'
+import { assertContractParity, loadRegression } from './helpers/apiRegression.js'
 
 Object.assign(process.env, {
   DOTENV_CONFIG_PATH: devNull,
@@ -18,9 +19,11 @@ Object.assign(process.env, {
 await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 
-test('combined startup API contract has 163 unique operations and one health route', () => {
+test('combined startup API contract preserves 163 original operations, approved additions and one health route', () => {
+  const { baseline, additions } = loadRegression()
+  assertContractParity(contract, baseline, additions)
   const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 163)
+  assert.equal(keys.length, 163 + additions.length)
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
   assert.deepEqual(
