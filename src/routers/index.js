@@ -1,13 +1,17 @@
 import { contract, router } from '../http.js'
-import { academics, auth, cms, family, health, identity, student, teacher } from './legacy.js'
+import { healthContract } from '../contracts/health.contract.js'
+import { authContract } from '../contracts/auth.contract.js'
+import { healthRouter } from './health.router.js'
+import { authRouter } from './auth.router.js'
+import { academics, cms, family, identity, student, teacher } from './legacy.js'
 import '../identity/routes.js'
 import '../identity/cms.js'
 import '../academics/routes.js'
 import '../communication/teacher.js'
 import '../family/routes.js'
 
-router.use(health.router)
-router.use(auth.router)
+router.use(healthRouter)
+router.use(authRouter)
 router.use(identity.router)
 router.use(cms.router)
 router.use(academics.router)
@@ -16,8 +20,8 @@ router.use(teacher.router)
 router.use(family.router)
 
 contract.push(
-  ...health.contract,
-  ...auth.contract,
+  ...healthContract,
+  ...authContract,
   ...identity.contract,
   ...cms.contract,
   ...academics.contract,

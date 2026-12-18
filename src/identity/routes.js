@@ -3,50 +3,16 @@ import { z } from 'zod'
 import { Allocation } from '../models/allocation.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
-import { auth, health, identity } from '../routers/legacy.js'
+import { identity } from '../routers/legacy.js'
 import { active, check, get, id, password, reason, role, same, text } from '../schema.js'
-import { account, login, logout, refresh } from './auth.js'
+import { account } from '../services/identity.service.js'
+import { email } from '../validators/identity.validator.js'
 import { ParentLink } from '../models/parentLink.model.js'
 import { User } from '../models/user.model.js'
 
-export const email = z.email().max(160).toLowerCase()
+export { email }
 
 const { crud, route } = identity
-
-health.route('GET', '/health', 'public', {}, 'status', () => ({ status: 'up' }))
-
-auth.route(
-  'POST',
-  '/auth/login',
-  'public',
-  { email, password },
-  'user, accessToken + cookie',
-  login,
-  { status: 200, limit: 15 },
-)
-
-auth.route(
-  'POST',
-  '/auth/refresh',
-  'public',
-  {},
-  'user, accessToken + cookie',
-  refresh,
-  { status: 200, limit: 30 },
-)
-
-auth.route('POST', '/auth/logout', 'any', {}, 'null', logout, { status: 200 })
-auth.route('GET', '/auth/me', 'any', {}, 'User', (ctx) => get(User, ctx.actor.id))
-
-// The password-change branch of logout revokes every session for this user.
-auth.route(
-  'PATCH',
-  '/auth/password',
-  'any',
-  { currentPassword: password, newPassword: password },
-  'null',
-  logout,
-)
 
 const profile = {
   name: text,

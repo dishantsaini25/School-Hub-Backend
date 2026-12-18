@@ -8,8 +8,6 @@ function legacyRouter() {
   return { router, contract, ...bindLegacyRoutes(router, contract) }
 }
 
-export const health = legacyRouter()
-export const auth = legacyRouter()
 export const identity = legacyRouter()
 export const cms = legacyRouter()
 export const academics = legacyRouter()

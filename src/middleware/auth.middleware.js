@@ -1,4 +1,4 @@
-import { identify } from '../identity/auth.js'
+import { identify } from '../services/auth.service.js'
 import { check } from '../utils/error.util.js'
 
 export function authorize(access) {
