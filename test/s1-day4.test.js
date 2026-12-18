@@ -345,3 +345,161 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     assert.equal(deletes.callCount(), 0)
   })
 })
+
+test('public enquiry submission and admin listing on an isolated replica', { timeout: 90000 }, async (t) => {
+  env.MONGODB_URI = await startReplica(t)
+  assert.ok(env.MONGODB_URI)
+  await connect()
+
+  const { Audit } = await import('../src/models/audit.model.js')
+  const { Enquiry } = await import('../src/models/enquiry.model.js')
+  const { cmsRouter } = await import('../src/routers/cms.router.js')
+  const { makeUser } = await import('../src/services/identity.service.js')
+  const api = request(app)
+  const publicPath = '/api/v1/public/enquiries'
+  const adminPath = '/api/v1/admin/enquiries'
+  const example = {
+    name: '  School Visitor  ',
+    email: 'VISITOR@school.test',
+    message: '  Please share the office hours.  ',
+  }
+  const normalized = { name: 'School Visitor', email: 'visitor@school.test', message: 'Please share the office hours.' }
+  const action = 'POST /public/enquiries'
+  const layer = cmsRouter.stack.find(({ route }) => route.path === '/public/enquiries' && route.methods.post)
+  const quota = layer.route.stack[0].handle
+
+  function resetQuota() {
+    for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) quota.resetKey(key)
+  }
+
+  async function signIn(role) {
+    const credentials = { email: role + '@enquiry.school.test', password: randomBytes(32).toString('hex') }
+    await makeUser({ ...credentials, name: 'Enquiry test account', role })
+    const { body } = await api.post('/api/v1/auth/login').send(credentials).expect(200)
+    return body.data.accessToken
+  }
+
+  function list(token) {
+    const call = api.get(adminPath)
+    return token ? call.auth(token, { type: 'bearer' }) : call
+  }
+
+  const admin = await signIn('admin')
+  const teacher = await signIn('teacher')
+  const post = (body = example) => api.post(publicPath).send(body)
+  const ok = (data, pagination) => ({ success: true, message: 'OK', data, pagination })
+
+  await t.test('lists only for admins, with an empty paginated result and no public read', async () => {
+    const auditCount = await Audit.countDocuments()
+    await list().expect(401)
+    await list(teacher).expect(403)
+    await api.get(publicPath).expect(404)
+    await list(admin).expect(200, ok([], { page: 1, limit: 25, total: 0, totalPages: 0 }))
+    assert.equal(await Audit.countDocuments(), auditCount)
+  })
+
+  await t.test('rejects invalid and client-managed fields without persisting or auditing', async () => {
+    for (const key of ['name', 'email', 'message']) {
+      const missing = { ...example }
+      delete missing[key]
+      await post(missing).expect(400)
+    }
+
+    resetQuota()
+    for (const patch of [
+      { name: ' ' },
+      { name: 'a'.repeat(181) },
+      { email: 'invalid-email' },
+      { email: 'a'.repeat(155) + '@school.test' },
+      { message: ' ' },
+    ]) {
+      await post({ ...example, ...patch }).expect(400)
+    }
+
+    resetQuota()
+    await post({ ...example, message: 'a'.repeat(2001) }).expect(400)
+    await post({ ...example, phone: '1234567890' }).expect(400)
+    await post({ ...example, archived: true, createdAt: '2026-01-01', actorId: admin }).expect(400)
+    await post().query({ limit: 1 }).expect(400)
+    assert.equal(await Enquiry.countDocuments(), 0)
+    assert.equal(await Audit.countDocuments({ action }), 0)
+  })
+
+  await t.test('anon submission returns only a ticket and audits the committed retry once', async (retry) => {
+    resetQuota()
+    let auditCalls = 0
+    const create = Audit.create
+    retry.mock.method(Audit, 'create', function (doc) {
+      if (++auditCalls === 1) {
+        const error = new mongoose.mongo.MongoServerError({ message: 'synthetic enquiry retry' })
+        error.addErrorLabel('TransientTransactionError')
+        throw error
+      }
+      return create.call(this, doc)
+    })
+    const { body } = await post().expect(201)
+    assert.match(body.data.ticketId, /^[a-f0-9]{24}$/)
+    assert.deepEqual(body, { success: true, message: 'OK', data: { ticketId: body.data.ticketId } })
+    const row = await Enquiry.findById(body.data.ticketId).lean()
+    const { name, email, message, archived } = row
+    assert.deepEqual({ name, email, message }, normalized)
+    assert.equal(archived, false)
+    assert.equal(await Enquiry.countDocuments(), 1)
+    assert.equal(auditCalls, 2)
+    const [audit] = await Audit.find({ action }).lean()
+    assert.equal(await Audit.countDocuments({ action }), 1)
+    assert.equal(audit.actorId, undefined)
+    assert.equal(audit.target, undefined)
+    assert.equal(audit.reason, undefined)
+    assert.equal(audit.before, undefined)
+    assert.deepEqual(Object.keys(audit).sort(), ['__v', '_id', 'action', 'archived', 'createdAt', 'updatedAt'])
+  })
+
+  await t.test('a failed persistence transaction rolls back and returns INTERNAL', async (failure) => {
+    resetQuota()
+    failure.mock.method(Audit, 'create', () => {
+      throw new Error('synthetic audit persistence failure')
+    })
+    await post({ ...example, message: 'Abort this write.' }).expect(500, {
+      success: false, code: 'INTERNAL', message: 'INTERNAL', fieldErrors: {},
+    })
+    assert.equal(await Enquiry.countDocuments(), 1)
+    assert.equal(await Audit.countDocuments({ action }), 1)
+  })
+
+  await t.test('allows five submissions per window and rate-limits the sixth', async () => {
+    resetQuota()
+    for (let index = 0; index < 5; index++) await post().expect(201)
+    const { body } = await post().expect(429)
+    assert.equal(body.code, 'LIMIT')
+    assert.equal(await Enquiry.countDocuments(), 6)
+    assert.equal(await Audit.countDocuments({ action }), 6)
+  })
+
+  await t.test('validates paging and preserves newest-first ordering and reference archive eligibility', async () => {
+    const timestamp = new Date('2099-01-01T00:00:00Z')
+    const [first, second] = await Enquiry.insertMany([
+      { ...normalized, name: 'First', createdAt: timestamp },
+      { ...normalized, name: 'Second', createdAt: timestamp, archived: true },
+    ])
+    const auditCount = await Audit.countDocuments()
+    for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }, { sort: 'asc' }]) {
+      await list(admin).query(query).expect(400)
+    }
+    await list(admin).send({ unexpected: true }).expect(400)
+    const expected = (row) => ({
+      _id: row.id,
+      archived: row.archived,
+      name: row.name,
+      email: normalized.email,
+      message: normalized.message,
+      createdAt: timestamp.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    })
+    const paging = { limit: 1, total: 8, totalPages: 8 }
+    await list(admin).query({ limit: 1 }).expect(200, ok([expected(second)], { page: 1, ...paging }))
+    await list(admin).query({ limit: 1, page: 2 }).expect(200, ok([expected(first)], { page: 2, ...paging }))
+    await list(admin).query({ limit: 1, page: 9 }).expect(200, ok([], { page: 9, ...paging }))
+    assert.equal(await Audit.countDocuments(), auditCount)
+  })
+})

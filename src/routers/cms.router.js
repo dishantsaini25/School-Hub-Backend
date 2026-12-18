@@ -50,6 +50,8 @@ import {
   uploadMediaSchema,
   listMediaSchema,
   archiveMediaSchema,
+  submitEnquirySchema,
+  listEnquiriesSchema,
 } from '../validators/cms.validator.js'
 
 export const cmsRouter = express.Router()
@@ -369,4 +371,19 @@ cmsRouter.delete(
   authorize('admin'),
   validateRequest(archiveMediaSchema),
   cmsController.archiveMedia,
+)
+
+cmsRouter.post(
+  '/public/enquiries',
+  limiter(5),
+  authorize('public'),
+  validateRequest(submitEnquirySchema),
+  cmsController.submitEnquiry,
+)
+
+cmsRouter.get(
+  '/admin/enquiries',
+  authorize('admin'),
+  validateRequest(listEnquiriesSchema),
+  cmsController.listEnquiries,
 )

@@ -44,6 +44,8 @@ import {
   uploadMediaSchema,
   listMediaSchema,
   archiveMediaSchema,
+  submitEnquirySchema,
+  listEnquiriesSchema,
 } from '../validators/cms.validator.js'
 import { entry } from './entry.js'
 
@@ -414,5 +416,22 @@ export const cmsContract = [
     status: 200,
     output: 'Media',
     schema: archiveMediaSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/public/enquiries',
+    access: 'public',
+    status: 201,
+    output: 'ticketId',
+    schema: submitEnquirySchema,
+  }),
+  entry({
+    method: 'GET',
+    path: '/admin/enquiries',
+    access: 'admin',
+    status: 200,
+    output: 'Enquiry[]',
+    schema: listEnquiriesSchema,
+    list: true,
   }),
 ]

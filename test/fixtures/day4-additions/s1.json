@@ -331,5 +331,107 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  {
+    "contract": {
+      "method": "POST",
+      "path": "/public/enquiries",
+      "access": "public",
+      "status": 201,
+      "output": "ticketId",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 160,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "email",
+          "message"
+        ]
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<rate-limit>",
+        "<anonymous>",
+        "<anonymous>",
+        "submitEnquiry"
+      ],
+      "middlewareCount": 4,
+      "rateLimitPositions": [
+        1
+      ]
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/enquiries",
+      "access": "admin",
+      "status": 200,
+      "output": "Enquiry[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "limit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "list": true
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listEnquiries"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
   }
 ]
