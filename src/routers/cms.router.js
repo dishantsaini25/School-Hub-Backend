@@ -52,6 +52,8 @@ import {
   archiveMediaSchema,
   submitEnquirySchema,
   listEnquiriesSchema,
+  listAuditLogsSchema,
+  readAdminDashboardSchema,
 } from '../validators/cms.validator.js'
 
 export const cmsRouter = express.Router()
@@ -386,4 +388,18 @@ cmsRouter.get(
   authorize('admin'),
   validateRequest(listEnquiriesSchema),
   cmsController.listEnquiries,
+)
+
+cmsRouter.get(
+  '/admin/audit-logs',
+  authorize('admin'),
+  validateRequest(listAuditLogsSchema),
+  cmsController.listAuditLogs,
+)
+
+cmsRouter.get(
+  '/admin/dashboard',
+  authorize('admin'),
+  validateRequest(readAdminDashboardSchema),
+  cmsController.readAdminDashboard,
 )

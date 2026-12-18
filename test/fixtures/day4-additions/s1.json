@@ -433,5 +433,82 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/audit-logs",
+      "access": "admin",
+      "status": 200,
+      "output": "Audit[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "limit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "list": true
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listAuditLogs"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/dashboard",
+      "access": "admin",
+      "status": 200,
+      "output": "students, pending, unpaid, recent",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "readAdminDashboard"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
   }
 ]

@@ -503,3 +503,167 @@ test('public enquiry submission and admin listing on an isolated replica', { tim
     assert.equal(await Audit.countDocuments(), auditCount)
   })
 })
+
+test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 }, async (t) => {
+  env.MONGODB_URI = await startReplica(t)
+  assert.ok(env.MONGODB_URI)
+  await connect()
+
+  const { default: jwt } = await import('jsonwebtoken')
+  const { Application } = await import('../src/models/application.model.js')
+  const { Audit } = await import('../src/models/audit.model.js')
+  const { Invoice } = await import('../src/models/invoice.model.js')
+  const { Login } = await import('../src/models/login.model.js')
+  const { User } = await import('../src/models/user.model.js')
+  const syntheticSecret = 'synthetic-secret-must-never-appear'
+  const objectId = () => new mongoose.Types.ObjectId()
+  const api = request(app)
+
+  async function actor(role) {
+    const user = await User.create({
+      name: 'Current ' + role + ' name',
+      role,
+      email: role + '@private.school.test',
+      passwordHash: syntheticSecret,
+    })
+    const login = await Login.create({
+      userId: user.id,
+      tokenHash: randomBytes(32).toString('hex'),
+      expiresAt: new Date(Date.now() + 3600000),
+    })
+    const token = jwt.sign({ sub: user.id, sid: login.id }, env.JWT_SECRET, {
+      algorithm: 'HS256', expiresIn: '15m',
+    })
+    return { user, token }
+  }
+
+  const admin = await actor('admin')
+  const teacher = await actor('teacher')
+  function readAdmin(path, token = admin.token) {
+    const call = api.get('/api/v1/admin/' + path)
+    return token ? call.auth(token, { type: 'bearer' }) : call
+  }
+
+  const success = (data) => ({ success: true, message: 'OK', data })
+  const paged = (rows, page, limit, total) => ({
+    ...success(rows), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  })
+
+  await t.test('both reads enforce admin authorization and strict input', async () => {
+    for (const path of ['audit-logs', 'dashboard']) {
+      await readAdmin(path, '').expect(401)
+      await readAdmin(path, teacher.token).expect(403)
+      await readAdmin(path).send({ internal: true }).expect(400)
+      await readAdmin(path).query({ action: 'unapproved' }).expect(400)
+    }
+    await readAdmin('dashboard').query({ page: 1 }).expect(400)
+    for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }]) {
+      await readAdmin('audit-logs').query(query).expect(400)
+    }
+    assert.equal(await Audit.countDocuments(), 0)
+  })
+
+  await t.test('returns exact empty responses and supports inclusive pagination boundaries', async () => {
+    await readAdmin('dashboard').expect(200, success({ students: 0, pending: 0, unpaid: 0, recent: [] }))
+    await readAdmin('audit-logs').expect(200, paged([], 1, 25, 0))
+    await readAdmin('audit-logs').query({ page: 10000, limit: 100 }).expect(200, paged([], 10000, 100, 0))
+    await readAdmin('audit-logs').query({ page: 1, limit: 1 }).expect(200, paged([], 1, 1, 0))
+    assert.equal(await Audit.countDocuments(), 0)
+  })
+
+  const [archivedActor] = await User.insertMany([
+    { name: 'Archived actor name', email: 'archived@private.school.test', role: 'student', passwordHash: syntheticSecret, archived: true },
+    { name: 'Active student name', email: 'active@private.school.test', role: 'student', passwordHash: syntheticSecret },
+  ])
+  // Resolve names at read time, including for archived users.
+  await User.updateOne({ _id: admin.user._id }, { name: 'Renamed admin' })
+  const missingActor = objectId()
+  const auditInput = [
+    { actorId: teacher.user._id, createdAt: '2026-01-03' },
+    { actorId: admin.user._id, target: 'target-1', createdAt: '2026-01-03' },
+    { actorId: archivedActor._id, target: 'target-2', createdAt: '2026-01-01', archived: true },
+    { createdAt: '2026-01-04' },
+    { actorId: missingActor, createdAt: '2026-01-01' },
+    { actorId: admin.user._id, createdAt: '2026-01-02' },
+  ]
+  const audits = await Audit.insertMany(auditInput.map((row, index) => ({
+    ...row,
+    action: 'synthetic-action-' + index,
+    reason: syntheticSecret,
+    before: JSON.stringify({ nested: { passwordHash: syntheticSecret, refreshToken: syntheticSecret } }),
+    archiveReason: syntheticSecret,
+  })))
+  const originalAudits = await Audit.collection.find().sort({ _id: 1 }).toArray()
+  const labels = [
+    'Current teacher name', 'Renamed admin', 'Archived actor name',
+    'Anonymous / System', 'Unknown actor', 'Renamed admin',
+  ]
+  const expectedRows = audits.map((row, index) => ({
+    _id: row.id,
+    actorId: auditInput[index].actorId?.toString() ?? null,
+    actorLabel: labels[index],
+    action: 'synthetic-action-' + index,
+    target: auditInput[index].target ?? null,
+    createdAt: new Date(auditInput[index].createdAt).toISOString(),
+  }))
+  const newest = [3, 1, 0, 5, 4, 2].map((index) => expectedRows[index])
+  const recent = [5, 4, 3, 2, 1].map((index) => expectedRows[index])
+
+  await t.test('audit list uses the six-field DTO, both sort keys and the approved eligibility', async () => {
+    await readAdmin('audit-logs').expect(200, paged(newest, 1, 25, 6))
+    await readAdmin('audit-logs').query({ page: 2, limit: 2 }).expect(200, paged(newest.slice(2, 4), 2, 2, 6))
+    await readAdmin('audit-logs').query({ page: 4, limit: 2 }).expect(200, paged([], 4, 2, 6))
+  })
+
+  await t.test('dashboard limits recent to five by descending ID and counts each metric independently', async () => {
+    const expectDashboard = (students, pending, unpaid) =>
+      readAdmin('dashboard').expect(200, success({ students, pending, unpaid, recent }))
+
+    await expectDashboard(1, 0, 0)
+    const application = {
+      sessionId: objectId(),
+      classId: objectId(),
+      studentName: 'Synthetic student',
+      guardianName: 'Synthetic guardian',
+      email: 'applicant@private.school.test',
+      tokenHash: syntheticSecret,
+    }
+    await Application.insertMany([
+      { ...application, status: 'submitted' },
+      { ...application, status: 'submitted', archived: true },
+      { ...application, status: 'approved' },
+      { ...application, status: 'rejected' },
+      { ...application, status: 'enrolled' },
+    ])
+    await expectDashboard(1, 2, 0)
+
+    const invoice = { head: 'Synthetic invoice', amountPaise: 3000, dueDate: '2026-12-10' }
+    await Invoice.insertMany([
+      { ...invoice, paid: false },
+      { ...invoice, paid: false, archived: true },
+      { ...invoice, paid: true },
+    ])
+    await expectDashboard(1, 2, 2)
+  })
+
+  await t.test('neither response leaks audit snapshots or user fields and neither read mutates records', async () => {
+    const collections = [User, Login, Application, Invoice, Audit].map((model) => model.collection)
+    const snapshot = () => Promise.all(collections.map((collection) => collection.find().sort({ _id: 1 }).toArray()))
+    const before = await snapshot()
+    const [list, dashboard] = await Promise.all([
+      readAdmin('audit-logs').expect(200),
+      readAdmin('dashboard').expect(200),
+    ])
+    assert.deepEqual(list.body.data, newest)
+    assert.deepEqual(dashboard.body.data.recent, recent)
+    for (const { text } of [list, dashboard]) {
+      assert.ok(!text.includes(syntheticSecret))
+      assert.ok(!text.includes('@private.school.test'))
+      for (const key of ['reason', 'before', 'updatedAt', 'archived', '__v', 'email', 'role', 'passwordHash', 'refreshToken']) {
+        assert.ok(!text.includes(JSON.stringify(key)))
+      }
+    }
+    assert.deepEqual(await snapshot(), before)
+    assert.deepEqual(await Audit.collection.find().sort({ _id: 1 }).toArray(), originalAudits)
+  })
+})
