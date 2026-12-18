@@ -1,5 +1,6 @@
 import { view } from './academicView.service.js'
 import { Assignment } from '../models/assignment.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
 import { Submission } from '../models/submission.model.js'
 import { Section } from '../models/section.model.js'
 import { active, get, same } from '../utils/records.util.js'
@@ -59,6 +60,19 @@ async function lockPublishedAssignment(assignment) {
   check(result.modifiedCount === 1, 409, 'Assignment changed before submission')
 }
 
+async function lockEnrollment(enrollment) {
+  const result = await Enrollment.updateOne(
+    {
+      _id: enrollment._id,
+      __v: enrollment.__v,
+      ...active,
+    },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(result.modifiedCount === 1, 409, 'Enrollment changed before submission')
+}
+
 export function createStudentSubmission(input) {
   return runWrite(
     input,
@@ -77,6 +91,14 @@ export function createStudentSubmission(input) {
         'Student is not enrolled in this assignment section',
       )
 
+      // Seat changes share the Section lock; this Enrollment lock also covers transfers away and archives.
+      const lockedSection = await Section.updateOne(
+        { _id: section._id, __v: section.__v, ...active },
+        { $inc: { __v: 1 } },
+        { timestamps: false },
+      )
+      check(lockedSection.modifiedCount === 1, 409, 'Section roster changed before submission')
+      await lockEnrollment(enrollment)
       await lockPublishedAssignment(assignment)
       check(
         !(await Submission.exists({

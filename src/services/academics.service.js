@@ -462,6 +462,7 @@ export function publishExam(input) {
       const eligibleStudents = new Set(
         roster.map((enrollment) => String(enrollment.studentId._id)),
       )
+      check(eligibleStudents.size > 0, 409, 'Cannot publish an exam with an empty roster')
       const marks = await Mark.find({ examId: exam._id, ...active })
       const marksByStudent = new Map()
       for (const mark of marks) {

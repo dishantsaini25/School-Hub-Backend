@@ -151,6 +151,53 @@ async function examFor(f) {
   })
 }
 
+async function destinationSectionFor(f) {
+  return Section.create({
+    name: 'B',
+    classId: f.section.classId,
+    sessionId: f.session.id,
+    capacity: 20,
+    classTeacherId: f.teacher.user.id,
+  })
+}
+
+function pauseFirstEnrollmentLock(subtest, enrollmentId, expectedVersion, studentId, sessionId) {
+  const originalUpdate = Enrollment.updateOne
+  const originalFind = Enrollment.findOne
+  let arrive
+  let release
+  let paused = false
+  let eligibilityReads = 0
+  const atLock = new Promise((resolve) => { arrive = resolve })
+  const canLock = new Promise((resolve) => { release = resolve })
+  subtest.mock.method(Enrollment, 'updateOne', async function (filter, update, options) {
+    if (String(filter._id) === enrollmentId && update.$inc?.__v === 1) {
+      if (!paused) {
+        paused = true
+        assert.equal(filter.__v, expectedVersion)
+        assert.equal(filter.archived, false)
+        arrive()
+        await canLock
+      }
+    }
+    return originalUpdate.call(this, filter, update, options)
+  })
+  subtest.mock.method(Enrollment, 'findOne', function (filter, ...args) {
+    if (
+      String(filter.studentId) === studentId &&
+      String(filter.sessionId) === sessionId &&
+      filter.archived === false
+    )
+      eligibilityReads += 1
+    return originalFind.call(this, filter, ...args)
+  })
+  return {
+    atLock,
+    release: () => release(),
+    get eligibilityReads() { return eligibilityReads },
+  }
+}
+
 test('S2 Day 4 submission and exam publication workflows', { timeout: 180000 }, async (t) => {
   const uri = await startReplica(t)
   if (!uri) return
@@ -304,6 +351,183 @@ test('S2 Day 4 submission and exam publication workflows', { timeout: 180000 }, 
     await call('PATCH', `/teacher/assignments/${f.assignment.id}`, f.teacher, {
       status: 'draft',
     }).expect(409)
+  })
+
+  await t.test('a concurrent enrollment transfer wins and retry rechecks eligibility', async (subtest) => {
+    await clearDatabase()
+    const f = await fixture()
+    const enrollment = await Enrollment.findOne({ studentId: f.student.user.id })
+    const destination = await destinationSectionFor(f)
+    const sectionVersion = f.section.__v
+    const assignmentVersion = f.assignment.__v
+    const gate = pauseFirstEnrollmentLock(
+      subtest,
+      enrollment.id,
+      enrollment.__v,
+      f.student.user.id,
+      f.session.id,
+    )
+    const submissionRequest = call(
+      'POST',
+      `/student/assignments/${f.assignment.id}/submissions`,
+      f.student,
+      { text: 'Submitted during transfer' },
+    ).then((response) => response)
+
+    try {
+      await Promise.race([
+        gate.atLock,
+        submissionRequest.then((response) =>
+          assert.fail(`Submission passed the enrollment lock: ${response.status}`),
+        ),
+      ])
+      await call('DELETE', `/admin/enrollments/${enrollment.id}`, f.admin, {
+        reason: 'Transfer to another section',
+      }).expect(200)
+      await call('POST', '/admin/enrollments', f.admin, {
+        studentId: f.student.user.id,
+        sessionId: f.session.id,
+        sectionId: destination.id,
+        rollNo: '1',
+      }).expect(201)
+    } finally {
+      gate.release()
+    }
+
+    const response = await submissionRequest
+    assert.equal(response.status, 404)
+    assert.ok(gate.eligibilityReads >= 2)
+    const transferred = await Enrollment.findOne({
+      studentId: f.student.user.id,
+      sessionId: f.session.id,
+      archived: false,
+    })
+    const archived = await Enrollment.findById(enrollment.id)
+    assert.equal(String(transferred.sectionId), destination.id)
+    assert.equal(archived.archived, true)
+    assert.equal(archived.__v, enrollment.__v + 1)
+    assert.equal((await Section.findById(f.section.id)).__v, sectionVersion)
+    assert.equal((await Assignment.findById(f.assignment.id)).__v, assignmentVersion)
+    assert.equal(await Submission.countDocuments({ assignmentId: f.assignment.id }), 0)
+    assert.equal(
+      await Audit.countDocuments({
+        target: f.assignment.id,
+        action: 'POST /student/assignments/:id/submissions',
+      }),
+      0,
+    )
+  })
+
+  await t.test('a concurrent enrollment archive wins and retry rechecks eligibility', async (subtest) => {
+    await clearDatabase()
+    const f = await fixture()
+    const enrollment = await Enrollment.findOne({ studentId: f.student.user.id })
+    const sectionVersion = f.section.__v
+    const assignmentVersion = f.assignment.__v
+    const gate = pauseFirstEnrollmentLock(
+      subtest,
+      enrollment.id,
+      enrollment.__v,
+      f.student.user.id,
+      f.session.id,
+    )
+    const submissionRequest = call(
+      'POST',
+      `/student/assignments/${f.assignment.id}/submissions`,
+      f.student,
+      { text: 'Submitted during archive' },
+    ).then((response) => response)
+
+    try {
+      await Promise.race([
+        gate.atLock,
+        submissionRequest.then((response) =>
+          assert.fail(`Submission passed the enrollment lock: ${response.status}`),
+        ),
+      ])
+      await call('DELETE', `/admin/enrollments/${enrollment.id}`, f.admin, {
+        reason: 'Enrollment ended',
+      }).expect(200)
+    } finally {
+      gate.release()
+    }
+
+    const response = await submissionRequest
+    assert.equal(response.status, 404)
+    assert.ok(gate.eligibilityReads >= 2)
+    const archived = await Enrollment.findById(enrollment.id)
+    assert.equal(archived.archived, true)
+    assert.equal(archived.__v, enrollment.__v + 1)
+    assert.equal((await Section.findById(f.section.id)).__v, sectionVersion)
+    assert.equal((await Assignment.findById(f.assignment.id)).__v, assignmentVersion)
+    assert.equal(await Submission.countDocuments({ assignmentId: f.assignment.id }), 0)
+    assert.equal(
+      await Audit.countDocuments({
+        target: f.assignment.id,
+        action: 'POST /student/assignments/:id/submissions',
+      }),
+      0,
+    )
+  })
+
+  await t.test('a valid submission commits before a later enrollment edit', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const enrollment = await Enrollment.findOne({ studentId: f.student.user.id })
+    const sectionVersion = f.section.__v
+    const enrollmentVersion = enrollment.__v
+
+    await call(
+      'POST',
+      `/student/assignments/${f.assignment.id}/submissions`,
+      f.student,
+      { text: 'Valid before transfer' },
+    ).expect(201)
+    assert.equal((await Section.findById(f.section.id)).__v, sectionVersion + 1)
+    assert.equal((await Enrollment.findById(enrollment.id)).__v, enrollmentVersion + 1)
+
+    await call('PATCH', `/admin/enrollments/${enrollment.id}`, f.admin, {
+      rollNo: '1-updated',
+    }).expect(200)
+    const updatedEnrollment = await Enrollment.findById(enrollment.id)
+    assert.equal(String(updatedEnrollment.sectionId), f.section.id)
+    assert.equal(updatedEnrollment.rollNo, '1-updated')
+    assert.equal(await Submission.countDocuments({ assignmentId: f.assignment.id }), 1)
+    assert.equal(
+      await Audit.countDocuments({
+        target: f.assignment.id,
+        action: 'POST /student/assignments/:id/submissions',
+      }),
+      1,
+    )
+  })
+
+  await t.test('empty active roster rejects publication without persisted effects', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    await Enrollment.updateMany(
+      { sectionId: f.section.id },
+      { $set: { archived: true } },
+      { timestamps: false },
+    )
+    const exam = await examFor(f)
+    const path = `/admin/exams/${exam.id}/publish`
+    const sectionVersion = f.section.__v
+    const examVersion = exam.__v
+
+    await call('PATCH', path, f.admin).expect(409)
+    const unchangedExam = await Exam.findById(exam.id)
+    assert.equal(unchangedExam.published, false)
+    assert.equal(unchangedExam.__v, examVersion)
+    assert.equal((await Section.findById(f.section.id)).__v, sectionVersion)
+    assert.equal(await Notification.countDocuments({}), 0)
+    assert.equal(
+      await Audit.countDocuments({
+        target: exam.id,
+        action: 'PATCH /admin/exams/:id/publish',
+      }),
+      0,
+    )
   })
 
   await t.test('exam publication requires a complete valid roster and commits notifications atomically', async () => {
