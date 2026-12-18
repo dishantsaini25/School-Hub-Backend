@@ -249,3 +249,10 @@ export async function archiveExam(req, res) {
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
 }
+
+export async function publishExam(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await academicsService.publishExam(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}

@@ -17,6 +17,8 @@ import { account } from './identity.service.js'
 import { allowed, seat } from './academicScope.service.js'
 import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
 import { runWrite } from './write.service.js'
+import { findTeacherRoster } from './teacherScope.service.js'
+import { notify } from './notification.service.js'
 
 const validateAcademicSession = async (doc, ctx) => {
   check(doc.endDate > doc.startDate, 400, 'End date must be later than start date')
@@ -420,5 +422,74 @@ export function updateExam(input) {
 export function archiveExam(input) {
   return runWrite(input, { action: 'DELETE /admin/exams/:id' }, (attempt) =>
     archiveRecord(Exam, attempt, { remove: guardExamArchive }),
+  )
+}
+
+async function lockSectionRoster(section) {
+  const result = await Section.updateOne(
+    { _id: section._id, __v: section.__v, ...active },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(result.modifiedCount === 1, 409, 'Section roster changed before publication')
+}
+
+export function publishExam(input) {
+  return runWrite(
+    input,
+    { action: 'PATCH /admin/exams/:id/publish' },
+    async ({ actor, key }) => {
+      const exam = await get(Exam, key)
+      check(!exam.published, 409, 'Exam is already published')
+      const section = await get(Section, exam.sectionId)
+
+      await lockSectionRoster(section)
+      const published = await Exam.updateOne(
+        {
+          _id: exam._id,
+          __v: exam.__v,
+          published: false,
+          ...active,
+        },
+        {
+          $set: { published: true, publishedBy: actor.id },
+          $inc: { __v: 1 },
+        },
+      )
+      check(published.modifiedCount === 1, 409, 'Exam changed before publication')
+
+      const roster = await findTeacherRoster(section)
+      const eligibleStudents = new Set(
+        roster.map((enrollment) => String(enrollment.studentId._id)),
+      )
+      check(eligibleStudents.size > 0, 409, 'Cannot publish an exam with an empty roster')
+      const marks = await Mark.find({ examId: exam._id, ...active })
+      const marksByStudent = new Map()
+      for (const mark of marks) {
+        const studentId = String(mark.studentId)
+        check(eligibleStudents.has(studentId), 409, 'Exam contains marks outside the active roster')
+        check(!marksByStudent.has(studentId), 409, 'Exam contains duplicate active marks')
+        check(
+          Number.isSafeInteger(mark.marksObtained) &&
+            mark.marksObtained >= 0 &&
+            mark.marksObtained <= exam.maxMarks &&
+            typeof mark.isAbsent === 'boolean' &&
+            (!mark.isAbsent || mark.marksObtained === 0),
+          409,
+          'Exam contains invalid marks',
+        )
+        marksByStudent.set(studentId, mark)
+      }
+      check(
+        marksByStudent.size === eligibleStudents.size,
+        409,
+        'Exam marks are incomplete for the active roster',
+      )
+
+      for (const studentId of eligibleStudents)
+        await notify(studentId, `Exam results published: ${exam.name}`)
+
+      return get(Exam, exam._id)
+    },
   )
 }

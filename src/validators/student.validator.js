@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { id } from './common.validator.js'
+import { id, long } from './common.validator.js'
 
 const readQuery = { sessionId: id.optional() }
 
@@ -46,4 +46,9 @@ export const getStudentProfileSchema = {
 export const getStudentResourcesSchema = {
   body: z.strictObject({}),
   query: z.strictObject(readQuery),
+}
+
+export const createStudentSubmissionSchema = {
+  body: z.strictObject({ text: long }),
+  query: z.strictObject({}),
 }

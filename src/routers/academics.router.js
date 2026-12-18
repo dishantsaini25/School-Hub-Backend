@@ -43,6 +43,7 @@ import {
   createExamSchema,
   updateExamSchema,
   archiveExamSchema,
+  publishExamSchema,
 } from '../validators/academics.validator.js'
 
 export const academicsRouter = express.Router()
@@ -325,4 +326,11 @@ academicsRouter.delete(
   authorize('admin'),
   validateRequest(archiveExamSchema),
   academicsController.archiveExam,
+)
+
+academicsRouter.patch(
+  '/admin/exams/:id/publish',
+  authorize('admin'),
+  validateRequest(publishExamSchema),
+  academicsController.publishExam,
 )
