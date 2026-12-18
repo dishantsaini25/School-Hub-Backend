@@ -8,6 +8,7 @@ import mongoose from 'mongoose'
 import request from 'supertest'
 import { z } from 'zod'
 import { startReplica } from './replica.js'
+import { assertContractParity, excludeAdditions, loadRegression } from './helpers/apiRegression.js'
 
 const signingKey = randomBytes(32).toString('hex')
 Object.assign(process.env, {
@@ -278,7 +279,9 @@ test('normal app startup registers the complete family route contract', () => {
     ...['leaves', 'invoices', 'dashboard', ...Object.keys(shapes)].map((kind) => childPath + kind),
   ]
   const operations = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(operations.length, 163)
+  const { baseline, additions } = loadRegression()
+  assertContractParity(contract, baseline, additions)
+  assert.equal(operations.length, 163 + additions.length)
   assert.equal(new Set(operations).size, operations.length)
   assert.deepEqual(
     operations.filter((key) => key.startsWith('GET /parent/children')).sort(),
@@ -328,7 +331,7 @@ test('normal app startup registers the complete family route contract', () => {
       { sectionId: id, rollNo: text, studentEmail: email, studentPassword: password, parentPassword: password }],
   ]
   const schema = (fields) => z.toJSONSchema(z.strictObject(fields), { io: 'input' })
-  const familyOperations = contract
+  const familyOperations = excludeAdditions(contract, additions)
     .filter(({ path }) => /^\/(?:parent|public|admin\/(?:fee-structures|invoices|applications))(?:\/|$)/.test(path))
     .map(({ method, path }) => method + ' ' + path)
   assert.equal(expected.length, 26)

@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+// The approved C6-B worklist is fixed. Each owner registers only implemented,
+// independently reviewed additions in its own fixture.
+const ownership = {
+  s1: {
+    cms: [
+      'GET /admin/audit-logs', 'GET /admin/dashboard',
+      'POST /admin/media', 'GET /admin/media', 'DELETE /admin/media/:id',
+      'GET /public/gallery', 'GET /public/notices', 'GET /public/events',
+      'GET /public/faqs', 'GET /public/settings', 'GET /public/home',
+      'GET /public/pages/:slug', 'POST /public/enquiries', 'GET /admin/enquiries',
+    ],
+  },
+  s2: {
+    academics: ['PATCH /admin/exams/:id/publish'],
+    student: ['POST /student/assignments/:id/submissions'],
+  },
+  s3: {
+    teacher: [
+      'PATCH /teacher/submissions/:id',
+      'POST /chat/conversations', 'GET /chat/conversations',
+      'GET /chat/conversations/:id/messages', 'POST /chat/conversations/:id/messages',
+      'PATCH /chat/conversations/:id/read', 'GET /notifications',
+      'PATCH /notifications/:id/read', 'POST /admin/announcements',
+      'GET /admin/knowledge', 'POST /admin/knowledge', 'DELETE /admin/knowledge/:id',
+    ],
+  },
+  s4: {
+    family: [
+      'POST /payments/orders', 'POST /payments/verify', 'POST /payments/webhook',
+      'GET /payments/:id/receipt', 'POST /ai/query',
+    ],
+  },
+}
+
+export const routerGroups = Object.freeze([
+  'health', 'auth', 'identity', 'cms', 'academics', 'student', 'teacher', 'family',
+])
+
+// Accepted C4 native route distribution, independent of future registrations.
+const originalGroupSizes = [1, 5, 23, 35, 40, 9, 24, 26]
+
+export const operationKey = ({ method, path }) => method + ' ' + path
+
+const isRecord = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+function exactFields(value, fields, label) {
+  assert.ok(isRecord(value), label + ' must be an object')
+  assert.deepEqual(Object.keys(value).sort(), [...fields].sort(), label + ' fields')
+}
+
+function checkSchema(schema, label) {
+  assert.ok(isRecord(schema), label + ' must be an object schema')
+  assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema', label)
+  assert.equal(schema.type, 'object', label)
+  assert.equal(schema.additionalProperties, false, label)
+  assert.ok(isRecord(schema.properties), label + ' properties')
+  assert.ok(Object.values(schema.properties).every(isRecord), label + ' property schemas')
+  const required = Object.hasOwn(schema, 'required') ? schema.required : []
+  assert.ok(Array.isArray(required), label + ' required list')
+  assert.equal(new Set(required).size, required.length, label + ' duplicate required fields')
+  assert.ok(required.every((key) => typeof key === 'string' &&
+    Object.hasOwn(schema.properties, key)), label + ' required properties')
+}
+
+function assertUnique(keys, label) {
+  assert.equal(new Set(keys).size, keys.length, label + ' duplicate operation')
+}
+
+function checkMiddleware(runtime, label) {
+  assert.ok(Array.isArray(runtime.middleware), label + ' middleware list')
+  assert.ok(
+    runtime.middleware.length >= 3 &&
+      runtime.middleware.every((name) => typeof name === 'string' && name.trim().length > 0),
+    label + ' middleware names',
+  )
+  assert.equal(runtime.middlewareCount, runtime.middleware.length, label + ' middleware count')
+  assert.deepEqual(runtime.rateLimitPositions,
+    runtime.middleware.flatMap((name, index) => name === '<rate-limit>' ? [index + 1] : []),
+    label + ' limiter positions')
+}
+
+export function validateAdditions(baseline, inventories) {
+  exactFields(inventories, Object.keys(ownership), 'owner inventories')
+  const legacyKeys = new Set(baseline.contract.map(operationKey))
+  const additions = []
+  for (const [owner, groups] of Object.entries(ownership)) {
+    assert.ok(Array.isArray(inventories[owner]), owner + ' inventory must be an array')
+    for (const addition of inventories[owner]) {
+      exactFields(addition, ['contract', 'runtime'], owner + ' addition')
+      const { contract, runtime } = addition
+      exactFields(contract, ['method', 'path', 'access', 'status', 'output', 'body', 'query', 'list'],
+        owner + ' contract')
+      exactFields(runtime, ['group', 'middleware', 'middlewareCount', 'rateLimitPositions'],
+        owner + ' runtime')
+      assert.ok(typeof contract.method === 'string' && typeof contract.path === 'string',
+        owner + ' method and path must be strings')
+      const key = operationKey(contract)
+      assert.ok(!legacyKeys.has(key), 'Baseline operation cannot be added: ' + key)
+      assert.ok(Object.values(groups).some((keys) => keys.includes(key)),
+        owner + ' does not own an approved operation: ' + key)
+      assert.ok(typeof runtime.group === 'string' &&
+        Object.hasOwn(groups, runtime.group) && groups[runtime.group].includes(key),
+        key + ' wrong router group')
+      const roles = typeof contract.access === 'string' ? contract.access.split('|') : []
+      assert.ok(['public', 'signed', 'applicant', 'payer', 'any'].includes(contract.access) ||
+        (roles.length > 0 && new Set(roles).size === roles.length &&
+          roles.every((role) => ['admin', 'teacher', 'student', 'parent'].includes(role))),
+        key + ' invalid access')
+      assert.ok([200, 201].includes(contract.status), key + ' invalid success status')
+      assert.ok(typeof contract.output === 'string' && contract.output.trim().length > 0,
+        key + ' invalid output')
+      assert.equal(typeof contract.list, 'boolean', key + ' list flag')
+      checkSchema(contract.body, key + ' body')
+      checkSchema(contract.query, key + ' query')
+      checkMiddleware(runtime, key)
+      additions.push(addition)
+    }
+  }
+  assertUnique(additions.map(({ contract }) => operationKey(contract)), 'Approved additions')
+  // Sort by existing mount order, retaining the owner's reviewed order within a group.
+  return additions.sort((a, b) =>
+    routerGroups.indexOf(a.runtime.group) - routerGroups.indexOf(b.runtime.group))
+}
+
+export function loadRegression() {
+  const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+  const baseline = read('../fixtures/v4-baseline.json')
+  const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
+    [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
+  return { baseline, additions: validateAdditions(baseline, inventories) }
+}
+
+export function assertContractParity(contract, baseline, additions) {
+  const actual = JSON.parse(JSON.stringify(contract))
+  const legacyKeys = new Set(baseline.contract.map(operationKey))
+  assertUnique(actual.map(operationKey), 'Metadata')
+  assert.equal(actual.length, baseline.contract.length + additions.length, 'Combined metadata count')
+  assert.deepEqual(actual.filter((entry) => legacyKeys.has(operationKey(entry))),
+    baseline.contract, 'Frozen contract and original relative order')
+  assert.deepEqual(actual.filter((entry) => !legacyKeys.has(operationKey(entry))),
+    additions.map((addition) => addition.contract), 'Approved additive contract and order')
+}
+
+export function assertApiMount(app, router) {
+  const mounts = app.router.stack.filter((layer) => layer.handle === router)
+  assert.equal(mounts.length, 1, 'Single API mount')
+  const [match] = mounts[0].matchers
+  assert.equal(match('/api/v1/health').path, '/api/v1')
+  assert.equal(match('/health'), false)
+}
+
+export function inspectRoutes(router, domainRouters) {
+  assert.equal(router.stack.length, routerGroups.length, 'Eight native router groups')
+  return router.stack.flatMap((layer, index) => {
+    const group = routerGroups[index]
+    assert.equal(layer.handle, domainRouters[group], group + ' router mount order')
+    assert.equal(layer.slash, true)
+    return layer.handle.stack.map(({ route }) => {
+      assert.ok(route, group + ' must contain native routes')
+      assert.equal(typeof route.path, 'string')
+      const methods = Object.keys(route.methods)
+      assert.equal(methods.length, 1)
+      const middleware = route.stack.map(({ handle }) =>
+        typeof handle.resetKey === 'function' ? '<rate-limit>' : handle.name || '<anonymous>')
+      const rateLimitPositions = middleware.flatMap((name, position) =>
+        name === '<rate-limit>' ? [position + 1] : [])
+      return {
+        method: methods[0].toUpperCase(), path: route.path, group, middleware,
+        middlewareCount: route.stack.length, rateLimitPositions,
+      }
+    })
+  })
+}
+
+export function assertRuntimeParity(routes, contract, baseline, additions) {
+  const legacyKeys = new Set(baseline.routes.map(operationKey))
+  const keys = routes.map(operationKey)
+  assertUnique(keys, 'Runtime routes')
+  assert.equal(routes.length, baseline.routes.length + additions.length, 'Combined runtime count')
+  assert.deepEqual(keys, contract.map(operationKey), 'Runtime/metadata order and inventory')
+  const original = routes.filter((route) => legacyKeys.has(operationKey(route)))
+  for (const route of original) {
+    checkMiddleware(route, operationKey(route))
+    assert.equal(route.middlewareCount, 3 + route.rateLimitPositions.length,
+      operationKey(route) + ' frozen middleware count')
+  }
+  assert.deepEqual(original.map(({ method, path, rateLimitPositions }) =>
+    ({ method, path, rateLimitPositions })), baseline.routes, 'Frozen routes and limiter positions')
+  assert.deepEqual(original.map(({ group }) => group),
+    routerGroups.flatMap((group, index) => Array(originalGroupSizes[index]).fill(group)),
+    'Frozen router group membership')
+  assert.deepEqual(routes.filter((route) => !legacyKeys.has(operationKey(route))),
+    additions.map(({ contract: { method, path }, runtime }) => ({ method, path, ...runtime })),
+    'Approved additive runtime descriptors and order')
+}
+
+export function excludeAdditions(contract, additions) {
+  const keys = new Set(additions.map(({ contract }) => operationKey(contract)))
+  return contract.filter((entry) => !keys.has(operationKey(entry)))
+}

@@ -4,8 +4,10 @@ import { devNull } from 'node:os'
 import test from 'node:test'
 import mongoose from 'mongoose'
 
-import { readFileSync } from 'node:fs'
 import { z } from 'zod'
+import {
+  assertApiMount, assertContractParity, assertRuntimeParity, inspectRoutes, loadRegression,
+} from './helpers/apiRegression.js'
 
 Object.assign(process.env, {
   DOTENV_CONFIG_PATH: devNull,
@@ -19,40 +21,33 @@ Object.assign(process.env, {
 })
 
 
-const baseline = JSON.parse(readFileSync(new URL('./fixtures/v4-baseline.json', import.meta.url), 'utf8'))
+const { baseline, additions } = loadRegression()
 // Import metadata first so an accidental model import cannot hide behind an already populated registry.
 const { contract } = await import('../src/contracts/index.js')
 const { app } = await import('../src/app.js')
 const { router } = await import('../src/routers/index.js')
 const { date, positive } = await import('../src/validators/common.validator.js')
+const domainRouters = {
+  health: (await import('../src/routers/health.router.js')).healthRouter,
+  auth: (await import('../src/routers/auth.router.js')).authRouter,
+  identity: (await import('../src/routers/identity.router.js')).identityRouter,
+  cms: (await import('../src/routers/cms.router.js')).cmsRouter,
+  academics: (await import('../src/routers/academics.router.js')).academicsRouter,
+  student: (await import('../src/routers/student.router.js')).studentRouter,
+  teacher: (await import('../src/routers/teacher.router.js')).teacherRouter,
+  family: (await import('../src/routers/family.router.js')).familyRouter,
+}
 
 test('native metadata matches the frozen V4 public contract', () => {
-  assert.equal(contract.length, 163)
-  assert.deepEqual(JSON.parse(JSON.stringify(contract)), baseline.contract)
+  assert.equal(baseline.contract.length, 163)
+  assertContractParity(contract, baseline, additions)
 })
 
 test('one API mount serves eight ordered native groups with V4 paths and limiter positions', () => {
-  const mounts = app.router.stack.filter(layer => layer.handle === router)
-  assert.equal(mounts.length, 1)
-  const [match] = mounts[0].matchers
-  assert.equal(match('/api/v1/health').path, '/api/v1')
-  assert.equal(match('/health'), false)
-  assert.equal(router.stack.length, 8)
-  const routes = router.stack.flatMap(group => {
-    assert.equal(group.slash, true)
-    return group.handle.stack.map(({ route }) => {
-      assert.equal(typeof route.path, 'string')
-      const methods = Object.keys(route.methods)
-      assert.equal(methods.length, 1)
-      const rateLimitPositions = route.stack.flatMap(({ handle }, index) =>
-        typeof handle.resetKey === 'function' ? [index + 1] : [],
-      )
-      assert.equal(route.stack.length, 3 + rateLimitPositions.length)
-      return { method: methods[0].toUpperCase(), path: route.path, rateLimitPositions }
-    })
-  })
-  assert.equal(new Set(routes.map(({ method, path }) => method + ' ' + path)).size, 163)
-  assert.deepEqual(routes, baseline.routes)
+  assert.equal(baseline.routes.length, 163)
+  assertApiMount(app, router)
+  const routes = inspectRoutes(router, domainRouters)
+  assertRuntimeParity(routes, contract, baseline, additions)
 })
 
 test('registry order, collections, schema options, validators and indexes match V4', () => {
