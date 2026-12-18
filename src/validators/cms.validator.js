@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { date, id, long, pages, reason, text } from './common.validator.js'
 
 const content = { title: text, body: long, status: z.enum(['draft', 'published']) }
-const pageFields = { ...content, slug: z.string().regex(/^[a-z0-9-]{1,60}$/) }
+export const publicPageSlug = z.string().regex(/^[a-z0-9-]{1,60}$/)
+const pageFields = { ...content, slug: publicPageSlug }
 const imageFields = { ...content, imageId: id }
 const eventFields = { ...content, date }
 
@@ -180,3 +181,16 @@ export const archiveCmsSettingSchema = {
   body: z.strictObject(reason),
   query: z.strictObject({}),
 }
+
+const publicReadSchema = () => ({
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+})
+
+export const listPublicGallerySchema = publicReadSchema()
+export const listPublicNoticesSchema = publicReadSchema()
+export const listPublicEventsSchema = publicReadSchema()
+export const listPublicFaqsSchema = publicReadSchema()
+export const listPublicSettingsSchema = publicReadSchema()
+export const readPublicHomeSchema = publicReadSchema()
+export const readPublicPageSchema = publicReadSchema()

@@ -1,4 +1,6 @@
 import * as cmsService from '../services/cms.service.js'
+import * as publicContentService from '../services/publicContent.service.js'
+import { publicPageSlug } from '../validators/cms.validator.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
 
@@ -217,4 +219,33 @@ export async function archiveCmsSetting(req, res) {
   const outcome = await cmsService.archiveCmsSetting(input)
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
+}
+
+export async function listPublicGallery(req, res) {
+  return sendSuccess(res, 200, await publicContentService.listPublicGallery())
+}
+
+export async function listPublicNotices(req, res) {
+  return sendSuccess(res, 200, await publicContentService.listPublicNotices())
+}
+
+export async function listPublicEvents(req, res) {
+  return sendSuccess(res, 200, await publicContentService.listPublicEvents())
+}
+
+export async function listPublicFaqs(req, res) {
+  return sendSuccess(res, 200, await publicContentService.listPublicFaqs())
+}
+
+export async function listPublicSettings(req, res) {
+  return sendSuccess(res, 200, await publicContentService.listPublicSettings())
+}
+
+export async function readPublicHome(req, res) {
+  return sendSuccess(res, 200, await publicContentService.readPublicHome())
+}
+
+export async function readPublicPage(req, res) {
+  const slug = publicPageSlug.parse(req.params.slug)
+  return sendSuccess(res, 200, await publicContentService.readPublicPage({ slug }))
 }
