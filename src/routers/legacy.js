@@ -8,5 +8,4 @@ function legacyRouter() {
   return { router, contract, ...bindLegacyRoutes(router, contract) }
 }
 
-export const teacher = legacyRouter()
 export const family = legacyRouter()
