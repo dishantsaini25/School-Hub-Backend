@@ -22,6 +22,7 @@ app.use(
   express.raw({ type: 'application/json', limit: '256kb' }),
 )
 app.use(express.json({ limit: '96kb' }))
+// Domain routers declare paths relative to this single API prefix.
 app.use('/api/v1', router)
 app.use(notFound)
 app.use(errors)

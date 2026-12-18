@@ -32,6 +32,7 @@ import {
   enrollApplicationSchema,
 } from '../validators/family.validator.js'
 
+// Submission and status queries have separate quotas within the shared application limit.
 export const familyRouter = express.Router()
 
 familyRouter.get(

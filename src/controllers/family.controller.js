@@ -126,6 +126,7 @@ export async function createApplication(req, res) {
   return sendSuccess(res, 201, outcome.data)
 }
 
+// Tracking uses a header secret because the public application ID alone does not establish ownership.
 export async function getApplicationStatus(req, res) {
   const input = requestContext(req, res, { applicant: true })
   return sendSuccess(res, 200, await admissionService.getApplicationStatus(input))

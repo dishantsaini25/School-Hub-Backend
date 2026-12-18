@@ -10,6 +10,7 @@ import { familyRouter } from './family.router.js'
 
 export const router = express.Router()
 
+// Mount each group once. The parity suite compares this traversal order with the public contract.
 router.use(healthRouter)
 router.use(authRouter)
 router.use(identityRouter)

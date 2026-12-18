@@ -3,6 +3,7 @@ import { user, sectionId, subjectId } from '../utils/modelRefs.util.js'
 import { date } from '../validators/common.validator.js'
 import { states } from '../utils/attendanceStates.util.js'
 
+// Keep the model export for callers while validators import the registration-free definition.
 export { states }
 
 export const Attendance = model(

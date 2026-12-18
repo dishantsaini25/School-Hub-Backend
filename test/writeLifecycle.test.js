@@ -26,6 +26,7 @@ const setCookie = (value) => ({ kind: 'setCookie', name: 'school', value, option
 const clearCookie = { kind: 'clearCookie', name: 'school', options: cookieOptions }
 
 // Top-level tests run serially. Node restores each test's mocks on completion.
+// Control the transaction boundary so tests can observe discarded attempts and delayed commit outcomes.
 function stubLifecycle(t, {
   transact = async (callback) => callback(),
   createAudit = async () => undefined,

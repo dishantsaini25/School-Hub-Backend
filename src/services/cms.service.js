@@ -10,6 +10,7 @@ import { CMS_settings } from '../models/cmsSetting.model.js'
 import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
 import { runWrite } from './write.service.js'
 
+// A syntactically valid image ID can still refer to missing or archived media.
 function validateMediaReference(doc) {
   return get(Media, doc.imageId)
 }

@@ -99,6 +99,7 @@ export const listInvoicesSchema = {
   query: z.strictObject(pages),
 }
 
+// The fee reference determines the amount and head. Clients supply neither value.
 export const createInvoiceSchema = {
   body: z.strictObject({ studentId: id, feeId: id, dueDate: date }),
   query: z.strictObject({}),

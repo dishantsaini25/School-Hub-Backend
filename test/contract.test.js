@@ -14,6 +14,7 @@ Object.assign(process.env, {
   RAZORPAY_KEY_ID: '',
 })
 
+// Use normal startup imports so the registry check catches models missing from application composition.
 await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 

@@ -17,6 +17,7 @@ import { FeeStructure } from '../models/feeStructure.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { Payment } from '../models/payment.model.js'
 
+// Public tracking requires the secret as well as the application ID. Only its digest is stored.
 export async function applicant(key, statusToken) {
   check(statusToken, 403, 'Invalid tracking details')
   const application = await Application.findById(key).select('+tokenHash')
@@ -92,6 +93,7 @@ export function reviewApplication(input) {
   })
 }
 
+// Create both accounts, their link and the seat in one transaction so a late conflict rolls back all four.
 export function enrollApplication(input) {
   return runWrite(input, { action: 'POST /admin/applications/:id/enroll' }, async ({ key, body }) => {
     const application = await get(Application, key)

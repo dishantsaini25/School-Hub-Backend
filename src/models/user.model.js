@@ -14,6 +14,7 @@ export const User = model(
   [],
   [
     [
+      // Only string codes participate. Archiving a user does not release a code within that role.
       { role: 1, code: 1 },
       {
         unique: true,

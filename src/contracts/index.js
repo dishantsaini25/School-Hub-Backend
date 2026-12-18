@@ -7,6 +7,7 @@ import { studentContract } from './student.contract.js'
 import { teacherContract } from './teacher.contract.js'
 import { familyContract } from './family.contract.js'
 
+// Keep these groups in router mount order. Metadata must load without registering models.
 export const contract = [
   ...healthContract,
   ...authContract,

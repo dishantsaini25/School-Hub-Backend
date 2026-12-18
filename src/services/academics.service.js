@@ -80,6 +80,7 @@ const validateSection = async (doc, ctx) => {
   }
 }
 
+// Assignments and resources also depend on the section, even after its roster has been cleared.
 const guardSectionArchive = async (doc) =>
   check(
     !(await Enrollment.exists({ sectionId: doc._id, ...active })) &&
@@ -114,6 +115,7 @@ const validateEnrollment = async (doc) => {
   await seat(doc)
 }
 
+// Marks and submissions reach the section indirectly through exams and assignments.
 const guardEnrollmentArchive = async (doc) => {
   const exams = await Exam.find({ sectionId: doc.sectionId, ...active }).select('_id')
   const assignments = await Assignment.find({

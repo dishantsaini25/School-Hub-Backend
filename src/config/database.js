@@ -17,6 +17,7 @@ export async function connect() {
     throw new Error('Only test keys allowed')
 
   await mongoose.connect(env.MONGODB_URI)
+  // A successful connection alone does not establish support for multi-document transactions.
   const info = await mongoose.connection.db.admin().command({ hello: 1 })
   if (!info.setName && info.msg !== 'isdbgrid')
     throw new Error('Transactions require a replica set')

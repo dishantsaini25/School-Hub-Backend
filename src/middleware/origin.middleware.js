@@ -8,6 +8,7 @@ export function allowOrigin(req, res, next) {
   next()
 }
 
+// The public site is an allowed origin elsewhere, but browser auth requests belong to the portal.
 export function authOrigin(req, res, next) {
   const origin = req.get('Origin')
   check(!origin || origin === env.PORTAL, 403)

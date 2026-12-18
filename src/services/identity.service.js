@@ -19,6 +19,7 @@ export async function makeUser({ password, ...fields }) {
   })
 }
 
+// Active enrollments, teaching duties and guardian links must be resolved before disabling an account.
 async function guardAccountArchive(doc, ctx) {
   check(!same(ctx.actor.id, doc.id), 409, 'Cannot archive yourself')
   for (const [Model, filter] of [
@@ -35,6 +36,7 @@ async function guardAccountArchive(doc, ctx) {
   }
 }
 
+// Role-specific admin routes constrain database lookups even when the caller supplies a valid ID for another role.
 function scopeForRole(role) {
   return () => (role ? { role } : {})
 }

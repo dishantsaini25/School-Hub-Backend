@@ -11,6 +11,7 @@ export function sendList(res, status, { rows, pagination }) {
   })
 }
 
+// Controllers call this after commit so failed transaction attempts cannot publish cookies.
 export function applyEffects(res, effects) {
   if (!Array.isArray(effects)) throw new TypeError('Invalid response effects')
   for (const effect of effects) {

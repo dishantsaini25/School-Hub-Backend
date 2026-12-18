@@ -11,6 +11,7 @@ import {
 } from '../validators/student.validator.js'
 import { entry } from './entry.js'
 
+// Family contracts reuse these descriptions for the academic views shared with students.
 export const reads = Object.freeze({
   dashboard:
     'name, section, rollNo, attendancePercent, latestResult, assignments',

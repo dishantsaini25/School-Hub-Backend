@@ -4,6 +4,7 @@ import { ParentLink } from '../models/parentLink.model.js'
 import { password } from '../validators/common.validator.js'
 
 export async function fixtures(pass) {
+  // The synthetic accounts share a demo password. Validate and hash it once before creating any account.
   const passwordHash = await bcrypt.hash(password.parse(pass), 12)
   const ids = {}
   for (const name of [

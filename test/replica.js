@@ -18,6 +18,7 @@ export async function startReplica(t) {
       .map((file) => join(process.env.ProgramFiles, file))
       .at(-1)
   }
+  // Ask the OS for a loopback port so concurrent suites can start independent replica sets.
   const probe = createServer()
   probe.listen(0, '127.0.0.1')
   await once(probe, 'listening')

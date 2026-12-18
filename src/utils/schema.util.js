@@ -6,6 +6,7 @@ export const ref = (name) => ({
 })
 export const choice = (values) => ({ type: String, enum: values })
 
+// Calling this helper registers the model immediately. The registry controls first import order.
 export function model(name, fields, keys = [], lookup = []) {
   const definition = {
     archived: { type: Boolean, default: false },

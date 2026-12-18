@@ -45,6 +45,7 @@ const attendanceBulkFields = {
   entries: z.array(z.strictObject({ studentId: id, status: attendanceStatus })).min(1).max(100),
 }
 
+// The service checks the upper bound against the selected exam and enforces zero for absences.
 const scoreFields = { marksObtained: z.int().min(0), isAbsent: z.boolean() }
 
 const marksBulkFields = {

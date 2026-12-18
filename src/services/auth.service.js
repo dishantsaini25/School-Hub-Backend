@@ -8,6 +8,7 @@ import { check } from '../utils/error.util.js'
 import { active, get } from '../utils/records.util.js'
 import { runWrite } from './write.service.js'
 
+// A valid JWT can outlive logout. Check its session ID and owner against the database on each use.
 function activeSession(userId, sid) {
   return Login.exists({
     _id: sid,
@@ -43,6 +44,7 @@ const cookie = {
 }
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000
 
+// Queue the cookie on this transaction attempt so retries discard earlier refresh secrets.
 export async function issue(user, { defer }) {
   const token = secret()
   const session = await Login.create({
@@ -121,6 +123,7 @@ export function me({ actor }) {
   return get(User, actor.id)
 }
 
+// Recheck the session inside the transaction before changing credentials and revoking all logins.
 export function changePassword(input) {
   return runWrite(input, { action: 'PATCH /auth/password' }, async ({ actor, body, defer }) => {
     // Authorization ran before the transaction and may predate a retry.

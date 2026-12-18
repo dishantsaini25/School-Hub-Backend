@@ -48,6 +48,7 @@ async function checkAssignmentChanges(assignment, changes) {
   check(!isDraft, 409, 'Cannot set assignment to draft after submissions exist')
 }
 
+// Notify each eligible student once per transition into published status, including initial publication.
 async function notifyPublication(doc, section, previousStatus) {
   if (doc.status !== 'published' || previousStatus === 'published') return
   const roster = await findTeacherRoster(section)
@@ -57,6 +58,7 @@ async function notifyPublication(doc, section, previousStatus) {
   }
 }
 
+// Ownership survives reassignment, so edits also require a current allocation for the section and subject.
 async function loadTeacherWorkForWrite({ actor, key }, Model) {
   const isAssignment = Model === Assignment
   const doc = isAssignment ? await getOwnedAssignment({ actor, key }) : await get(Model, key)

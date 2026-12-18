@@ -41,6 +41,7 @@ export async function listMarks({ actor }) {
   }).sort({ createdAt: -1, _id: -1 })
 }
 
+// Check the whole batch before writing. One audit covers the exam rather than each individual score.
 export function createMarks(input) {
   return runWrite(input, { action: 'POST /teacher/marks/bulk', auditMode: 'custom' }, async ({ actor, body }) => {
     const { exam, section } = await unpublishedExam(actor.id, body.examId)
@@ -57,6 +58,7 @@ export function createMarks(input) {
   })
 }
 
+// A current allocation alone cannot authorize edits to marks entered by another teacher.
 export function correctMark(input) {
   return runWrite(input, { action: 'PATCH /teacher/marks/:id', auditMode: 'custom' }, async ({ actor, key, body }) => {
     const mark = await get(Mark, key)

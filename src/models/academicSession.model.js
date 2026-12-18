@@ -34,6 +34,7 @@ export const AcademicSession = model(
   ['name'],
   [
     [
+      // Only active current sessions compete for this key. Historical sessions can coexist.
       { isCurrent: 1 },
       {
         unique: true,

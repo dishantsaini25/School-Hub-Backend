@@ -386,6 +386,7 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     await t.test('concurrent duplicate requests leave exactly one active link', async () => {
       const other = await makeUser({ ...profile(), role: 'student' })
       const input = { ...body, studentId: other.id }
+      // Race the same guardian pair to check active-link uniqueness across transactions.
       const responses = await Promise.all([create(input), create(input)])
       assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409])
       assert.equal(await ParentLink.countDocuments({

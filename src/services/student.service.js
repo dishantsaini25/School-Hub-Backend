@@ -1,5 +1,6 @@
 import { view } from './academicView.service.js'
 
+// Student views take identity from the authenticated actor. Session selection only changes the academic scope.
 export function getStudentDashboard(input) {
   return view(input.actor.id, 'dashboard', input.query)
 }

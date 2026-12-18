@@ -7,6 +7,7 @@ import { teacherAcademicScope, allowedSection, checkStudentMembership } from './
 import { Enrollment } from '../models/enrollment.model.js'
 import { LeaveRequest } from '../models/leaveRequest.model.js'
 
+// Pair each student with their enrolled section so a transfer cannot expose a previous section's requests.
 export async function classTeacherLeaveScope({ sessionId, classTeacherSectionIds }) {
   if (!classTeacherSectionIds.length) return null
 
@@ -49,6 +50,7 @@ export function decideTeacherLeave(input) {
     leave.status = status
     leave.note = note
     await leave.save()
+    // The submitting guardian receives the decision, even when the student has other active links.
     await notify(leave.parentId, `Leave request ${status}`)
     await audit(actor, 'PATCH /teacher/leaves/:id', key, note, before)
     return leave

@@ -7,6 +7,7 @@ export const loginSchema = {
   query: z.strictObject({}),
 }
 
+// The refresh credential travels in the cookie and the portal marker in a header.
 export const refreshSchema = {
   body: z.strictObject({}),
   query: z.strictObject({}),

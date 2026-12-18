@@ -8,6 +8,7 @@ import { runWrite } from './write.service.js'
 import { teacherAcademicScope, allocationPairs, pairFilter, checkSectionStudents, allowedSection, checkStudentMembership } from './teacherScope.service.js'
 import { Attendance } from '../models/attendance.model.js'
 
+// Period zero represents section attendance. Subject periods also need a subject for allocation checks.
 export function checkAttendancePeriod(period, subjectId) {
   check(Number.isInteger(period) && period >= 0 && period <= 8, 400, 'Invalid attendance period')
   check(

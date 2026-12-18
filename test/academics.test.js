@@ -450,6 +450,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     await clearDatabase()
     const f = await fixture({ capacity: 2 })
     await enroll(f, f.student, 'A-01').expect(201)
+    // Either request can win the race, but the committed capacity must still cover every enrollment.
     const [capacityResponse, enrollmentResponse] = await Promise.all([
       api
         .patch(`/api/v1/admin/sections/${f.section.id}`)

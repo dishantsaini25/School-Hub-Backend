@@ -6,6 +6,7 @@ export const text = z.string().trim().min(1).max(180)
 export const long = z.string().trim().min(1).max(2000)
 export const positive = z.int().min(1).max(100000000)
 export const reason = { reason: text }
+// bcrypt consumes at most 72 bytes. Multibyte characters can reach that limit before 72 characters.
 export const password = z
   .string()
   .min(12)

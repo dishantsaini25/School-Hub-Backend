@@ -11,6 +11,7 @@ const errorCodes = {
   500: 'INTERNAL',
 }
 
+// Duplicate keys and stale document versions both signal a conflict the client must resolve.
 function errorStatus(error) {
   if (error.http) return error.http
   if (error.code === 11000 || error.name === 'VersionError') return 409

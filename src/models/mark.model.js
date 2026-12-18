@@ -1,6 +1,7 @@
 import { model, ref } from '../utils/schema.util.js'
 import { user } from '../utils/modelRefs.util.js'
 
+// The document enforces absence and nonnegative scores. The service reads the exam to check the maximum.
 export const Mark = model(
   'Mark',
   {

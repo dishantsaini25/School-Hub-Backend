@@ -4,6 +4,7 @@ import { check } from '../utils/error.util.js'
 import { active, get } from '../utils/records.util.js'
 import { account } from './identity.service.js'
 
+// An active link alone cannot grant access after the student account is archived or changes role.
 export async function linked(parentId, studentId) {
   check(
     (await ParentLink.exists({ parentId, studentId, ...active })) &&

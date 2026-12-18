@@ -1,6 +1,7 @@
 import { model } from '../utils/schema.util.js'
 import { user, sessionId, sectionId, subjectId } from '../utils/modelRefs.util.js'
 
+// Separate active-slot indexes prevent clashes for both the teacher and the section.
 export const Timetable = model(
   'Timetable',
   {

@@ -2,6 +2,7 @@ import { model, choice } from '../utils/schema.util.js'
 import { user, sectionId, subjectId } from '../utils/modelRefs.util.js'
 import { date, positive } from '../validators/common.validator.js'
 
+// The teacher owns the work. Section and subject identify the allocation checked on edits.
 export const Assignment = model('Assignment', {
   sectionId,
   subjectId,

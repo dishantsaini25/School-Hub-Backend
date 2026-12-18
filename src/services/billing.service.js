@@ -16,6 +16,7 @@ const validateFeeStructure = async (fee) => {
   await get(AcademicSession, fee.sessionId)
 }
 
+// Payment history belongs to the payer even when several guardians can view the same invoice.
 export function listParentPayments({ actor }) {
   return Payment.find({ payerId: actor.id })
 }
@@ -50,6 +51,7 @@ export function listInvoices({ query }) {
   return page(Invoice.find(), query)
 }
 
+// Use enrollment in the fee session to verify the class before copying the amount in paise.
 export function createInvoice(input) {
   return runWrite(input, { action: 'POST /admin/invoices' }, async ({ body }) => {
     const fee = await get(FeeStructure, body.feeId)

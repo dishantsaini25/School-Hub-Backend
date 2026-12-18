@@ -25,6 +25,7 @@ export async function findTeacherRoster(section) {
   return enrollments.filter((enrollment) => enrollment.studentId)
 }
 
+// Class leadership and subject allocation grant different access. Keep both relationships scoped to current sections.
 export async function teacherAcademicScope(teacherId) {
   const session = await current()
   const allocations = await Allocation.find({ teacherId, ...active })

@@ -8,6 +8,7 @@ export async function runWrite(input, { action, auditMode = 'standard' }, work) 
     throw new TypeError('Unsupported audit mode')
 
   return transaction(async () => {
+    // MongoDB may rerun this callback. Only the winning attempt's deferred effects reach the controller.
     const effects = []
     function defer(effect) {
       if (
@@ -30,6 +31,7 @@ export async function runWrite(input, { action, auditMode = 'standard' }, work) 
     }
 
     const data = await work({ ...input, defer })
+    // Custom workflows write their own audit with domain details inside work. A second entry would double-count the action.
     if (auditMode === 'standard') {
       await audit(
         input.actor,

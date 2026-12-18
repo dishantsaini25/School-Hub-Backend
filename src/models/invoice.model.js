@@ -12,5 +12,6 @@ export const Invoice = model(
     paid: Boolean,
   },
   [],
+  // The sparse key prevents repeat admission invoices. Manual student invoices omit this key.
   [[{ applicationId: 1 }, { unique: true, sparse: true }]],
 )

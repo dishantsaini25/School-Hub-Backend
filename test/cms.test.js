@@ -180,6 +180,7 @@ test('CMS management with isolated transactions', { timeout: 90000 }, async (t) 
     await call('post', pages, page).expect(409)
 
     const race = { ...draft, slug: 'term-dates' }
+    // Concurrent creates exercise the database uniqueness constraint even if both requests pass validation.
     const responses = await Promise.all([call('post', pages, race), call('post', pages, race)])
     assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409])
     assert.equal(await Page.countDocuments({ slug: race.slug, archived: false }), 1)

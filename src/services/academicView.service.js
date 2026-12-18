@@ -51,6 +51,7 @@ async function attendanceRead(studentId, context) {
   }
 }
 
+// Start from published exams in this section so draft marks never enter the student or guardian results.
 async function resultsRead(studentId, context) {
   const exams = await Exam.find({
     sectionId: context.section._id,
@@ -68,6 +69,7 @@ async function resultsRead(studentId, context) {
   const results = exams.flatMap((exam) => {
     const mark = byExam.get(String(exam._id))
     if (!mark) return []
+    // Grades use the rounded percentage, so rounding can move a result across a cutoff.
     const percentage = mark.isAbsent
       ? 0
       : Math.round((mark.marksObtained / exam.maxMarks) * 10000) / 100

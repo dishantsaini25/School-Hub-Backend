@@ -9,5 +9,6 @@ export const Login = model(
     expiresAt: Date,
   },
   [],
+  // TTL deletion is asynchronous. Authentication must reject expired sessions even before cleanup.
   [[{ expiresAt: 1 }, { expireAfterSeconds: 0 }]],
 )

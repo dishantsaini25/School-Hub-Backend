@@ -13,6 +13,7 @@ import {
 
 export const authRouter = express.Router()
 
+// Count malformed login attempts too by running the limiter before validation.
 authRouter.post(
   '/auth/login',
   limiter(15),

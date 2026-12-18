@@ -12,6 +12,7 @@ export async function scopedFind(Model, input, scope = defaultScope) {
   return one(Model, { ...(await scope(input)), _id: input.key })
 }
 
+// Apply patches before domain validation so checks see the complete record, including omitted fields.
 export async function saveRecord(
   Model,
   input,

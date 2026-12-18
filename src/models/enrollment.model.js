@@ -9,5 +9,6 @@ export const Enrollment = model(
     sectionId,
     rollNo: String,
   },
+  // A student has one active placement per session. Roll numbers are unique within each section.
   ['studentId sessionId', 'sectionId rollNo'],
 )

@@ -124,6 +124,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
     async () => {
       const session = await login().expect(200)
       const cookie = cookieOf(session)
+      // Both requests present the same credential. Only one transaction may claim it and issue a successor.
       const responses = await Promise.all([refresh(cookie), refresh(cookie)])
       const [winner, retired] = responses.sort((a, b) => a.status - b.status)
       assert.equal(winner.status, 200)

@@ -16,6 +16,7 @@ export async function current() {
   )
 }
 
+// An explicit session selects its own enrollment, allowing historical views after a student changes sections.
 export async function enrolled(studentId, sessionId) {
   const session = sessionId
     ? await AcademicSession.findOne({ _id: sessionId, ...active })

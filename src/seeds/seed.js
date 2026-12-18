@@ -6,6 +6,7 @@ import { fixtures } from './fixtures.js'
 import { check } from '../utils/error.util.js'
 import { password } from '../validators/common.validator.js'
 
+// Shared integration and demo targets allow empty-database seeding only. Reset is reserved for private development targets.
 function checkSeedTarget(db, reset) {
   const privateDb = /^schoolhub_dev_s[1-4]$/.test(db)
   check(
@@ -30,6 +31,7 @@ try {
   await connect()
   check(mongoose.connection.name === target, 403, 'Database target mismatch')
 
+  // Keep the collection checks or reset and all fixture writes atomic across the entire model registry.
   const ids = await transaction(async () => {
     for (const Model of Object.values(mongoose.models)) {
       if (reset) {

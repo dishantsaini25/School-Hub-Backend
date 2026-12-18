@@ -166,6 +166,7 @@ function expectError(body, code, message, fieldErrors = {}) {
   assert.deepEqual(body.fieldErrors, fieldErrors)
 }
 
+// Find the installed middleware by method and path so quota isolation uses the same store as HTTP requests.
 function rateMiddleware(method, path) {
   const layer = familyRouter.stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method.toLowerCase()],

@@ -702,6 +702,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
       'PATCH /teacher/leaves/:id', 'PATCH /teacher/assignments/:id',
     ])
     let injected = 0
+    // Both leave decisions and assignment publication must roll back their notifications if auditing fails.
     subtest.mock.method(Audit, 'create', async function (entry, ...args) {
       if (failures.has(entry?.action)) {
         // Observe each related notification inside the route's transaction before failing.

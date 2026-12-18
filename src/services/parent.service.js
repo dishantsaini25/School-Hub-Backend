@@ -20,6 +20,7 @@ export async function listChildren({ actor }) {
   return links.filter((link) => link.studentId)
 }
 
+// Guardians share access to the child but each sees only their own leave requests.
 export async function listChildLeaves({ actor, key }) {
   await linked(actor.id, key)
   return LeaveRequest.find({ parentId: actor.id, studentId: key })
@@ -33,6 +34,7 @@ export async function listChildInvoices({ actor, key }) {
 export async function getChildDashboard({ actor, key, query }) {
   await linked(actor.id, key)
   const dashboard = await view(key, 'dashboard', query)
+  // Session selection changes the academic view. The balance includes all unpaid invoices for this child.
   const unpaid = await Invoice.find({ studentId: key, paid: false }).select('amountPaise')
   const duePaise = unpaid.reduce((total, invoice) => total + invoice.amountPaise, 0)
   return { ...dashboard, duePaise }
@@ -91,6 +93,7 @@ export function createChildLeave(input) {
       409,
       'Overlapping leave',
     )
+    // Route the request to the class teacher for the child's current enrollment.
     await notify(section.classTeacherId, 'Leave pending')
     return LeaveRequest.create({
       ...body,

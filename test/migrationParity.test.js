@@ -20,6 +20,7 @@ Object.assign(process.env, {
 
 
 const baseline = JSON.parse(readFileSync(new URL('./fixtures/v4-baseline.json', import.meta.url), 'utf8'))
+// Import metadata first so an accidental model import cannot hide behind an already populated registry.
 const { contract } = await import('../src/contracts/index.js')
 const { app } = await import('../src/app.js')
 const { router } = await import('../src/routers/index.js')

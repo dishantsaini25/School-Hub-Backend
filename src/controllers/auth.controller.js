@@ -2,6 +2,7 @@ import * as authService from '../services/auth.service.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendSuccess } from '../utils/response.util.js'
 
+// Wait for the session and audit to commit before sending the refresh cookie.
 export async function login(req, res) {
   const input = requestContext(req, res)
   const outcome = await authService.login(input)
