@@ -194,3 +194,11 @@ export const listPublicFaqsSchema = publicReadSchema()
 export const listPublicSettingsSchema = publicReadSchema()
 export const readPublicHomeSchema = publicReadSchema()
 export const readPublicPageSchema = publicReadSchema()
+
+export const uploadMediaSchema = publicReadSchema()
+export const listMediaSchema = publicReadSchema()
+
+export const archiveMediaSchema = {
+  body: z.strictObject(reason),
+  query: z.strictObject({}),
+}

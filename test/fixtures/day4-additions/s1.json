@@ -222,5 +222,114 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  {
+    "contract": {
+      "method": "POST",
+      "path": "/admin/media",
+      "access": "admin",
+      "status": 201,
+      "output": "Media",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<rate-limit>",
+        "<anonymous>",
+        "parseMediaUpload",
+        "<anonymous>",
+        "uploadMedia"
+      ],
+      "middlewareCount": 5,
+      "rateLimitPositions": [
+        1
+      ]
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/media",
+      "access": "admin",
+      "status": 200,
+      "output": "Media[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listMedia"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "DELETE",
+      "path": "/admin/media/:id",
+      "access": "admin",
+      "status": 200,
+      "output": "Media",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ]
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "archiveMedia"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
   }
 ]

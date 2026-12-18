@@ -1,4 +1,5 @@
 import * as cmsService from '../services/cms.service.js'
+import * as mediaService from '../services/media.service.js'
 import * as publicContentService from '../services/publicContent.service.js'
 import { publicPageSlug } from '../validators/cms.validator.js'
 import { requestContext } from '../utils/context.util.js'
@@ -248,4 +249,18 @@ export async function readPublicHome(req, res) {
 export async function readPublicPage(req, res) {
   const slug = publicPageSlug.parse(req.params.slug)
   return sendSuccess(res, 200, await publicContentService.readPublicPage({ slug }))
+}
+
+export async function uploadMedia(req, res) {
+  const { data } = await mediaService.uploadMedia(requestContext(req, res), res.locals.mediaFile)
+  return sendSuccess(res, 201, data)
+}
+
+export async function listMedia(req, res) {
+  return sendSuccess(res, 200, await mediaService.listMedia())
+}
+
+export async function archiveMedia(req, res) {
+  const { data } = await mediaService.archiveMedia(requestContext(req, res))
+  return sendSuccess(res, 200, data)
 }
