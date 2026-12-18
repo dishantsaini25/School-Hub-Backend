@@ -131,3 +131,217 @@ test('public CMS reads on an isolated replica', { timeout: 90000 }, async (t) =>
     await expectData('home', { heroes, notices, events })
   })
 })
+
+test('admin media management on an isolated replica', { timeout: 90000 }, async (t) => {
+  env.MONGODB_URI = await startReplica(t)
+  assert.ok(env.MONGODB_URI)
+  await connect()
+
+  const { v2: cloudinary } = await import('cloudinary')
+  const { Writable } = await import('node:stream')
+  const { Audit } = await import('../src/models/audit.model.js')
+  const { cmsRouter } = await import('../src/routers/cms.router.js')
+  const { makeUser } = await import('../src/services/identity.service.js')
+  const mediaPath = '/api/v1/admin/media'
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQZsAAAAASUVORK5CYII=',
+    'base64',
+  )
+
+  let providerResult = { secure_url: 'https://media.school.test/upload.png', public_id: 'synthetic-asset' }
+  let providerError
+  const uploads = t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) =>
+    new Writable({
+      write(chunk, encoding, done) {
+        assert.deepEqual(chunk, png)
+        assert.deepEqual(options, { resource_type: 'image' })
+        callback(providerError, providerResult)
+        done()
+      },
+    }),
+  ).mock
+  const deletes = t.mock.method(cloudinary.uploader, 'destroy', () => {
+    assert.fail('Media management must never delete a provider asset')
+  }).mock
+
+  async function signIn(role) {
+    const credentials = { email: role + '@school.test', password: randomBytes(32).toString('hex') }
+    const actor = await makeUser({ ...credentials, name: 'Media test account', role })
+    const { body } = await request(app).post('/api/v1/auth/login').send(credentials).expect(200)
+    return { actor, token: body.data.accessToken }
+  }
+
+  const admin = await signIn('admin')
+  const teacher = await signIn('teacher')
+  const route = cmsRouter.stack.find(({ route }) => route.path === '/admin/media' && route.methods.post)
+  const quota = route.route.stack[0].handle
+  function resetQuota() {
+    for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) quota.resetKey(key)
+  }
+
+  const send = (method, path = mediaPath, token = admin.token) => {
+    const call = request(app)[method](path)
+    return token ? call.auth(token, { type: 'bearer' }) : call
+  }
+  const attach = (call, field = 'file', bytes = png, contentType = 'image/png') =>
+    call.attach(field, bytes, { filename: 'synthetic.png', contentType })
+  const upload = () => attach(send('post'))
+  const internalError = { success: false, code: 'INTERNAL', message: 'INTERNAL', fieldErrors: {} }
+  const uploadAudit = { action: 'POST /admin/media' }
+
+  await t.test('auth precedes multipart parsing for guests and non-admins', async () => {
+    for (const [token, status] of [['', 401], [teacher.token, 403]]) {
+      await attach(send('post', mediaPath, token), 'wrong-field').expect(status)
+      await send('get', mediaPath, token).expect(status)
+      await send('delete', mediaPath + '/invalid', token).expect(status)
+    }
+    assert.equal(uploads.callCount(), 0)
+  })
+
+  await t.test('rejects malformed multipart, fields, sizes, MIME and query before uploading', async () => {
+    resetQuota()
+    await send('post').set('Content-Type', 'multipart/form-data').send('bad framing').expect(400)
+    await send('post').expect(400)
+    await attach(send('post'), 'wrong-field').expect(400)
+    await attach(attach(send('post'))).expect(400)
+    await attach(send('post').field('title', 'unexpected')).expect(400)
+    await attach(send('post'), 'file', Buffer.alloc(0)).expect(400)
+    await attach(send('post'), 'file', Buffer.alloc(5000001)).expect(400)
+    await attach(send('post'), 'file', png, 'image/gif').expect(400)
+    await attach(send('post'), 'file', Buffer.from('fake PNG')).expect(400)
+    await attach(send('post').query({ extra: 'invalid' })).expect(400)
+    assert.equal(uploads.callCount(), 0)
+    assert.equal(await Media.countDocuments(), 0)
+  })
+
+  await t.test('enforces exactly ten requests per upload window', async () => {
+    resetQuota()
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await send('post').expect(400)
+    }
+    const { body } = await upload().expect(429)
+    assert.equal(body.code, 'LIMIT')
+    assert.equal(uploads.callCount(), 0)
+  })
+
+  await t.test('provider failure and invalid provider results never persist or disclose details', async () => {
+    resetQuota()
+    const valid = providerResult
+    try {
+      providerError = new Error('synthetic private provider diagnostics')
+      await upload().expect(500, internalError)
+      providerError = undefined
+      for (const response of [
+        { ...valid, secure_url: 'http://media.school.test/upload.png' },
+        { ...valid, secure_url: 'https://test:password@media.school.test/upload.png' },
+        { ...valid, public_id: ' ' },
+        { public_id: valid.public_id },
+      ]) {
+        providerResult = response
+        await upload().expect(500, internalError)
+      }
+    } finally {
+      providerError = undefined
+      providerResult = valid
+    }
+    assert.equal(await Media.countDocuments(), 0)
+    assert.equal(await Audit.countDocuments(uploadAudit), 0)
+    assert.equal(uploads.callCount(), 5)
+  })
+
+  let media
+  await t.test('commits one Media row and audit after a retried transaction and one upload', async (retry) => {
+    resetQuota()
+    const before = uploads.callCount()
+    let auditCalls = 0
+    const create = Audit.create
+    const attempts = retry.mock.method(Audit, 'create', function (doc) {
+      if (++auditCalls === 1) {
+        const error = new mongoose.mongo.MongoServerError({ message: 'synthetic retry' })
+        error.addErrorLabel('TransientTransactionError')
+        throw error
+      }
+      return create.call(this, doc)
+    }).mock
+    const { body } = await upload().expect(201)
+    assert.equal(uploads.callCount() - before, 1)
+    assert.equal(attempts.callCount(), 2)
+    assert.equal(await Media.countDocuments(), 1)
+    media = await Media.findById(body.data._id)
+    assert.equal(media.url, providerResult.secure_url)
+    assert.equal(media.publicId, providerResult.public_id)
+    assert.deepEqual(body, { success: true, message: 'OK', data: JSON.parse(JSON.stringify(media)) })
+    const audits = await Audit.find(uploadAudit)
+    assert.equal(audits.length, 1)
+    assert.equal(audits[0].target, media.id)
+    assert.equal(String(audits[0].actorId), admin.actor.id)
+  })
+
+  await t.test('rolls back a failed write and logs only a redacted orphan identity', async (failure) => {
+    resetQuota()
+    const before = uploads.callCount()
+    failure.mock.method(Audit, 'create', () => {
+      throw new Error('synthetic audit failure')
+    })
+    const logs = failure.mock.method(console, 'error', () => {}).mock
+    const valid = providerResult
+    providerResult = { ...valid, public_id: 'synthetic-orphan' }
+    try {
+      await upload().expect(500, internalError)
+      assert.equal(uploads.callCount() - before, 1)
+      assert.equal(await Media.countDocuments(), 1)
+      assert.equal(await Audit.countDocuments(uploadAudit), 1)
+      const orphanLogs = logs.calls.filter(({ arguments: args }) =>
+        args[0] === 'Media upload requires reconciliation')
+      const { digest } = await import('../src/utils/crypto.util.js')
+      assert.equal(orphanLogs.length, 1)
+      assert.deepEqual(orphanLogs[0].arguments, [
+        'Media upload requires reconciliation', digest(providerResult.public_id),
+      ])
+    } finally {
+      providerResult = valid
+    }
+  })
+
+  await t.test('lists active Media and uses audited soft archive even if CMS references it', async () => {
+    const previouslyArchived = await Media.create({
+      url: 'https://media.school.test/old.png', publicId: 'old', archived: true,
+    })
+    await cms('gallery').create({ ...content, imageId: media._id })
+    await cms('heroes').create({ ...content, imageId: media._id })
+    assert.equal((await read('gallery').expect(200)).body.data.length, 1)
+    assert.equal((await read('home').expect(200)).body.data.heroes.length, 1)
+    await send('get').expect(200, { success: true, message: 'OK', data: [JSON.parse(JSON.stringify(media))] })
+    await send('get').query({ page: 1 }).expect(400)
+    await send('get').send({ extra: true }).expect(400)
+
+    const remove = (id) => send('delete', mediaPath + '/' + id)
+    const reason = { reason: 'Replace the school photo' }
+    await remove('invalid').send(reason).expect(400)
+    await remove(media.id).send({}).expect(400)
+    await remove(media.id).send({ reason: ' ' }).expect(400)
+    await remove(media.id).send({ reason: 'a'.repeat(181) }).expect(400)
+    await remove(media.id).send({ ...reason, extra: true }).expect(400)
+    await remove(media.id).query({ extra: true }).send(reason).expect(400)
+    await remove(new mongoose.Types.ObjectId()).send(reason).expect(404)
+    await remove(previouslyArchived.id).send(reason).expect(404)
+
+    const { body } = await remove(media.id).send(reason).expect(200)
+    const archived = await Media.findById(media.id)
+    assert.equal(archived.archived, true)
+    assert.equal(archived.archiveReason, reason.reason)
+    assert.deepEqual(body, { success: true, message: 'OK', data: JSON.parse(JSON.stringify(archived)) })
+    const audits = await Audit.find({ action: 'DELETE /admin/media/:id' })
+    assert.equal(audits.length, 1)
+    assert.equal(audits[0].target, media.id)
+    assert.equal(audits[0].reason, reason.reason)
+    assert.equal(String(audits[0].actorId), admin.actor.id)
+    await remove(media.id).send(reason).expect(404)
+    await send('get').expect(200, { success: true, message: 'OK', data: [] })
+    await expectData('gallery', [])
+    await expectData('home', { heroes: [], notices: [], events: [] })
+    assert.equal(await cms('gallery').countDocuments(), 1)
+    assert.equal(await cms('heroes').countDocuments(), 1)
+    assert.equal(deletes.callCount(), 0)
+  })
+})

@@ -1,6 +1,8 @@
 import express from 'express'
 import * as cmsController from '../controllers/cms.controller.js'
 import { authorize } from '../middleware/auth.middleware.js'
+import { parseMediaUpload } from '../middleware/mediaUpload.middleware.js'
+import { limiter } from '../middleware/rateLimit.middleware.js'
 import { validateRequest } from '../middleware/validate.middleware.js'
 import {
   listCmsPagesSchema,
@@ -45,6 +47,9 @@ import {
   listPublicSettingsSchema,
   readPublicHomeSchema,
   readPublicPageSchema,
+  uploadMediaSchema,
+  listMediaSchema,
+  archiveMediaSchema,
 } from '../validators/cms.validator.js'
 
 export const cmsRouter = express.Router()
@@ -341,4 +346,27 @@ cmsRouter.get(
   authorize('public'),
   validateRequest(readPublicPageSchema),
   cmsController.readPublicPage,
+)
+
+cmsRouter.post(
+  '/admin/media',
+  limiter(10),
+  authorize('admin'),
+  parseMediaUpload,
+  validateRequest(uploadMediaSchema),
+  cmsController.uploadMedia,
+)
+
+cmsRouter.get(
+  '/admin/media',
+  authorize('admin'),
+  validateRequest(listMediaSchema),
+  cmsController.listMedia,
+)
+
+cmsRouter.delete(
+  '/admin/media/:id',
+  authorize('admin'),
+  validateRequest(archiveMediaSchema),
+  cmsController.archiveMedia,
 )

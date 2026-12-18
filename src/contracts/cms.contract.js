@@ -41,6 +41,9 @@ import {
   listPublicSettingsSchema,
   readPublicHomeSchema,
   readPublicPageSchema,
+  uploadMediaSchema,
+  listMediaSchema,
+  archiveMediaSchema,
 } from '../validators/cms.validator.js'
 import { entry } from './entry.js'
 
@@ -387,5 +390,29 @@ export const cmsContract = [
     status: 200,
     output: 'CMS_pages',
     schema: readPublicPageSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/admin/media',
+    access: 'admin',
+    status: 201,
+    output: 'Media',
+    schema: uploadMediaSchema,
+  }),
+  entry({
+    method: 'GET',
+    path: '/admin/media',
+    access: 'admin',
+    status: 200,
+    output: 'Media[]',
+    schema: listMediaSchema,
+  }),
+  entry({
+    method: 'DELETE',
+    path: '/admin/media/:id',
+    access: 'admin',
+    status: 200,
+    output: 'Media',
+    schema: archiveMediaSchema,
   }),
 ]
