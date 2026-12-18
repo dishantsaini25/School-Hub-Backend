@@ -21,9 +21,15 @@ const { connect, env } = await import('../src/config.js')
 const { contract } = await import('../src/http.js')
 const { linked } = await import('../src/identity/auth.js')
 const { makeUser } = await import('../src/identity/routes.js')
-const { Audit, ParentLink, User } = await import('../src/identity/models.js')
-const { AcademicSession, Allocation, Class, Enrollment, Section, Subject } =
-  await import('../src/academics/models.js')
+const { Audit } = await import('../src/models/audit.model.js')
+const { ParentLink } = await import('../src/models/parentLink.model.js')
+const { User } = await import('../src/models/user.model.js')
+const { AcademicSession } = await import('../src/models/academicSession.model.js')
+const { Allocation } = await import('../src/models/allocation.model.js')
+const { Class } = await import('../src/models/class.model.js')
+const { Enrollment } = await import('../src/models/enrollment.model.js')
+const { Section } = await import('../src/models/section.model.js')
+const { Subject } = await import('../src/models/subject.model.js')
 
 const api = request(app)
 const auth = '/api/v1/auth'

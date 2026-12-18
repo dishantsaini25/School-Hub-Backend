@@ -15,7 +15,7 @@ Object.assign(process.env, {
 })
 
 const { default: mongoose } = await import('mongoose')
-const { Audit } = await import('../src/identity/models.js')
+const { Audit } = await import('../src/models/audit.model.js')
 const { audit } = await import('../src/services/audit.service.js')
 const { runWrite } = await import('../src/services/write.service.js')
 const { applyEffects, sendSuccess } = await import('../src/utils/response.util.js')

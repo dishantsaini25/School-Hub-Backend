@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs'
-import { User, ParentLink } from './identity/models.js'
+import { User } from './models/user.model.js'
+import { ParentLink } from './models/parentLink.model.js'
 import { password } from './schema.js'
 
 export async function fixtures(pass) {

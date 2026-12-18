@@ -1,19 +1,19 @@
 import { active, check, get, same } from '../schema.js'
 import { account, linked } from '../identity/auth.js'
-import { User } from '../identity/models.js'
-import {
-  AcademicSession,
-  Allocation,
-  Attendance,
-  Class,
-  Enrollment,
-  Exam,
-  Mark,
-  Section,
-  Subject,
-  Timetable,
-} from './models.js'
-import { Assignment, Resource, Submission } from '../communication/models.js'
+import { User } from '../models/user.model.js'
+import { AcademicSession } from '../models/academicSession.model.js'
+import { Allocation } from '../models/allocation.model.js'
+import { Attendance } from '../models/attendance.model.js'
+import { Class } from '../models/class.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { Exam } from '../models/exam.model.js'
+import { Mark } from '../models/mark.model.js'
+import { Section } from '../models/section.model.js'
+import { Subject } from '../models/subject.model.js'
+import { Timetable } from '../models/timetable.model.js'
+import { Assignment } from '../models/assignment.model.js'
+import { Resource } from '../models/resource.model.js'
+import { Submission } from '../models/submission.model.js'
 
 export async function current() {
   return check(

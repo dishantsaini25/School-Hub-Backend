@@ -20,7 +20,9 @@ Object.assign(process.env, {
 const { app } = await import('../src/app.js')
 const { contract } = await import('../src/http.js')
 const { connect, env } = await import('../src/config.js')
-const { User, Login, Audit } = await import('../src/identity/models.js')
+const { User } = await import('../src/models/user.model.js')
+const { Login } = await import('../src/models/login.model.js')
+const { Audit } = await import('../src/models/audit.model.js')
 const api = request(app)
 const auth = '/api/v1/auth'
 const profile = (token) => api.get(auth + '/me').auth(token, { type: 'bearer' })

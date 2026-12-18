@@ -1,10 +1,13 @@
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
-import { Allocation, Enrollment, Section } from '../academics/models.js'
+import { Allocation } from '../models/allocation.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { Section } from '../models/section.model.js'
 import { auth, health, identity } from '../routers/legacy.js'
 import { active, check, get, id, password, reason, role, same, text } from '../schema.js'
 import { account, login, logout, refresh } from './auth.js'
-import { ParentLink, User } from './models.js'
+import { ParentLink } from '../models/parentLink.model.js'
+import { User } from '../models/user.model.js'
 
 export const email = z.email().max(160).toLowerCase()
 

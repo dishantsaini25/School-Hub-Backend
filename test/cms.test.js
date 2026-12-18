@@ -20,8 +20,8 @@ Object.assign(process.env, {
 const { app } = await import('../src/app.js')
 const { connect, env } = await import('../src/config.js')
 const { contract } = await import('../src/http.js')
-const { Media } = await import('../src/identity/cms.js')
-const { Audit } = await import('../src/identity/models.js')
+const { Media } = await import('../src/models/media.model.js')
+const { Audit } = await import('../src/models/audit.model.js')
 const { makeUser } = await import('../src/identity/routes.js')
 
 const api = request(app)

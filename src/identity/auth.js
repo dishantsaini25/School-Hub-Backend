@@ -3,7 +3,9 @@ import jwt from 'jsonwebtoken'
 import { env, production } from '../config.js'
 import { active, check } from '../schema.js'
 import { secret, digest } from '../utils/crypto.util.js'
-import { User, Login, ParentLink } from './models.js'
+import { User } from '../models/user.model.js'
+import { Login } from '../models/login.model.js'
+import { ParentLink } from '../models/parentLink.model.js'
 
 export { secret, digest }
 

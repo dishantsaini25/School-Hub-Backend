@@ -1,39 +1,39 @@
 import { z } from 'zod'
 import { cms } from '../routers/legacy.js'
-import { choice, date, get, id, long, model, ref, text } from '../schema.js'
+import { date, get, id, long, text } from '../schema.js'
+import { Media } from '../models/media.model.js'
+import { CMS_pages } from '../models/cmsPage.model.js'
+import { CMS_heroes } from '../models/cmsHero.model.js'
+import { CMS_gallery } from '../models/cmsGallery.model.js'
+import { CMS_notices } from '../models/cmsNotice.model.js'
+import { CMS_events } from '../models/cmsEvent.model.js'
+import { CMS_faqs } from '../models/cmsFaq.model.js'
+import { CMS_settings } from '../models/cmsSetting.model.js'
 
-export const Media = model('Media', { url: String, publicId: String })
-model('Enquiry', { name: String, email: String, message: String })
+export { Media }
 
 const statuses = ['draft', 'published']
 const image = {
-  fields: { imageId: ref('Media') },
   input: { imageId: id },
   validate: (doc) => get(Media, doc.imageId),
 }
 const catalog = {
   pages: {
-    fields: { slug: String },
+    Model: CMS_pages,
     input: { slug: z.string().regex(/^[a-z0-9-]{1,60}$/) },
-    keys: ['slug'],
   },
-  heroes: image,
-  gallery: image,
-  notices: {},
+  heroes: { Model: CMS_heroes, ...image },
+  gallery: { Model: CMS_gallery, ...image },
+  notices: { Model: CMS_notices },
   events: {
-    fields: { date: String },
+    Model: CMS_events,
     input: { date },
   },
-  faqs: {},
-  settings: {},
+  faqs: { Model: CMS_faqs },
+  settings: { Model: CMS_settings },
 }
 
-for (const [type, { fields, input, keys, validate }] of Object.entries(catalog)) {
-  const Model = model(
-    'CMS_' + type,
-    { title: String, body: String, status: choice(statuses), ...fields },
-    keys,
-  )
+for (const [type, { Model, input, validate }] of Object.entries(catalog)) {
   cms.crud(
     '/admin/cms/' + type,
     Model,
