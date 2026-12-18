@@ -8,6 +8,7 @@ import {
   getStudentAssignmentsSchema,
   getStudentProfileSchema,
   getStudentResourcesSchema,
+  createStudentSubmissionSchema,
 } from '../validators/student.validator.js'
 import { entry } from './entry.js'
 
@@ -97,5 +98,13 @@ export const studentContract = [
     status: 200,
     output: reads.resources,
     schema: getStudentResourcesSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/student/assignments/:id/submissions',
+    access: 'student',
+    status: 201,
+    output: 'Submission',
+    schema: createStudentSubmissionSchema,
   }),
 ]

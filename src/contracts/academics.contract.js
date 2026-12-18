@@ -39,6 +39,7 @@ import {
   createExamSchema,
   updateExamSchema,
   archiveExamSchema,
+  publishExamSchema,
 } from '../validators/academics.validator.js'
 import { entry } from './entry.js'
 
@@ -370,5 +371,13 @@ export const academicsContract = [
     status: 200,
     output: 'Exam',
     schema: archiveExamSchema,
+  }),
+  entry({
+    method: 'PATCH',
+    path: '/admin/exams/:id/publish',
+    access: 'admin',
+    status: 200,
+    output: 'Exam',
+    schema: publishExamSchema,
   }),
 ]

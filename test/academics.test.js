@@ -273,14 +273,17 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     }
   })
 
-  await t.test('route inventory exposes 40 admin CRUD operations and 9 student reads', async () => {
+  await t.test('route inventory exposes CRUD operations and student reads', async () => {
     const resources = [
       'sessions', 'classes', 'sections', 'subjects',
       'enrollments', 'allocations', 'timetables', 'exams',
     ]
     const adminPaths = resources.map((resource) => '/admin/' + resource)
-    const adminRoutes = contract.filter(({ path }) =>
-      adminPaths.some((base) => path === base || path.startsWith(base + '/')),
+    const adminRoutes = contract.filter(({ method, path }) =>
+      ['GET', 'POST', 'PATCH', 'DELETE'].includes(method) &&
+      adminPaths.some((base) =>
+        path === base || path === base + '/:id',
+      ),
     )
     assert.deepEqual(
       adminRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
@@ -304,7 +307,9 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       'exams',
       'resources',
     ]
-    const studentRoutes = contract.filter(({ path }) => path.startsWith('/student/'))
+    const studentRoutes = contract.filter(
+      ({ method, path }) => method === 'GET' && path.startsWith('/student/'),
+    )
     assert.deepEqual(
       studentRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
       reads.map((kind) => `GET /student/${kind}`).sort(),

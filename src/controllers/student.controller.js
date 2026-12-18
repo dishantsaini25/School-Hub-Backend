@@ -1,6 +1,6 @@
 import * as studentService from '../services/student.service.js'
 import { requestContext } from '../utils/context.util.js'
-import { sendSuccess } from '../utils/response.util.js'
+import { applyEffects, sendSuccess } from '../utils/response.util.js'
 
 export async function getStudentDashboard(req, res) {
   const input = requestContext(req, res)
@@ -45,4 +45,11 @@ export async function getStudentProfile(req, res) {
 export async function getStudentResources(req, res) {
   const input = requestContext(req, res)
   return sendSuccess(res, 200, await studentService.getStudentResources(input))
+}
+
+export async function createStudentSubmission(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await studentService.createStudentSubmission(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 201, outcome.data)
 }

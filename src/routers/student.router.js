@@ -12,6 +12,7 @@ import {
   getStudentAssignmentsSchema,
   getStudentProfileSchema,
   getStudentResourcesSchema,
+  createStudentSubmissionSchema,
 } from '../validators/student.validator.js'
 
 export const studentRouter = express.Router()
@@ -77,4 +78,11 @@ studentRouter.get(
   authorize('student'),
   validateRequest(getStudentResourcesSchema),
   studentController.getStudentResources,
+)
+
+studentRouter.post(
+  '/student/assignments/:id/submissions',
+  authorize('student'),
+  validateRequest(createStudentSubmissionSchema),
+  studentController.createStudentSubmission,
 )
