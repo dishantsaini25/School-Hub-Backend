@@ -18,11 +18,12 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { connect, env } = await import('../src/config.js')
-const { contract } = await import('../src/http.js')
-const { Media } = await import('../src/identity/cms.js')
-const { Audit } = await import('../src/identity/models.js')
-const { makeUser } = await import('../src/identity/routes.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { contract } = await import('../src/contracts/index.js')
+const { Media } = await import('../src/models/media.model.js')
+const { Audit } = await import('../src/models/audit.model.js')
+const { makeUser } = await import('../src/services/identity.service.js')
 
 const api = request(app)
 const prefix = '/admin/cms/'
@@ -179,6 +180,7 @@ test('CMS management with isolated transactions', { timeout: 90000 }, async (t) 
     await call('post', pages, page).expect(409)
 
     const race = { ...draft, slug: 'term-dates' }
+    // Concurrent creates exercise the database uniqueness constraint even if both requests pass validation.
     const responses = await Promise.all([call('post', pages, race), call('post', pages, race)])
     assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409])
     assert.equal(await Page.countDocuments({ slug: race.slug, archived: false }), 1)

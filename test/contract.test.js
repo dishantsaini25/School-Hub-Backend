@@ -14,8 +14,9 @@ Object.assign(process.env, {
   RAZORPAY_KEY_ID: '',
 })
 
+// Use normal startup imports so the registry check catches models missing from application composition.
 await import('../src/app.js')
-const { contract } = await import('../src/http.js')
+const { contract } = await import('../src/contracts/index.js')
 
 test('combined startup API contract has 163 unique operations and one health route', () => {
   const keys = contract.map(({ method, path }) => method + ' ' + path)

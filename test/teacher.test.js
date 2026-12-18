@@ -18,15 +18,29 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { connect, env } = await import('../src/config.js')
-const { today } = await import('../src/schema.js')
-const { Audit, Login, ParentLink, User } = await import('../src/identity/models.js')
-const { Assignment, Notification, Resource, Submission } =
-  await import('../src/communication/models.js')
-const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, Section, Subject, Timetable } =
-  await import('../src/academics/models.js')
-const { LeaveRequest } = await import('../src/family/models.js')
+const { contract } = await import('../src/contracts/index.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { today } = await import('../src/utils/date.util.js')
+const { Audit } = await import('../src/models/audit.model.js')
+const { Login } = await import('../src/models/login.model.js')
+const { ParentLink } = await import('../src/models/parentLink.model.js')
+const { User } = await import('../src/models/user.model.js')
+const { Assignment } = await import('../src/models/assignment.model.js')
+const { Notification } = await import('../src/models/notification.model.js')
+const { Resource } = await import('../src/models/resource.model.js')
+const { Submission } = await import('../src/models/submission.model.js')
+const { AcademicSession } = await import('../src/models/academicSession.model.js')
+const { Allocation } = await import('../src/models/allocation.model.js')
+const { Attendance } = await import('../src/models/attendance.model.js')
+const { Class } = await import('../src/models/class.model.js')
+const { Enrollment } = await import('../src/models/enrollment.model.js')
+const { Exam } = await import('../src/models/exam.model.js')
+const { Mark } = await import('../src/models/mark.model.js')
+const { Section } = await import('../src/models/section.model.js')
+const { Subject } = await import('../src/models/subject.model.js')
+const { Timetable } = await import('../src/models/timetable.model.js')
+const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
 
 const api = request(app)
 const covered = new Set()
@@ -688,6 +702,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
       'PATCH /teacher/leaves/:id', 'PATCH /teacher/assignments/:id',
     ])
     let injected = 0
+    // Both leave decisions and assignment publication must roll back their notifications if auditing fails.
     subtest.mock.method(Audit, 'create', async function (entry, ...args) {
       if (failures.has(entry?.action)) {
         // Observe each related notification inside the route's transaction before failing.

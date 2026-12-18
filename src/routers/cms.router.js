@@ -1,0 +1,288 @@
+import express from 'express'
+import * as cmsController from '../controllers/cms.controller.js'
+import { authorize } from '../middleware/auth.middleware.js'
+import { validateRequest } from '../middleware/validate.middleware.js'
+import {
+  listCmsPagesSchema,
+  getCmsPageSchema,
+  createCmsPageSchema,
+  updateCmsPageSchema,
+  archiveCmsPageSchema,
+  listCmsHeroesSchema,
+  getCmsHeroSchema,
+  createCmsHeroSchema,
+  updateCmsHeroSchema,
+  archiveCmsHeroSchema,
+  listCmsGalleryItemsSchema,
+  getCmsGalleryItemSchema,
+  createCmsGalleryItemSchema,
+  updateCmsGalleryItemSchema,
+  archiveCmsGalleryItemSchema,
+  listCmsNoticesSchema,
+  getCmsNoticeSchema,
+  createCmsNoticeSchema,
+  updateCmsNoticeSchema,
+  archiveCmsNoticeSchema,
+  listCmsEventsSchema,
+  getCmsEventSchema,
+  createCmsEventSchema,
+  updateCmsEventSchema,
+  archiveCmsEventSchema,
+  listCmsFaqsSchema,
+  getCmsFaqSchema,
+  createCmsFaqSchema,
+  updateCmsFaqSchema,
+  archiveCmsFaqSchema,
+  listCmsSettingsSchema,
+  getCmsSettingSchema,
+  createCmsSettingSchema,
+  updateCmsSettingSchema,
+  archiveCmsSettingSchema,
+} from '../validators/cms.validator.js'
+
+export const cmsRouter = express.Router()
+
+cmsRouter.get(
+  '/admin/cms/pages',
+  authorize('admin'),
+  validateRequest(listCmsPagesSchema),
+  cmsController.listCmsPages,
+)
+
+cmsRouter.get(
+  '/admin/cms/pages/:id',
+  authorize('admin'),
+  validateRequest(getCmsPageSchema),
+  cmsController.getCmsPage,
+)
+
+cmsRouter.post(
+  '/admin/cms/pages',
+  authorize('admin'),
+  validateRequest(createCmsPageSchema),
+  cmsController.createCmsPage,
+)
+
+cmsRouter.patch(
+  '/admin/cms/pages/:id',
+  authorize('admin'),
+  validateRequest(updateCmsPageSchema),
+  cmsController.updateCmsPage,
+)
+
+cmsRouter.delete(
+  '/admin/cms/pages/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsPageSchema),
+  cmsController.archiveCmsPage,
+)
+
+cmsRouter.get(
+  '/admin/cms/heroes',
+  authorize('admin'),
+  validateRequest(listCmsHeroesSchema),
+  cmsController.listCmsHeroes,
+)
+
+cmsRouter.get(
+  '/admin/cms/heroes/:id',
+  authorize('admin'),
+  validateRequest(getCmsHeroSchema),
+  cmsController.getCmsHero,
+)
+
+cmsRouter.post(
+  '/admin/cms/heroes',
+  authorize('admin'),
+  validateRequest(createCmsHeroSchema),
+  cmsController.createCmsHero,
+)
+
+cmsRouter.patch(
+  '/admin/cms/heroes/:id',
+  authorize('admin'),
+  validateRequest(updateCmsHeroSchema),
+  cmsController.updateCmsHero,
+)
+
+cmsRouter.delete(
+  '/admin/cms/heroes/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsHeroSchema),
+  cmsController.archiveCmsHero,
+)
+
+cmsRouter.get(
+  '/admin/cms/gallery',
+  authorize('admin'),
+  validateRequest(listCmsGalleryItemsSchema),
+  cmsController.listCmsGalleryItems,
+)
+
+cmsRouter.get(
+  '/admin/cms/gallery/:id',
+  authorize('admin'),
+  validateRequest(getCmsGalleryItemSchema),
+  cmsController.getCmsGalleryItem,
+)
+
+cmsRouter.post(
+  '/admin/cms/gallery',
+  authorize('admin'),
+  validateRequest(createCmsGalleryItemSchema),
+  cmsController.createCmsGalleryItem,
+)
+
+cmsRouter.patch(
+  '/admin/cms/gallery/:id',
+  authorize('admin'),
+  validateRequest(updateCmsGalleryItemSchema),
+  cmsController.updateCmsGalleryItem,
+)
+
+cmsRouter.delete(
+  '/admin/cms/gallery/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsGalleryItemSchema),
+  cmsController.archiveCmsGalleryItem,
+)
+
+cmsRouter.get(
+  '/admin/cms/notices',
+  authorize('admin'),
+  validateRequest(listCmsNoticesSchema),
+  cmsController.listCmsNotices,
+)
+
+cmsRouter.get(
+  '/admin/cms/notices/:id',
+  authorize('admin'),
+  validateRequest(getCmsNoticeSchema),
+  cmsController.getCmsNotice,
+)
+
+cmsRouter.post(
+  '/admin/cms/notices',
+  authorize('admin'),
+  validateRequest(createCmsNoticeSchema),
+  cmsController.createCmsNotice,
+)
+
+cmsRouter.patch(
+  '/admin/cms/notices/:id',
+  authorize('admin'),
+  validateRequest(updateCmsNoticeSchema),
+  cmsController.updateCmsNotice,
+)
+
+cmsRouter.delete(
+  '/admin/cms/notices/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsNoticeSchema),
+  cmsController.archiveCmsNotice,
+)
+
+cmsRouter.get(
+  '/admin/cms/events',
+  authorize('admin'),
+  validateRequest(listCmsEventsSchema),
+  cmsController.listCmsEvents,
+)
+
+cmsRouter.get(
+  '/admin/cms/events/:id',
+  authorize('admin'),
+  validateRequest(getCmsEventSchema),
+  cmsController.getCmsEvent,
+)
+
+cmsRouter.post(
+  '/admin/cms/events',
+  authorize('admin'),
+  validateRequest(createCmsEventSchema),
+  cmsController.createCmsEvent,
+)
+
+cmsRouter.patch(
+  '/admin/cms/events/:id',
+  authorize('admin'),
+  validateRequest(updateCmsEventSchema),
+  cmsController.updateCmsEvent,
+)
+
+cmsRouter.delete(
+  '/admin/cms/events/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsEventSchema),
+  cmsController.archiveCmsEvent,
+)
+
+cmsRouter.get(
+  '/admin/cms/faqs',
+  authorize('admin'),
+  validateRequest(listCmsFaqsSchema),
+  cmsController.listCmsFaqs,
+)
+
+cmsRouter.get(
+  '/admin/cms/faqs/:id',
+  authorize('admin'),
+  validateRequest(getCmsFaqSchema),
+  cmsController.getCmsFaq,
+)
+
+cmsRouter.post(
+  '/admin/cms/faqs',
+  authorize('admin'),
+  validateRequest(createCmsFaqSchema),
+  cmsController.createCmsFaq,
+)
+
+cmsRouter.patch(
+  '/admin/cms/faqs/:id',
+  authorize('admin'),
+  validateRequest(updateCmsFaqSchema),
+  cmsController.updateCmsFaq,
+)
+
+cmsRouter.delete(
+  '/admin/cms/faqs/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsFaqSchema),
+  cmsController.archiveCmsFaq,
+)
+
+cmsRouter.get(
+  '/admin/cms/settings',
+  authorize('admin'),
+  validateRequest(listCmsSettingsSchema),
+  cmsController.listCmsSettings,
+)
+
+cmsRouter.get(
+  '/admin/cms/settings/:id',
+  authorize('admin'),
+  validateRequest(getCmsSettingSchema),
+  cmsController.getCmsSetting,
+)
+
+cmsRouter.post(
+  '/admin/cms/settings',
+  authorize('admin'),
+  validateRequest(createCmsSettingSchema),
+  cmsController.createCmsSetting,
+)
+
+cmsRouter.patch(
+  '/admin/cms/settings/:id',
+  authorize('admin'),
+  validateRequest(updateCmsSettingSchema),
+  cmsController.updateCmsSetting,
+)
+
+cmsRouter.delete(
+  '/admin/cms/settings/:id',
+  authorize('admin'),
+  validateRequest(archiveCmsSettingSchema),
+  cmsController.archiveCmsSetting,
+)

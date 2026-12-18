@@ -22,14 +22,33 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract, router } = await import('../src/http.js')
-const { Audit, User, Login, ParentLink } = await import('../src/identity/models.js')
-const { AcademicSession, Allocation, Attendance, Class, Enrollment, Exam, Mark, Section, Subject, Timetable } =
-  await import('../src/academics/models.js')
-const { Assignment, Notification, Submission } = await import('../src/communication/models.js')
-const { Application, FeeStructure, Invoice, LeaveRequest, Payment } = await import('../src/family/models.js')
-const { email } = await import('../src/identity/routes.js')
-const { date, id, password, positive, text, today } = await import('../src/schema.js')
+const { contract } = await import('../src/contracts/index.js')
+const { familyRouter } = await import('../src/routers/family.router.js')
+const { Audit } = await import('../src/models/audit.model.js')
+const { User } = await import('../src/models/user.model.js')
+const { Login } = await import('../src/models/login.model.js')
+const { ParentLink } = await import('../src/models/parentLink.model.js')
+const { AcademicSession } = await import('../src/models/academicSession.model.js')
+const { Allocation } = await import('../src/models/allocation.model.js')
+const { Attendance } = await import('../src/models/attendance.model.js')
+const { Class } = await import('../src/models/class.model.js')
+const { Enrollment } = await import('../src/models/enrollment.model.js')
+const { Exam } = await import('../src/models/exam.model.js')
+const { Mark } = await import('../src/models/mark.model.js')
+const { Section } = await import('../src/models/section.model.js')
+const { Subject } = await import('../src/models/subject.model.js')
+const { Timetable } = await import('../src/models/timetable.model.js')
+const { Assignment } = await import('../src/models/assignment.model.js')
+const { Notification } = await import('../src/models/notification.model.js')
+const { Submission } = await import('../src/models/submission.model.js')
+const { Application } = await import('../src/models/application.model.js')
+const { FeeStructure } = await import('../src/models/feeStructure.model.js')
+const { Invoice } = await import('../src/models/invoice.model.js')
+const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
+const { Payment } = await import('../src/models/payment.model.js')
+const { email } = await import('../src/validators/identity.validator.js')
+const { date, id, password, positive, text } = await import('../src/validators/common.validator.js')
+const { today } = await import('../src/utils/date.util.js')
 const api = request(app)
 const childrenPath = '/api/v1/parent/children'
 const leavesPath = (studentId) => childrenPath + '/' + studentId + '/leaves'
@@ -147,8 +166,9 @@ function expectError(body, code, message, fieldErrors = {}) {
   assert.deepEqual(body.fieldErrors, fieldErrors)
 }
 
+// Find the installed middleware by method and path so quota isolation uses the same store as HTTP requests.
 function rateMiddleware(method, path) {
-  const layer = router.stack.find((entry) =>
+  const layer = familyRouter.stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method.toLowerCase()],
   )
   return layer?.route.stack.find(({ handle }) => typeof handle.resetKey === 'function')?.handle

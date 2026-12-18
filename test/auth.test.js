@@ -18,9 +18,12 @@ Object.assign(process.env, {
   RAZORPAY_KEY_ID: '',
 })
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { connect, env } = await import('../src/config.js')
-const { User, Login, Audit } = await import('../src/identity/models.js')
+const { contract } = await import('../src/contracts/index.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { User } = await import('../src/models/user.model.js')
+const { Login } = await import('../src/models/login.model.js')
+const { Audit } = await import('../src/models/audit.model.js')
 const api = request(app)
 const auth = '/api/v1/auth'
 const profile = (token) => api.get(auth + '/me').auth(token, { type: 'bearer' })
@@ -121,6 +124,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
     async () => {
       const session = await login().expect(200)
       const cookie = cookieOf(session)
+      // Both requests present the same credential. Only one transaction may claim it and issue a successor.
       const responses = await Promise.all([refresh(cookie), refresh(cookie)])
       const [winner, retired] = responses.sort((a, b) => a.status - b.status)
       assert.equal(winner.status, 200)

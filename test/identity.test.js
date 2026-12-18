@@ -17,13 +17,20 @@ Object.assign(process.env, {
   RAZORPAY_KEY_ID: '',
 })
 const { app } = await import('../src/app.js')
-const { connect, env } = await import('../src/config.js')
-const { contract } = await import('../src/http.js')
-const { linked } = await import('../src/identity/auth.js')
-const { makeUser } = await import('../src/identity/routes.js')
-const { Audit, ParentLink, User } = await import('../src/identity/models.js')
-const { AcademicSession, Allocation, Class, Enrollment, Section, Subject } =
-  await import('../src/academics/models.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { contract } = await import('../src/contracts/index.js')
+const { linked } = await import('../src/services/parentLink.service.js')
+const { makeUser } = await import('../src/services/identity.service.js')
+const { Audit } = await import('../src/models/audit.model.js')
+const { ParentLink } = await import('../src/models/parentLink.model.js')
+const { User } = await import('../src/models/user.model.js')
+const { AcademicSession } = await import('../src/models/academicSession.model.js')
+const { Allocation } = await import('../src/models/allocation.model.js')
+const { Class } = await import('../src/models/class.model.js')
+const { Enrollment } = await import('../src/models/enrollment.model.js')
+const { Section } = await import('../src/models/section.model.js')
+const { Subject } = await import('../src/models/subject.model.js')
 
 const api = request(app)
 const auth = '/api/v1/auth'
@@ -379,6 +386,7 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     await t.test('concurrent duplicate requests leave exactly one active link', async () => {
       const other = await makeUser({ ...profile(), role: 'student' })
       const input = { ...body, studentId: other.id }
+      // Race the same guardian pair to check active-link uniqueness across transactions.
       const responses = await Promise.all([create(input), create(input)])
       assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409])
       assert.equal(await ParentLink.countDocuments({
