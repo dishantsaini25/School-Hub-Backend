@@ -262,3 +262,8 @@ export const archiveExamSchema = {
   body: z.strictObject(reason),
   query: z.strictObject({}),
 }
+
+export const publishExamSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}

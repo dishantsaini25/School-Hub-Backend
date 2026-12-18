@@ -557,7 +557,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     assert.equal(String(audits[0].actorId), f.teacher.user.id)
     assert.equal(audits[0].reason, correction.reason)
     assert.deepEqual(JSON.parse(audits[0].before), { marksObtained: 100, isAbsent: false })
-    // Publication is a fixture state here. No publication HTTP route exists.
+    // Set publication state directly to isolate the teacher mark-write guard.
     await Exam.updateOne({ _id: paper.id }, { $set: { published: true }, $inc: { __v: 1 } })
     await call('PATCH', key, f.teacher, correction).expect(409)
     await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })

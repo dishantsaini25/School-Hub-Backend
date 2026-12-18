@@ -1,4 +1,12 @@
 import { view } from './academicView.service.js'
+import { Assignment } from '../models/assignment.model.js'
+import { Submission } from '../models/submission.model.js'
+import { Section } from '../models/section.model.js'
+import { active, get, same } from '../utils/records.util.js'
+import { check } from '../utils/error.util.js'
+import { current, enrolled } from './academicScope.service.js'
+import { runWrite } from './write.service.js'
+import { today } from '../utils/date.util.js'
 
 // Student views take identity from the authenticated actor. Session selection only changes the academic scope.
 export function getStudentDashboard(input) {
@@ -35,4 +43,57 @@ export function getStudentProfile(input) {
 
 export function getStudentResources(input) {
   return view(input.actor.id, 'resources', input.query)
+}
+
+async function lockPublishedAssignment(assignment) {
+  const result = await Assignment.updateOne(
+    {
+      _id: assignment._id,
+      __v: assignment.__v,
+      status: 'published',
+      ...active,
+    },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(result.modifiedCount === 1, 409, 'Assignment changed before submission')
+}
+
+export function createStudentSubmission(input) {
+  return runWrite(
+    input,
+    { action: 'POST /student/assignments/:id/submissions' },
+    async ({ actor, key, body }) => {
+      const assignment = await get(Assignment, key)
+      check(assignment.status === 'published', 409, 'Assignment is not published')
+
+      const section = await get(Section, assignment.sectionId)
+      const session = await current()
+      check(same(section.sessionId, session._id), 404, 'Assignment is outside the current session')
+      const enrollment = await enrolled(actor.id, session._id)
+      check(
+        same(enrollment.sectionId, section._id),
+        404,
+        'Student is not enrolled in this assignment section',
+      )
+
+      await lockPublishedAssignment(assignment)
+      check(
+        !(await Submission.exists({
+          assignmentId: assignment._id,
+          studentId: actor.id,
+          ...active,
+        })),
+        409,
+        'Student has already submitted this assignment',
+      )
+
+      return Submission.create({
+        assignmentId: assignment._id,
+        studentId: actor.id,
+        text: body.text,
+        isLate: today() > assignment.dueDate,
+      })
+    },
+  )
 }
