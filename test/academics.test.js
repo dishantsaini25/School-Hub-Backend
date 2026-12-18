@@ -18,8 +18,9 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { connect, env, transaction } = await import('../src/config.js')
+const { contract } = await import('../src/contracts/index.js')
+const { connect, transaction } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
 const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { ParentLink } = await import('../src/models/parentLink.model.js')
@@ -38,8 +39,9 @@ const { Section } = await import('../src/models/section.model.js')
 const { Subject } = await import('../src/models/subject.model.js')
 const { Timetable } = await import('../src/models/timetable.model.js')
 const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
-const { reads } = await import('../src/academics/routes.js')
-const { allowed, parentView, seat, view } = await import('../src/academics/service.js')
+const { reads } = await import('../src/contracts/student.contract.js')
+const { allowed, seat } = await import('../src/services/academicScope.service.js')
+const { parentView, view } = await import('../src/services/academicView.service.js')
 
 const api = request(app)
 let sequence = 0

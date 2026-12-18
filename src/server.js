@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { app } from './app.js'
-import { connect, env } from './config.js'
+import { connect } from './config/database.js'
+import { env } from './config/env.js'
 
 await connect()
 const server = createServer(app)

@@ -18,9 +18,10 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { connect, env } = await import('../src/config.js')
-const { today } = await import('../src/schema.js')
+const { contract } = await import('../src/contracts/index.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { today } = await import('../src/utils/date.util.js')
 const { Audit } = await import('../src/models/audit.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { ParentLink } = await import('../src/models/parentLink.model.js')

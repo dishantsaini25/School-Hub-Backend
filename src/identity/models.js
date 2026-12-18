@@ -1,5 +1,0 @@
-export { User } from '../models/user.model.js'
-export { Login } from '../models/login.model.js'
-export { ParentLink } from '../models/parentLink.model.js'
-export { Audit } from '../models/audit.model.js'
-export { user } from '../utils/modelRefs.util.js'

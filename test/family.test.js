@@ -22,8 +22,8 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { family } = await import('../src/routers/legacy.js')
+const { contract } = await import('../src/contracts/index.js')
+const { familyRouter } = await import('../src/routers/family.router.js')
 const { Audit } = await import('../src/models/audit.model.js')
 const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
@@ -46,8 +46,9 @@ const { FeeStructure } = await import('../src/models/feeStructure.model.js')
 const { Invoice } = await import('../src/models/invoice.model.js')
 const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
 const { Payment } = await import('../src/models/payment.model.js')
-const { email } = await import('../src/identity/routes.js')
-const { date, id, password, positive, text, today } = await import('../src/schema.js')
+const { email } = await import('../src/validators/identity.validator.js')
+const { date, id, password, positive, text } = await import('../src/validators/common.validator.js')
+const { today } = await import('../src/utils/date.util.js')
 const api = request(app)
 const childrenPath = '/api/v1/parent/children'
 const leavesPath = (studentId) => childrenPath + '/' + studentId + '/leaves'
@@ -166,7 +167,7 @@ function expectError(body, code, message, fieldErrors = {}) {
 }
 
 function rateMiddleware(method, path) {
-  const layer = family.router.stack.find((entry) =>
+  const layer = familyRouter.stack.find((entry) =>
     entry.route?.path === path && entry.route.methods[method.toLowerCase()],
   )
   return layer?.route.stack.find(({ handle }) => typeof handle.resetKey === 'function')?.handle

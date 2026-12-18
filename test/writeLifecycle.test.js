@@ -118,13 +118,20 @@ test('standard audit uses the result ID when no key exists and preserves omitted
 })
 
 test('legacy HTTP audit is the same five-argument service and returns the model result', async (t) => {
-  const { audit: legacyAudit, ...http } = await import('../src/http.js')
+  const { audit: legacyAudit } = await import('../src/services/audit.service.js')
   const result = { auditId: 'audit-result' }
   const { create } = stubLifecycle(t, { createAudit: () => result })
   const before = { status: 'previous' }
   assert.strictEqual(legacyAudit, audit)
   assert.equal(legacyAudit.length, 5)
-  assert.deepEqual(Object.keys(http).sort(), ['bindLegacyRoutes', 'contract', 'crud', 'errors', 'limiter', 'page', 'route', 'router'])
+  assert.deepEqual(Object.keys(await import('../src/services/audit.service.js')).sort(), ['audit'])
+  assert.deepEqual(Object.keys(await import('../src/contracts/index.js')).sort(), ['contract'])
+  assert.deepEqual(Object.keys(await import('../src/routers/index.js')).sort(), ['router'])
+  assert.deepEqual(Object.keys(await import('../src/middleware/error.middleware.js')).sort(), ['errors', 'notFound'])
+  assert.deepEqual(Object.keys(await import('../src/middleware/rateLimit.middleware.js')).sort(), ['limiter'])
+  assert.deepEqual(Object.keys(await import('../src/utils/pagination.util.js')).sort(), ['page'])
+  assert.deepEqual(Object.keys(await import('../src/services/write.service.js')).sort(), ['runWrite'])
+  assert.deepEqual(Object.keys(await import('../src/services/crud.service.js')).sort(), ['archiveRecord', 'saveRecord', 'scopedFind', 'scopedList'])
   assert.strictEqual(legacyAudit({ id: 'actor' }, action, 'target', 'reason', before), result)
   assert.deepEqual(create.mock.calls[0].arguments, [{ actorId: 'actor', action, target: 'target', reason: 'reason', before }])
   assert.strictEqual(create.mock.calls[0].arguments[0].before, before)

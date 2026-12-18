@@ -18,11 +18,12 @@ Object.assign(process.env, {
 })
 
 const { app } = await import('../src/app.js')
-const { connect, env } = await import('../src/config.js')
-const { contract } = await import('../src/http.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
+const { contract } = await import('../src/contracts/index.js')
 const { Media } = await import('../src/models/media.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
-const { makeUser } = await import('../src/identity/routes.js')
+const { makeUser } = await import('../src/services/identity.service.js')
 
 const api = request(app)
 const prefix = '/admin/cms/'

@@ -18,8 +18,9 @@ Object.assign(process.env, {
   RAZORPAY_KEY_ID: '',
 })
 const { app } = await import('../src/app.js')
-const { contract } = await import('../src/http.js')
-const { connect, env } = await import('../src/config.js')
+const { contract } = await import('../src/contracts/index.js')
+const { connect } = await import('../src/config/database.js')
+const { env } = await import('../src/config/env.js')
 const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
