@@ -1,4 +1,6 @@
+import * as adminReadService from '../services/adminRead.service.js'
 import * as cmsService from '../services/cms.service.js'
+import * as enquiryService from '../services/enquiry.service.js'
 import * as mediaService from '../services/media.service.js'
 import * as publicContentService from '../services/publicContent.service.js'
 import { publicPageSlug } from '../validators/cms.validator.js'
@@ -263,4 +265,23 @@ export async function listMedia(req, res) {
 export async function archiveMedia(req, res) {
   const { data } = await mediaService.archiveMedia(requestContext(req, res))
   return sendSuccess(res, 200, data)
+}
+
+export async function submitEnquiry(req, res) {
+  const { data } = await enquiryService.submitEnquiry(requestContext(req, res))
+  return sendSuccess(res, 201, data)
+}
+
+export async function listEnquiries(req, res) {
+  const data = await enquiryService.listEnquiries(requestContext(req, res))
+  return sendList(res, 200, data)
+}
+
+export async function listAuditLogs(req, res) {
+  const data = await adminReadService.listAuditLogs(requestContext(req, res))
+  return sendList(res, 200, data)
+}
+
+export async function readAdminDashboard(req, res) {
+  return sendSuccess(res, 200, await adminReadService.readAdminDashboard())
 }

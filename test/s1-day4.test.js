@@ -345,3 +345,325 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     assert.equal(deletes.callCount(), 0)
   })
 })
+
+test('public enquiry submission and admin listing on an isolated replica', { timeout: 90000 }, async (t) => {
+  env.MONGODB_URI = await startReplica(t)
+  assert.ok(env.MONGODB_URI)
+  await connect()
+
+  const { Audit } = await import('../src/models/audit.model.js')
+  const { Enquiry } = await import('../src/models/enquiry.model.js')
+  const { cmsRouter } = await import('../src/routers/cms.router.js')
+  const { makeUser } = await import('../src/services/identity.service.js')
+  const api = request(app)
+  const publicPath = '/api/v1/public/enquiries'
+  const adminPath = '/api/v1/admin/enquiries'
+  const example = {
+    name: '  School Visitor  ',
+    email: 'VISITOR@school.test',
+    message: '  Please share the office hours.  ',
+  }
+  const normalized = { name: 'School Visitor', email: 'visitor@school.test', message: 'Please share the office hours.' }
+  const action = 'POST /public/enquiries'
+  const layer = cmsRouter.stack.find(({ route }) => route.path === '/public/enquiries' && route.methods.post)
+  const quota = layer.route.stack[0].handle
+
+  function resetQuota() {
+    for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) quota.resetKey(key)
+  }
+
+  async function signIn(role) {
+    const credentials = { email: role + '@enquiry.school.test', password: randomBytes(32).toString('hex') }
+    await makeUser({ ...credentials, name: 'Enquiry test account', role })
+    const { body } = await api.post('/api/v1/auth/login').send(credentials).expect(200)
+    return body.data.accessToken
+  }
+
+  function list(token) {
+    const call = api.get(adminPath)
+    return token ? call.auth(token, { type: 'bearer' }) : call
+  }
+
+  const admin = await signIn('admin')
+  const teacher = await signIn('teacher')
+  const post = (body = example) => api.post(publicPath).send(body)
+  const ok = (data, pagination) => ({ success: true, message: 'OK', data, pagination })
+
+  await t.test('lists only for admins, with an empty paginated result and no public read', async () => {
+    const auditCount = await Audit.countDocuments()
+    await list().expect(401)
+    await list(teacher).expect(403)
+    await api.get(publicPath).expect(404)
+    await list(admin).expect(200, ok([], { page: 1, limit: 25, total: 0, totalPages: 0 }))
+    assert.equal(await Audit.countDocuments(), auditCount)
+  })
+
+  await t.test('rejects invalid and client-managed fields without persisting or auditing', async () => {
+    for (const key of ['name', 'email', 'message']) {
+      const missing = { ...example }
+      delete missing[key]
+      await post(missing).expect(400)
+    }
+
+    resetQuota()
+    for (const patch of [
+      { name: ' ' },
+      { name: 'a'.repeat(181) },
+      { email: 'invalid-email' },
+      { email: 'a'.repeat(155) + '@school.test' },
+      { message: ' ' },
+    ]) {
+      await post({ ...example, ...patch }).expect(400)
+    }
+
+    resetQuota()
+    await post({ ...example, message: 'a'.repeat(2001) }).expect(400)
+    await post({ ...example, phone: '1234567890' }).expect(400)
+    await post({ ...example, archived: true, createdAt: '2026-01-01', actorId: admin }).expect(400)
+    await post().query({ limit: 1 }).expect(400)
+    assert.equal(await Enquiry.countDocuments(), 0)
+    assert.equal(await Audit.countDocuments({ action }), 0)
+  })
+
+  await t.test('anon submission returns only a ticket and audits the committed retry once', async (retry) => {
+    resetQuota()
+    let auditCalls = 0
+    const create = Audit.create
+    retry.mock.method(Audit, 'create', function (doc) {
+      if (++auditCalls === 1) {
+        const error = new mongoose.mongo.MongoServerError({ message: 'synthetic enquiry retry' })
+        error.addErrorLabel('TransientTransactionError')
+        throw error
+      }
+      return create.call(this, doc)
+    })
+    const { body } = await post().expect(201)
+    assert.match(body.data.ticketId, /^[a-f0-9]{24}$/)
+    assert.deepEqual(body, { success: true, message: 'OK', data: { ticketId: body.data.ticketId } })
+    const row = await Enquiry.findById(body.data.ticketId).lean()
+    const { name, email, message, archived } = row
+    assert.deepEqual({ name, email, message }, normalized)
+    assert.equal(archived, false)
+    assert.equal(await Enquiry.countDocuments(), 1)
+    assert.equal(auditCalls, 2)
+    const [audit] = await Audit.find({ action }).lean()
+    assert.equal(await Audit.countDocuments({ action }), 1)
+    assert.equal(audit.actorId, undefined)
+    assert.equal(audit.target, undefined)
+    assert.equal(audit.reason, undefined)
+    assert.equal(audit.before, undefined)
+    assert.deepEqual(Object.keys(audit).sort(), ['__v', '_id', 'action', 'archived', 'createdAt', 'updatedAt'])
+  })
+
+  await t.test('a failed persistence transaction rolls back and returns INTERNAL', async (failure) => {
+    resetQuota()
+    failure.mock.method(Audit, 'create', () => {
+      throw new Error('synthetic audit persistence failure')
+    })
+    await post({ ...example, message: 'Abort this write.' }).expect(500, {
+      success: false, code: 'INTERNAL', message: 'INTERNAL', fieldErrors: {},
+    })
+    assert.equal(await Enquiry.countDocuments(), 1)
+    assert.equal(await Audit.countDocuments({ action }), 1)
+  })
+
+  await t.test('allows five submissions per window and rate-limits the sixth', async () => {
+    resetQuota()
+    for (let index = 0; index < 5; index++) await post().expect(201)
+    const { body } = await post().expect(429)
+    assert.equal(body.code, 'LIMIT')
+    assert.equal(await Enquiry.countDocuments(), 6)
+    assert.equal(await Audit.countDocuments({ action }), 6)
+  })
+
+  await t.test('validates paging and preserves newest-first ordering and reference archive eligibility', async () => {
+    const timestamp = new Date('2099-01-01T00:00:00Z')
+    const [first, second] = await Enquiry.insertMany([
+      { ...normalized, name: 'First', createdAt: timestamp },
+      { ...normalized, name: 'Second', createdAt: timestamp, archived: true },
+    ])
+    const auditCount = await Audit.countDocuments()
+    for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }, { sort: 'asc' }]) {
+      await list(admin).query(query).expect(400)
+    }
+    await list(admin).send({ unexpected: true }).expect(400)
+    const expected = (row) => ({
+      _id: row.id,
+      archived: row.archived,
+      name: row.name,
+      email: normalized.email,
+      message: normalized.message,
+      createdAt: timestamp.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    })
+    const paging = { limit: 1, total: 8, totalPages: 8 }
+    await list(admin).query({ limit: 1 }).expect(200, ok([expected(second)], { page: 1, ...paging }))
+    await list(admin).query({ limit: 1, page: 2 }).expect(200, ok([expected(first)], { page: 2, ...paging }))
+    await list(admin).query({ limit: 1, page: 9 }).expect(200, ok([], { page: 9, ...paging }))
+    assert.equal(await Audit.countDocuments(), auditCount)
+  })
+})
+
+test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 }, async (t) => {
+  env.MONGODB_URI = await startReplica(t)
+  assert.ok(env.MONGODB_URI)
+  await connect()
+
+  const { default: jwt } = await import('jsonwebtoken')
+  const { Application } = await import('../src/models/application.model.js')
+  const { Audit } = await import('../src/models/audit.model.js')
+  const { Invoice } = await import('../src/models/invoice.model.js')
+  const { Login } = await import('../src/models/login.model.js')
+  const { User } = await import('../src/models/user.model.js')
+  const syntheticSecret = 'synthetic-secret-must-never-appear'
+  const objectId = () => new mongoose.Types.ObjectId()
+  const api = request(app)
+
+  async function actor(role) {
+    const user = await User.create({
+      name: 'Current ' + role + ' name',
+      role,
+      email: role + '@private.school.test',
+      passwordHash: syntheticSecret,
+    })
+    const login = await Login.create({
+      userId: user.id,
+      tokenHash: randomBytes(32).toString('hex'),
+      expiresAt: new Date(Date.now() + 3600000),
+    })
+    const token = jwt.sign({ sub: user.id, sid: login.id }, env.JWT_SECRET, {
+      algorithm: 'HS256', expiresIn: '15m',
+    })
+    return { user, token }
+  }
+
+  const admin = await actor('admin')
+  const teacher = await actor('teacher')
+  function readAdmin(path, token = admin.token) {
+    const call = api.get('/api/v1/admin/' + path)
+    return token ? call.auth(token, { type: 'bearer' }) : call
+  }
+
+  const success = (data) => ({ success: true, message: 'OK', data })
+  const paged = (rows, page, limit, total) => ({
+    ...success(rows), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  })
+
+  await t.test('both reads enforce admin authorization and strict input', async () => {
+    for (const path of ['audit-logs', 'dashboard']) {
+      await readAdmin(path, '').expect(401)
+      await readAdmin(path, teacher.token).expect(403)
+      await readAdmin(path).send({ internal: true }).expect(400)
+      await readAdmin(path).query({ action: 'unapproved' }).expect(400)
+    }
+    await readAdmin('dashboard').query({ page: 1 }).expect(400)
+    for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }]) {
+      await readAdmin('audit-logs').query(query).expect(400)
+    }
+    assert.equal(await Audit.countDocuments(), 0)
+  })
+
+  await t.test('returns exact empty responses and supports inclusive pagination boundaries', async () => {
+    await readAdmin('dashboard').expect(200, success({ students: 0, pending: 0, unpaid: 0, recent: [] }))
+    await readAdmin('audit-logs').expect(200, paged([], 1, 25, 0))
+    await readAdmin('audit-logs').query({ page: 10000, limit: 100 }).expect(200, paged([], 10000, 100, 0))
+    await readAdmin('audit-logs').query({ page: 1, limit: 1 }).expect(200, paged([], 1, 1, 0))
+    assert.equal(await Audit.countDocuments(), 0)
+  })
+
+  const [archivedActor] = await User.insertMany([
+    { name: 'Archived actor name', email: 'archived@private.school.test', role: 'student', passwordHash: syntheticSecret, archived: true },
+    { name: 'Active student name', email: 'active@private.school.test', role: 'student', passwordHash: syntheticSecret },
+  ])
+  // Resolve names at read time, including for archived users.
+  await User.updateOne({ _id: admin.user._id }, { name: 'Renamed admin' })
+  const missingActor = objectId()
+  const auditInput = [
+    { actorId: teacher.user._id, createdAt: '2026-01-03' },
+    { actorId: admin.user._id, target: 'target-1', createdAt: '2026-01-03' },
+    { actorId: archivedActor._id, target: 'target-2', createdAt: '2026-01-01', archived: true },
+    { createdAt: '2026-01-04' },
+    { actorId: missingActor, createdAt: '2026-01-01' },
+    { actorId: admin.user._id, createdAt: '2026-01-02' },
+  ]
+  const audits = await Audit.insertMany(auditInput.map((row, index) => ({
+    ...row,
+    action: 'synthetic-action-' + index,
+    reason: syntheticSecret,
+    before: JSON.stringify({ nested: { passwordHash: syntheticSecret, refreshToken: syntheticSecret } }),
+    archiveReason: syntheticSecret,
+  })))
+  const originalAudits = await Audit.collection.find().sort({ _id: 1 }).toArray()
+  const labels = [
+    'Current teacher name', 'Renamed admin', 'Archived actor name',
+    'Anonymous / System', 'Unknown actor', 'Renamed admin',
+  ]
+  const expectedRows = audits.map((row, index) => ({
+    _id: row.id,
+    actorId: auditInput[index].actorId?.toString() ?? null,
+    actorLabel: labels[index],
+    action: 'synthetic-action-' + index,
+    target: auditInput[index].target ?? null,
+    createdAt: new Date(auditInput[index].createdAt).toISOString(),
+  }))
+  const newest = [3, 1, 0, 5, 4, 2].map((index) => expectedRows[index])
+  const recent = [5, 4, 3, 2, 1].map((index) => expectedRows[index])
+
+  await t.test('audit list uses the six-field DTO, both sort keys and the approved eligibility', async () => {
+    await readAdmin('audit-logs').expect(200, paged(newest, 1, 25, 6))
+    await readAdmin('audit-logs').query({ page: 2, limit: 2 }).expect(200, paged(newest.slice(2, 4), 2, 2, 6))
+    await readAdmin('audit-logs').query({ page: 4, limit: 2 }).expect(200, paged([], 4, 2, 6))
+  })
+
+  await t.test('dashboard limits recent to five by descending ID and counts each metric independently', async () => {
+    const expectDashboard = (students, pending, unpaid) =>
+      readAdmin('dashboard').expect(200, success({ students, pending, unpaid, recent }))
+
+    await expectDashboard(1, 0, 0)
+    const application = {
+      sessionId: objectId(),
+      classId: objectId(),
+      studentName: 'Synthetic student',
+      guardianName: 'Synthetic guardian',
+      email: 'applicant@private.school.test',
+      tokenHash: syntheticSecret,
+    }
+    await Application.insertMany([
+      { ...application, status: 'submitted' },
+      { ...application, status: 'submitted', archived: true },
+      { ...application, status: 'approved' },
+      { ...application, status: 'rejected' },
+      { ...application, status: 'enrolled' },
+    ])
+    await expectDashboard(1, 2, 0)
+
+    const invoice = { head: 'Synthetic invoice', amountPaise: 3000, dueDate: '2026-12-10' }
+    await Invoice.insertMany([
+      { ...invoice, paid: false },
+      { ...invoice, paid: false, archived: true },
+      { ...invoice, paid: true },
+    ])
+    await expectDashboard(1, 2, 2)
+  })
+
+  await t.test('neither response leaks audit snapshots or user fields and neither read mutates records', async () => {
+    const collections = [User, Login, Application, Invoice, Audit].map((model) => model.collection)
+    const snapshot = () => Promise.all(collections.map((collection) => collection.find().sort({ _id: 1 }).toArray()))
+    const before = await snapshot()
+    const [list, dashboard] = await Promise.all([
+      readAdmin('audit-logs').expect(200),
+      readAdmin('dashboard').expect(200),
+    ])
+    assert.deepEqual(list.body.data, newest)
+    assert.deepEqual(dashboard.body.data.recent, recent)
+    for (const { text } of [list, dashboard]) {
+      assert.ok(!text.includes(syntheticSecret))
+      assert.ok(!text.includes('@private.school.test'))
+      for (const key of ['reason', 'before', 'updatedAt', 'archived', '__v', 'email', 'role', 'passwordHash', 'refreshToken']) {
+        assert.ok(!text.includes(JSON.stringify(key)))
+      }
+    }
+    assert.deepEqual(await snapshot(), before)
+    assert.deepEqual(await Audit.collection.find().sort({ _id: 1 }).toArray(), originalAudits)
+  })
+})

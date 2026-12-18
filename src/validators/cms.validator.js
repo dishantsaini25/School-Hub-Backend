@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { date, id, long, pages, reason, text } from './common.validator.js'
+import { email } from './identity.validator.js'
 
 const content = { title: text, body: long, status: z.enum(['draft', 'published']) }
 export const publicPageSlug = z.string().regex(/^[a-z0-9-]{1,60}$/)
@@ -202,3 +203,20 @@ export const archiveMediaSchema = {
   body: z.strictObject(reason),
   query: z.strictObject({}),
 }
+
+export const submitEnquirySchema = {
+  body: z.strictObject({ name: text, email, message: long }),
+  query: z.strictObject({}),
+}
+
+export const listEnquiriesSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject(pages),
+}
+
+export const listAuditLogsSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject(pages),
+}
+
+export const readAdminDashboardSchema = publicReadSchema()
