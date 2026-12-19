@@ -1,4 +1,4 @@
-import { id, date, long, positive, reason, text, pages } from '../validators/common.validator.js'
+import { id, date, long, positive, reason, role, text, pages } from '../validators/common.validator.js'
 import { z } from 'zod'
 import { states } from '../utils/attendanceStates.util.js'
 
@@ -171,4 +171,44 @@ export const listTeacherLeavesSchema = {
 export const decideTeacherLeaveSchema = {
   body: z.strictObject(leaveDecisionFields),
   query: z.strictObject({}),
+}
+
+// Day 4 routes share the strict empty body/query schema where no fields are accepted.
+const empty = z.strictObject({})
+const pageQuery = z.strictObject(pages)
+
+export const openConversationSchema = {
+  body: z.strictObject({ studentId: id, teacherId: id }),
+  query: empty,
+}
+export const listConversationsSchema = { body: empty, query: empty }
+export const listMessagesSchema = { body: empty, query: pageQuery }
+export const sendMessageSchema = {
+  body: z.strictObject({ text: long, clientMsgId: text }),
+  query: empty,
+}
+export const markConversationReadSchema = { body: empty, query: empty }
+export const listNotificationsSchema = { body: empty, query: pageQuery }
+export const markNotificationReadSchema = { body: empty, query: empty }
+export const sendAnnouncementSchema = {
+  body: z.strictObject({ role, text: long }),
+  query: empty,
+}
+export const listKnowledgeSchema = { body: empty, query: empty }
+export const archiveKnowledgeSchema = { body: z.strictObject(reason), query: empty }
+
+export const ingestKnowledgeSchema = {
+  body: z.strictObject({
+    title: text,
+    category: z.enum(['faq', 'admission', 'fee', 'calendar', 'notice']),
+    audience: z.enum(['admin', 'teacher', 'student', 'parent', 'all']),
+    approved: z.literal(true),
+    text: z.string().trim().min(10).max(12000),
+  }),
+  query: empty,
+}
+
+export const gradeSubmissionSchema = {
+  body: z.strictObject({ marks: z.int().min(0).max(Number.MAX_SAFE_INTEGER), feedback: long }),
+  query: empty,
 }

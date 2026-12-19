@@ -222,7 +222,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
   assert.equal(mongoose.connection.name, 'schoolhub_test')
 
   const teacherRoutes = contract.filter(({ path }) => path.startsWith('/teacher/'))
-  assert.deepEqual(teacherRoutes.map(({ method, path }) => method + ' ' + path).sort(), [...expectedRoutes].sort())
+  assert.deepEqual(teacherRoutes.map(({ method, path }) => method + ' ' + path).sort(), [...expectedRoutes, 'PATCH /teacher/submissions/:id'].sort())
   assert.ok(teacherRoutes.every(({ access }) => access === 'teacher'))
 
   async function scenario(name, run) {

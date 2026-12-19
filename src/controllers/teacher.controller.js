@@ -3,7 +3,27 @@ import * as teacherWorkService from '../services/teacherWork.service.js'
 import * as teacherAttendanceService from '../services/teacherAttendance.service.js'
 import * as teacherMarksService from '../services/teacherMarks.service.js'
 import * as teacherLeaveService from '../services/teacherLeave.service.js'
+import {
+  openConversation as openConversationService,
+  listConversations as listConversationsService,
+  listMessages as listMessagesService,
+  sendMessage as sendMessageService,
+  markConversationRead as markConversationReadService,
+} from '../services/chat.service.js'
+import {
+  listNotifications as listNotificationsService,
+  markNotificationRead as markNotificationReadService,
+} from '../services/inbox.service.js'
+import {
+  sendAnnouncement as sendAnnouncementService,
+} from '../services/announcement.service.js'
+import {
+  listKnowledge as listKnowledgeService,
+  archiveKnowledge as archiveKnowledgeService,
+  ingestKnowledge as ingestKnowledgeService,
+} from '../services/knowledge.service.js'
 import { requestContext } from '../utils/context.util.js'
+import { gradeSubmission as gradeSubmissionService } from '../services/grading.service.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
 
 export async function listTeacherClasses(req, res) {
@@ -146,4 +166,78 @@ export async function decideTeacherLeave(req, res) {
   const outcome = await teacherLeaveService.decideTeacherLeave(input)
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
+}
+
+export async function openConversation(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await openConversationService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 201, outcome.data)
+}
+
+export async function listConversations(req, res) {
+  const input = requestContext(req, res)
+  return sendSuccess(res, 200, await listConversationsService(input))
+}
+
+export async function listMessages(req, res) {
+  const input = requestContext(req, res)
+  return sendList(res, 200, await listMessagesService(input))
+}
+
+export async function sendMessage(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await sendMessageService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 201, outcome.data)
+}
+
+export async function markConversationRead(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await markConversationReadService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function listNotifications(req, res) {
+  const input = requestContext(req, res)
+  return sendList(res, 200, await listNotificationsService(input))
+}
+
+export async function markNotificationRead(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await markNotificationReadService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function sendAnnouncement(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await sendAnnouncementService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 201, outcome.data)
+}
+
+export async function listKnowledge(req, res) {
+  const input = requestContext(req, res)
+  return sendSuccess(res, 200, await listKnowledgeService(input))
+}
+
+export async function archiveKnowledge(req, res) {
+  const input = requestContext(req, res)
+  const outcome = await archiveKnowledgeService(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function gradeSubmission(req, res) {
+  const outcome = await gradeSubmissionService(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function ingestKnowledge(req, res) {
+  const outcome = await ingestKnowledgeService(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 201, outcome.data)
 }
