@@ -6,6 +6,10 @@
   "baseTree": "f8c7b334bdc55211037625b884a8c5d33025af9b",
   "source": "docs/postman/s2-day5.postman_collection.json",
   "collectionSha256": "c7fad3164a55f24dfef9c2a315ae594360ea746b30b76e8c3eb35baad9c3b1f4",
+  "protectedArtifactSha256": {
+    "docs/postman/s2-day5.postman_collection.json": "79acccaf3459d2ced52a72297b1779a0d3db40c37050aa2b0dc6351051aeac70",
+    "test/teacher.test.js": "daf46ec8dc71dfd55a8e5f40bdda3a272fb8d29120ac6119bf98183dd03d1f8f"
+  },
   "inventory": {
     "requests": 78,
     "positive": 63,
@@ -19,6 +23,54 @@
     "studentAcademicOperations": 10,
     "teacherAndNotificationOperations": 16
   },
+  "exporterCompatibility": {
+    "status": "PENDING: deterministic verification is part of the separately approved runtime checkpoint.",
+    "historicalReportedTotals": {
+      "operations": 196,
+      "originalOperations": 163,
+      "approvedAdditions": 33,
+      "models": 36,
+      "forms": 74,
+      "evidenceRetained": false
+    },
+    "s2OwnedOperationCount": 51,
+    "s2CrossModuleOperationCount": 16,
+    "s2Models": [
+      "AcademicSession",
+      "Class",
+      "Section",
+      "Subject",
+      "Enrollment",
+      "Allocation",
+      "Timetable",
+      "Exam",
+      "Attendance",
+      "Mark",
+      "Assignment",
+      "Submission"
+    ],
+    "s2FormOperations": [
+      "PATCH /admin/allocations/:id",
+      "PATCH /admin/classes/:id",
+      "PATCH /admin/enrollments/:id",
+      "PATCH /admin/exams/:id",
+      "PATCH /admin/exams/:id/publish",
+      "PATCH /admin/sections/:id",
+      "PATCH /admin/sessions/:id",
+      "PATCH /admin/subjects/:id",
+      "PATCH /admin/timetables/:id",
+      "POST /admin/allocations",
+      "POST /admin/classes",
+      "POST /admin/enrollments",
+      "POST /admin/exams",
+      "POST /admin/sections",
+      "POST /admin/sessions",
+      "POST /admin/subjects",
+      "POST /admin/timetables",
+      "POST /student/assignments/:id/submissions"
+    ],
+    "determinismCheck": "Run export.js into two distinct disposable directories outside both Git repositories; compare api.json, models.json, and forms.json byte-for-byte and retain SHA-256 fingerprints for both runs."
+  },
   "runner": {
     "entry": "scripts/postman/s2-day5-run.mjs",
     "package": "newman",
@@ -26,7 +78,27 @@
     "runnerRoot": "Externally supplied path outside the repository; do not install dependencies.",
     "dispatch": "One request per Newman run; stop on first failure or uncertain result.",
     "redirects": false,
-    "reporter": "none; emit sanitized counts only"
+    "reporter": "none; retain sanitized request and assertion evidence incrementally outside both repositories"
+  },
+  "evidenceRetention": {
+    "requiredArgument": "--evidence-dir <absolute-path-outside-both-repositories>",
+    "proposedDirectory": "C:\\Users\\atalh\\Documents\\SchoolHub-REV-032-01-Evidence",
+    "createdDuringPreparation": false,
+    "report": "execution-report.json in a unique s2-day5 run subdirectory",
+    "persistence": "Write an initial report before preflight, then atomically update before/after each request and after cleanup or failure.",
+    "captured": [
+      "baseline, HEAD, tree, branch, and exact backend/frontend worktree states before and after",
+      "SHA-256 fingerprints for all five delivery artifacts before and after",
+      "Node, npm, and Newman versions; start/end timestamps; duration; final outcome and exit status",
+      "request IDs, methods, route templates, expected/actual statuses, outcome, and sanitized assertion labels/results",
+      "planned persistence/read-back links and negative-request before/after database fingerprints",
+      "exact S2-owned and cross-module operation coverage; failed, skipped, blocked, and unexecuted scenarios",
+      "disposable replica and application connection identity, in-process network guard counts, and cleanup outcomes"
+    ],
+    "excluded": [
+      "credentials, tokens, cookies, authorization headers, private environment values, raw response bodies, and database URIs"
+    ],
+    "networkBoundary": "The in-process runner allows only owned 127.0.0.1 sockets, disables fetch/datagrams and redirects, clears proxy/provider credentials, and permits only the owned mongod child process. No shared database or external provider is used."
   },
   "isolation": {
     "bind": "127.0.0.1",
@@ -45,17 +117,38 @@
   "execution": {
     "preflight": "node scripts/postman/s2-day5-run.mjs --plan",
     "runnerCheck": "node scripts/postman/s2-day5-run.mjs --check-runner --runner-root <external-tooling-root>",
-    "approvedCommand": "node scripts/postman/s2-day5-run.mjs --execute --approve-runtime --allow-writes --allow-archives --allow-exam-publish --runner-root <external-tooling-root>",
+    "approvedCommand": "node scripts/postman/s2-day5-run.mjs --execute --approve-runtime --allow-writes --allow-archives --allow-exam-publish --runner-root <external-tooling-root> --evidence-dir <absolute-path-outside-both-repositories>",
     "requiredApprovals": [
       "runtime",
       "writes",
       "archives",
       "exam publication"
     ],
+    "consolidatedRuntime": {
+      "status": "NOT EXECUTED: requires separate explicit runtime approval.",
+      "regressionCommand": "npm test",
+      "expectedRegressionTests": 644,
+      "expectedNewTests": 1,
+      "lintCommand": "npm run lint",
+      "newmanCommand": "node scripts/postman/s2-day5-run.mjs --execute --approve-runtime --allow-writes --allow-archives --allow-exam-publish --runner-root <external-tooling-root> --evidence-dir <absolute-path-outside-both-repositories>",
+      "exporterCommands": [
+        "node export.js <unique-temporary-export-directory-A>",
+        "node export.js <unique-temporary-export-directory-B>"
+      ],
+      "exporterExpectedTotals": {
+        "operations": 196,
+        "originalOperations": 163,
+        "approvedAdditions": 33,
+        "models": 36,
+        "forms": 74
+      },
+      "retention": "Capture complete regression and lint logs with exit codes, sanitized Newman evidence, both exporter output fingerprints, and a consolidated report under the external evidence directory."
+    },
     "retryPolicy": "Never retry in-place after timeout, missing response, or failed assertion; stop and reconcile/clean the owned fixture, then restart only as a complete workflow on a newly verified disposable replica after correcting the plan."
   },
-  "lastExecution": {
-    "result": "PASS",
+  "historicalReportedExecution": {
+    "provenanceStatus": "Historical reported results only. Original Newman/regression logs and exact tested HEAD/tree were not retained; these results are not independently auditable or the upcoming verification.",
+    "result": "REPORTED PASS; provenance unavailable",
     "runner": "Newman 6.2.2",
     "requestsExpected": 78,
     "requestsReceived": 78,
@@ -76,6 +169,7 @@
       "skipped": 0
     }
   },
+  "lastExecution": null,
   "fixtures": [
     "synthetic admin, class teacher, subject teacher, other teacher, two enrolled Section A students and one Section B student",
     "current session and out-of-scope Section B/class/subject/enrollment/allocation seed; remaining S2 fixtures are created through the HTTP collection"
@@ -83,9 +177,10 @@
   "cleanup": "Close the owned loopback HTTP listener, disconnect Mongoose, stop only the spawned mongod process, remove only its captured schoolhub-test-* directory, and verify all cleanup flags before reporting success.",
   "reviewGates": {
     "aadiTeacherTestReview": "PENDING: required for committed test/teacher.test.js Day 5 scenario and documented grading concurrency limitation.",
-    "runnerAndPlanReview": "PENDING: independent review remains; user-authorized isolated execution passed 78/78 with verified cleanup.",
+    "runnerAndPlanReview": "PENDING: independent review required; no REV-032-01 runtime execution has occurred.",
     "applicationLogic": "No S3 application logic is changed by this candidate.",
-    "fullRegression": "PASS: complete backend suite ran after runtime approval; 644 passed, 0 failed, 0 skipped."
+    "fullRegression": "PENDING: run the complete backend suite after separate runtime approval; historical 644/644 result lacks original log and exact candidate provenance.",
+    "s1Exporter": "PENDING: deterministic two-directory exporter verification after separate runtime approval."
   },
   "limitations": [
     "S3 test/s3-day4.test.js covers competing grades with Promise.all and expects one 200 plus one 409, but does not synchronize request ordering; the S2 collection itself verifies only sequential grading.",

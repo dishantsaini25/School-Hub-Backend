@@ -59,3 +59,11 @@ node --test test/teacher.test.js
 ```
 
 It uses the test suite's loopback-only disposable MongoDB replica and cleanup hooks. The final regression gate for this delivery is the complete backend suite, not this focused command or the historical 627-test result. The stated baseline is 643 tests; report any newly added tests separately. Runtime execution remains pending explicit approval.
+
+## Verification provenance and current gate
+
+The earlier delivery reported **644/644 backend regression tests** and **78/78 Newman requests**. The original Newman report and full regression log were not retained, and the exact tested HEAD/tree were not recorded. These historical figures are preserved as reported results, but they are not independently auditable evidence for this candidate.
+
+REV-032-01 preparation updates the runner to retain sanitized machine-readable evidence outside both Git repositories. The consolidated verification—including the isolated Newman workflow, full backend regression suite, repository lint, and deterministic two-directory S1 exporter comparison—has **not** been executed. It requires separate explicit runtime approval. Do not treat preparation or static checks as a completed runtime result.
+
+The final regression gate expects 644 tests based on the stated 643-test baseline plus the one Day 5 test addition. Report the actual test count and separately identify the added test; investigate any discrepancy instead of silently accepting it.

@@ -5,7 +5,8 @@ import { createServer } from 'node:http'
 import { execFileSync } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { devNull, tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dns from 'node:dns'
 import dgram from 'node:dgram'
@@ -20,6 +21,11 @@ import { teacherContract } from '../../src/contracts/teacher.contract.js'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const collectionPath = 'docs/postman/s2-day5.postman_collection.json'
 const planPath = 'scripts/postman/s2-day5-plan.json'
+const runnerPath = 'scripts/postman/s2-day5-run.mjs'
+const fixtureGuidePath = 'docs/team/day5-academic-fixture-sequence.md'
+const teacherTestPath = 'test/teacher.test.js'
+const deliveryArtifacts = [collectionPath, planPath, runnerPath, fixtureGuidePath, teacherTestPath]
+const preparationChanges = [planPath, runnerPath, fixtureGuidePath].sort()
 const branchName = 'feature/s2-d05-backend-integration-proof'
 const baseline = '6382220dbd4b3e720d267ecb4e5fdfb156c98267'
 const baseHead = 'f332c60273a05dc3d5d778fcf306cbc6278aecce'
@@ -32,35 +38,114 @@ const filesystem = require('node:fs/promises')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 const need = (condition, message) => assert.ok(condition, message)
-const git = (...args) =>
+const gitAt = (cwd, ...args) =>
   execFileSync('git', ['--no-optional-locks', ...args], {
-    cwd: root,
+    cwd,
     encoding: 'utf8',
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trimEnd()
+const git = (...args) => gitAt(root, ...args)
+const frontendRoot = join(dirname(root), 'School-Hub-Frontend')
 
+function trackedState(cwd) {
+  const staged = gitAt(cwd, 'diff', '--cached', '--name-only').split(/\r?\n/).filter(Boolean).sort()
+  const unstaged = gitAt(cwd, 'diff', '--name-only').split(/\r?\n/).filter(Boolean).sort()
+  const untracked = gitAt(cwd, 'ls-files', '--others', '--exclude-standard')
+    .split(/\r?\n/).filter(Boolean).sort()
+  return { clean: staged.length === 0 && unstaged.length === 0 && untracked.length === 0,
+    staged, unstaged, untracked }
+}
+
+function repositoryState() {
+  const current = trackedState(root)
+  return {
+    branch: git('branch', '--show-current'),
+    baseline: git('rev-parse', 'origin/develop'),
+    localDevelop: git('rev-parse', 'develop'),
+    head: git('rev-parse', 'HEAD'),
+    tree: git('rev-parse', 'HEAD^{tree}'),
+    worktree: current,
+  }
+}
+
+async function artifactFingerprints() {
+  const entries = await Promise.all(deliveryArtifacts.map(async (path) => [
+    path,
+    hash(await filesystem.readFile(join(root, path))),
+  ]))
+  return Object.fromEntries(entries)
+}
+
+function pathIsWithin(parent, candidate) {
+  const relativePath = relative(parent, candidate)
+  return relativePath === '' || (relativePath !== '..' &&
+    !relativePath.startsWith('..' + sep) && !isAbsolute(relativePath))
+}
+
+async function externalEvidenceDirectory(input) {
+  need(input && isAbsolute(input), '--evidence-dir must be an absolute path')
+  const resolved = resolve(input)
+  for (const repository of [root, frontendRoot]) {
+    const repositoryRoot = await filesystem.realpath(repository)
+    let existing = resolved
+    const missing = []
+    while (true) {
+      try {
+        const canonical = await filesystem.realpath(existing)
+        const candidate = resolve(canonical, ...missing)
+        need(!pathIsWithin(repositoryRoot, candidate),
+          'Evidence directory must be outside both Git repositories')
+        break
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        const parent = dirname(existing)
+        need(parent !== existing, 'Evidence directory has no existing ancestor')
+        missing.unshift(basename(existing))
+        existing = parent
+      }
+    }
+  }
+  return resolved
+}
+
+function npmVersion() {
+  try {
+    const command = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    return execFileSync(command, ['--version'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
+const crossModuleOperations = [
+  'GET /teacher/classes',
+  'GET /teacher/classes/:id/students',
+  'GET /teacher/timetable',
+  'GET /teacher/exams',
+  'GET /teacher/assignments',
+  'GET /teacher/assignments/:id',
+  'POST /teacher/assignments',
+  'GET /teacher/assignments/:id/submissions',
+  'GET /teacher/attendance',
+  'POST /teacher/attendance/bulk',
+  'PATCH /teacher/attendance/:id',
+  'GET /teacher/marks',
+  'POST /teacher/marks/bulk',
+  'PATCH /teacher/marks/:id',
+  'PATCH /teacher/submissions/:id',
+  'GET /notifications',
+]
 const academicReadWritePaths = new Set([
   ...academicsContract.map(({ method, path }) => method + ' ' + path),
   ...studentContract.map(({ method, path }) => method + ' ' + path),
-  ...[
-    'GET /teacher/classes',
-    'GET /teacher/classes/:id/students',
-    'GET /teacher/timetable',
-    'GET /teacher/exams',
-    'GET /teacher/assignments',
-    'GET /teacher/assignments/:id',
-    'POST /teacher/assignments',
-    'GET /teacher/assignments/:id/submissions',
-    'GET /teacher/attendance',
-    'POST /teacher/attendance/bulk',
-    'PATCH /teacher/attendance/:id',
-    'GET /teacher/marks',
-    'POST /teacher/marks/bulk',
-    'PATCH /teacher/marks/:id',
-    'PATCH /teacher/submissions/:id',
-    'GET /notifications',
-  ],
+  ...crossModuleOperations,
 ])
 
 function argumentsFor(argv) {
@@ -68,7 +153,7 @@ function argumentsFor(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index]
     need(key.startsWith('--') && !parsed.has(key), 'Invalid or repeated option')
-    if (['--runner-root'].includes(key)) {
+    if (['--runner-root', '--evidence-dir'].includes(key)) {
       need(argv[index + 1] && !argv[index + 1].startsWith('--'), 'Missing option value')
       parsed.set(key, argv[++index])
     } else {
@@ -82,11 +167,12 @@ function argumentsFor(argv) {
     'Select --plan, --check-runner, or --execute')
   if (parsed.has('--execute')) {
     for (const key of ['--approve-runtime', '--allow-writes', '--allow-archives',
-      '--allow-exam-publish', '--runner-root'])
+      '--allow-exam-publish', '--runner-root', '--evidence-dir'])
       need(parsed.has(key), 'Execution requires ' + key)
   } else {
     need(!parsed.has('--approve-runtime') && !parsed.has('--allow-writes') &&
-      !parsed.has('--allow-archives') && !parsed.has('--allow-exam-publish'),
+      !parsed.has('--allow-archives') && !parsed.has('--allow-exam-publish') &&
+      !parsed.has('--evidence-dir'),
     'Execution approvals are not valid in static mode')
   }
   return parsed
@@ -106,12 +192,14 @@ function expectedStatus(item) {
   return Number(status[1])
 }
 
-async function sourceEvidence(plan, collection) {
+async function sourceEvidence(plan, collection, { allowPreparationChanges = false } = {}) {
   need(plan.version === 1 && plan.baseline === baseline && plan.baseHead === baseHead,
     'Plan baseline does not match the reviewed branch base')
   need(plan.branch === branchName && plan.baseTree === baseTree, 'Plan branch/tree mismatch')
   git('merge-base', '--is-ancestor', baseline, 'HEAD')
   assert.equal(git('branch', '--show-current'), branchName)
+  assert.equal(git('rev-parse', 'origin/develop'), baseline)
+  assert.equal(git('rev-parse', 'develop'), baseline)
   assert.equal(git('rev-parse', baseHead), baseHead)
   assert.equal(git('rev-parse', baseHead + '^{tree}'), baseTree)
   assert.equal(git('merge-base', baseHead, 'HEAD'), baseHead)
@@ -123,29 +211,56 @@ async function sourceEvidence(plan, collection) {
     collectionPath,
     'docs/team/day5-academic-fixture-sequence.md',
     planPath,
-    'scripts/postman/s2-day5-run.mjs',
-    'test/teacher.test.js',
+    runnerPath,
+    teacherTestPath,
   ])
-  const staged = git('diff', '--cached', '--name-only').split(/\r?\n/).filter(Boolean)
-  const unstaged = git('diff', '--name-only').split(/\r?\n/).filter(Boolean)
-  const untracked = git('ls-files', '--others', '--exclude-standard').split(/\r?\n/).filter(Boolean)
-  need(staged.length === 0 && unstaged.length === 0 && untracked.length === 0,
-    'Runner requires the reviewed candidate commit and a clean worktree')
+  const state = repositoryState()
+  const preparedState = !state.worktree.staged.length && !state.worktree.untracked.length &&
+    same(state.worktree.unstaged, preparationChanges)
+  need(state.worktree.clean || (allowPreparationChanges && preparedState),
+    'Runner requires a clean reviewed candidate, or only the three authorized preparation edits in --plan mode')
+  const frontendRepository = await filesystem.realpath(frontendRoot)
+  assert.equal(resolve(gitAt(frontendRepository, 'rev-parse', '--show-toplevel')), resolve(frontendRepository))
+  const frontend = {
+    root: frontendRepository,
+    branch: gitAt(frontendRepository, 'branch', '--show-current'),
+    head: gitAt(frontendRepository, 'rev-parse', 'HEAD'),
+    tree: gitAt(frontendRepository, 'rev-parse', 'HEAD^{tree}'),
+    worktree: trackedState(frontendRepository),
+  }
 
   const bytes = await filesystem.readFile(join(root, collectionPath))
   assert.equal(hash(bytes.toString('utf8').replace(/\r\n/g, '\n')), plan.collectionSha256,
     'Collection fingerprint changed')
+  const artifacts = await artifactFingerprints()
+  for (const [path, expected] of Object.entries(plan.protectedArtifactSha256))
+    assert.equal(artifacts[path], expected, 'Protected artifact fingerprint changed: ' + path)
   assert.equal(collection.info.schema, 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json')
   const items = collection.item.flatMap(({ item }) => item)
   const operations = new Set(items.map(routeKey))
   assert.deepEqual([...operations].sort(), [...academicReadWritePaths].sort(),
     'Collection operation coverage differs from S2 contract and scoped cross-module operations')
+  const teacherOperations = new Set(teacherContract.map(({ method, path }) => method + ' ' + path))
+  for (const operation of crossModuleOperations)
+    need(teacherOperations.has(operation), 'Cross-module operation is absent from teacher contract: ' + operation)
+  const s2OwnedOperations = [
+    ...academicsContract.map(({ method, path }) => method + ' ' + path),
+    ...studentContract.map(({ method, path }) => method + ' ' + path),
+  ]
+  const s2FormOperations = [...new Set([...academicsContract, ...studentContract]
+    .filter(({ method }) => method === 'POST' || method === 'PATCH')
+    .map(({ method, path }) => method + ' ' + path))].sort()
+  assert.deepEqual(s2FormOperations, plan.exporterCompatibility.s2FormOperations,
+    'S2 form metadata list differs from contract metadata')
+  need(plan.exporterCompatibility.s2Models.length === 12 &&
+    new Set(plan.exporterCompatibility.s2Models).size === 12,
+  'Expected 12 unique S2 model names in exporter compatibility plan')
   const expectedCoverage = {
     s2OwnedOperations: academicsContract.length + studentContract.length,
-    crossModuleOperations: academicReadWritePaths.size - academicsContract.length - studentContract.length,
+    crossModuleOperations: crossModuleOperations.length,
     adminAcademicOperations: academicsContract.length,
     studentAcademicOperations: studentContract.length,
-    teacherAndNotificationOperations: academicReadWritePaths.size - academicsContract.length - studentContract.length,
+    teacherAndNotificationOperations: crossModuleOperations.length,
   }
   assert.deepEqual(plan.coverage, expectedCoverage, 'Coverage totals do not match the contracts')
   let positive = 0
@@ -194,7 +309,168 @@ async function sourceEvidence(plan, collection) {
     'Execution step differs from collection or has a broken stop-on-failure dependency')
     prior = planned.id
   }
-  return { items, positive, negative, operations: operations.size, scripts, committed, staged, unstaged, untracked }
+  return {
+    items,
+    positive,
+    negative,
+    operations: operations.size,
+    scripts,
+    committed,
+    state,
+    frontend,
+    artifacts,
+    s2OwnedOperations: s2OwnedOperations.sort(),
+    crossModuleOperations: [...crossModuleOperations].sort(),
+    staged: state.worktree.staged,
+    unstaged: state.worktree.unstaged,
+    untracked: state.worktree.untracked,
+  }
+}
+
+function safeFailure(error) {
+  if (typeof error?.code === 'string') return error.code
+  if (error instanceof assert.AssertionError) return 'assertion-failed'
+  return error instanceof Error ? error.name : 'unknown-error'
+}
+
+function safeAssertionLabel(value) {
+  return String(value ?? 'unnamed assertion')
+    .replace(/(?:bearer\s+)?[A-Za-z0-9._~+/-]{24,}/gi, '[redacted]')
+    .replace(/\b(token|secret|password|cookie)\s*[:=]\s*\S+/gi, '$1=[redacted]')
+    .replace(/[\r\n]+/g, ' ')
+    .slice(0, 200)
+}
+
+function requestEvidence(plan, collection) {
+  const items = collection.item.flatMap((folder) =>
+    folder.item.map((item) => ({ folder: folder.name, item })))
+  return items.map(({ item }, index) => {
+    const planned = plan.requests[index]
+    const verifiedByRequestIds = plan.requests.slice(index + 1)
+      .filter((later, laterIndex) => planned.captures.some((variable) =>
+        JSON.stringify(items[index + 1 + laterIndex]?.item).includes('{{' + variable + '}}')))
+      .map(({ id }) => id)
+    return {
+      id: planned.id,
+      method: planned.method,
+      routeTemplate: planned.route,
+      expectedStatus: planned.expectedStatus,
+      actualStatus: null,
+      outcome: 'unexecuted',
+      requestReceived: false,
+      assertions: [],
+      persistence: {
+        plannedChecks: [...planned.persistence],
+        capturedVariableCount: planned.captures.length,
+        verifiedByRequestIds,
+        writeResponseVerified: false,
+        readBackOutcomes: [],
+        negativeNoMutation: null,
+      },
+    }
+  })
+}
+
+function refreshRequestCounts(report) {
+  report.requestCounts = {
+    planned: report.requests.length,
+    positive: report.requests.filter(({ expectedStatus }) => expectedStatus < 400).length,
+    negative: report.requests.filter(({ expectedStatus }) => expectedStatus >= 400).length,
+    dispatched: report.requests.filter(({ requestReceived }) => requestReceived).length,
+    passed: report.requests.filter(({ outcome }) => outcome === 'passed').length,
+    failed: report.requests.filter(({ outcome }) => outcome === 'failed').length,
+    skipped: report.requests.filter(({ outcome }) => outcome === 'skipped').length,
+    blocked: report.requests.filter(({ outcome }) => outcome === 'blocked').length,
+    unexecuted: report.requests.filter(({ outcome }) => outcome === 'unexecuted').length,
+  }
+}
+
+function emptyExecutionReport(runId) {
+  return {
+    schemaVersion: 1,
+    runId,
+    outcome: 'preparing',
+    startedAt: new Date().toISOString(),
+    endedAt: null,
+    durationMs: null,
+    exitStatus: null,
+    candidateBefore: null,
+    candidateAfter: null,
+    frontendRepositoryBefore: null,
+    frontendRepositoryAfter: null,
+    artifactSha256: { before: null, after: null, unchanged: null },
+    environment: {
+      nodeVersion: process.version,
+      npmVersion: npmVersion(),
+      newmanVersion: null,
+    },
+    coverage: null,
+    requestCounts: null,
+    requests: [],
+    failedScenarios: [],
+    skippedScenarios: [],
+    blockedScenarios: [],
+    unexecutedScenarios: [],
+    replica: {
+      identityVerified: false,
+      database: null,
+      replicaSet: null,
+      host: null,
+      port: null,
+      applicationConnectionVerified: false,
+    },
+    networkIsolation: {
+      loopbackOnly: true,
+      redirectsDisabled: true,
+      cookiesDisabled: true,
+      providerCredentialsDisabled: true,
+      blockedExternalConnections: 0,
+      guardsRestored: false,
+    },
+    cleanup: {
+      httpListenerClosed: false,
+      probeClosed: false,
+      mongooseDisconnected: false,
+      ownedMongoExited: false,
+      ownedDirectoryRemoved: false,
+      networkGuardsRestored: false,
+      processSpawnRestored: false,
+      temporaryDirectoryHookRestored: false,
+    },
+    failureCode: null,
+  }
+}
+
+function assertSanitizedEvidence(report) {
+  const serialized = JSON.stringify(report)
+  need(!/Bearer\s+[A-Za-z0-9._~+/-]{12,}/i.test(serialized),
+    'Evidence report contains a bearer credential')
+  need(!/mongodb(?:\+srv)?:\/\/[^"\\\s]+/i.test(serialized),
+    'Evidence report contains a database connection URI')
+  need(!/"(?:password|token|cookie|secret|authorization)"\s*:\s*"(?!\[redacted\])/i.test(serialized),
+    'Evidence report contains a credential-shaped field')
+}
+
+async function persistEvidence(path, report) {
+  assertSanitizedEvidence(report)
+  const temporary = path + '.tmp'
+  await filesystem.writeFile(temporary, JSON.stringify(report, null, 2) + '\n', 'utf8')
+  await filesystem.rename(temporary, path)
+}
+
+async function createEvidence(input) {
+  const requestedRoot = await externalEvidenceDirectory(input)
+  await filesystem.mkdir(requestedRoot, { recursive: true })
+  const evidenceRoot = await filesystem.realpath(requestedRoot)
+  await externalEvidenceDirectory(evidenceRoot)
+  const runId = new Date().toISOString().replace(/[:.]/g, '-') + '-' +
+    randomBytes(6).toString('hex')
+  const runDirectory = join(evidenceRoot, 's2-day5-' + runId)
+  await filesystem.mkdir(runDirectory)
+  const reportPath = join(runDirectory, 'execution-report.json')
+  const report = emptyExecutionReport(runId)
+  await persistEvidence(reportPath, report)
+  return { report, reportPath, startedAt: performance.now() }
 }
 
 function externalRunner(path) {
@@ -259,6 +535,9 @@ function installNetworkIsolation() {
     allowedPorts,
     denied: () => denied,
     active: () => active.size,
+    restored: () => net.Server.prototype.listen === originalListen &&
+      net.Socket.prototype.connect === originalConnect && dns.lookup === originalLookup &&
+      globalThis.fetch === originalFetch && dgram.createSocket === originalDgram,
     restore() {
       net.Server.prototype.listen = originalListen
       net.Socket.prototype.connect = originalConnect
@@ -392,45 +671,53 @@ async function createFixture(models, today) {
   }
 }
 
-async function runIsolated(collection, plan, args) {
+async function runIsolated(collection, plan, args, evidenceContext) {
+  const { report, reportPath } = evidenceContext
+  const persist = () => persistEvidence(reportPath, report)
   for (const flag of ['--approve-runtime', '--allow-writes', '--allow-archives', '--allow-exam-publish'])
     need(args.has(flag), 'Missing execution approval ' + flag)
   const { newman, version } = externalRunner(args.get('--runner-root'))
+  report.environment.newmanVersion = version
+  report.outcome = 'running'
+  await persist()
   resetEnvironment()
   const isolation = installNetworkIsolation()
   const originals = { spawn: childProcess.spawn, mkdtemp: filesystem.mkdtemp }
   const owned = { directory: null, process: null, cleanup: null }
   let target
-  syncBuiltinESMExports()
-  childProcess.spawn = (executable, argv, options) => {
-    need(!owned.process && basename(executable).toLowerCase().replace(/\.exe$/, '') === 'mongod',
-      'Only the disposable local mongod process is permitted')
-    const dbPath = argv[argv.indexOf('--dbpath') + 1]
-    need(dbPath === owned.directory && argv.includes('--bind_ip') &&
-      argv[argv.indexOf('--bind_ip') + 1] === loopback &&
-      argv.includes('--replSet') && argv[argv.indexOf('--replSet') + 1] === 'test',
-    'Unexpected replica process configuration')
-    owned.process = Reflect.apply(originals.spawn, childProcess, [executable, argv, options])
-    return owned.process
+  let probe
+  let activeDispatch
+  const items = collection.item.flatMap((folder) =>
+    folder.item.map((item) => ({ folder: folder.name, item })))
+  const blockAfter = (index, failedId) => {
+    for (const request of report.requests.slice(index + 1)) {
+      request.outcome = 'blocked'
+      request.blockedBy = failedId
+      report.blockedScenarios.push({ id: request.id, blockedBy: failedId })
+    }
   }
-  filesystem.mkdtemp = async (prefix) => {
-    need(prefix === join(tmpdir(), 'schoolhub-test-') && !owned.directory,
-      'Unexpected disposable database directory')
-    owned.directory = await Reflect.apply(originals.mkdtemp, filesystem, [prefix])
-    return owned.directory
-  }
-  syncBuiltinESMExports()
-
-  const report = {
-    runnerVersion: version,
-    requestsExpected: plan.inventory.requests,
-    requestsReceived: 0,
-    assertionsFailed: 0,
-    blockedExternalConnections: 0,
-    replicaIdentityVerified: false,
-    cleanup: { httpListenerClosed: false, mongooseDisconnected: false, ownedMongoExited: false, ownedDirectoryRemoved: false },
-  }
+  let currentRequestIndex = -1
   try {
+    syncBuiltinESMExports()
+    childProcess.spawn = (executable, argv, options) => {
+      need(!owned.process && basename(executable).toLowerCase().replace(/\.exe$/, '') === 'mongod',
+        'Only the disposable local mongod process is permitted')
+      const dbPath = argv[argv.indexOf('--dbpath') + 1]
+      need(dbPath === owned.directory && argv.includes('--bind_ip') &&
+        argv[argv.indexOf('--bind_ip') + 1] === loopback &&
+        argv.includes('--replSet') && argv[argv.indexOf('--replSet') + 1] === 'test',
+      'Unexpected replica process configuration')
+      owned.process = Reflect.apply(originals.spawn, childProcess, [executable, argv, options])
+      return owned.process
+    }
+    filesystem.mkdtemp = async (prefix) => {
+      need(prefix === join(tmpdir(), 'schoolhub-test-') && !owned.directory,
+        'Unexpected disposable database directory')
+      owned.directory = await Reflect.apply(originals.mkdtemp, filesystem, [prefix])
+      return owned.directory
+    }
+    syncBuiltinESMExports()
+
     const { startReplica } = await import('../../test/replica.js')
     const replicaTest = {
       after(hook) { owned.cleanup = hook },
@@ -440,7 +727,12 @@ async function runIsolated(collection, plan, args) {
     need(uri && owned.process?.pid && owned.directory, 'Disposable replica did not start')
     const port = Number(new URL(uri).port)
     need(Number.isInteger(port) && isolation.allowedPorts.has(port), 'Replica port is not owned loopback')
-    const probe = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 8000 })
+    report.replica.database = 'schoolhub_test'
+    report.replica.replicaSet = 'test'
+    report.replica.host = loopback
+    report.replica.port = port
+    await persist()
+    probe = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 8000 })
     try {
       await probe.connect()
       const db = probe.db('schoolhub_test')
@@ -451,9 +743,10 @@ async function runIsolated(collection, plan, args) {
       'Replica process/database ownership could not be verified')
       need((await db.listCollections({}, { nameOnly: true }).toArray()).length === 0,
         'Disposable database was not empty before fixture creation')
-      report.replicaIdentityVerified = true
+      report.replica.identityVerified = true
     } finally {
       await probe.close()
+      report.cleanup.probeClosed = true
     }
 
     process.env.MONGODB_URI = uri
@@ -467,6 +760,7 @@ async function runIsolated(collection, plan, args) {
     await connect()
     need(mongoose.connection.name === 'schoolhub_test' && mongoose.connection.host === loopback &&
       mongoose.connection.port === port, 'Application connected outside its disposable database')
+    report.replica.applicationConnectionVerified = true
     const fixture = await createFixture(models, today())
     const variables = new Map(collection.variable.map(({ key, value }) => [key, value]))
     for (const [key, value] of Object.entries(fixture.variables)) variables.set(key, String(value))
@@ -475,7 +769,6 @@ async function runIsolated(collection, plan, args) {
     variables.set('approveArchives', 'yes')
     variables.set('approveExamPublish', 'yes')
     variables.set('baseUrl', 'http://' + loopback + ':' + '0' + '/api/v1')
-    let activeDispatch
     target = createServer((request, response) => {
       if (!activeDispatch || activeDispatch.received ||
           request.method !== activeDispatch.method ||
@@ -493,87 +786,143 @@ async function runIsolated(collection, plan, args) {
     const address = target.address()
     need(address.address === loopback && isolation.allowedPorts.has(address.port),
       'HTTP listener is not owned loopback')
+    report.networkIsolation.applicationPort = address.port
     variables.set('baseUrl', 'http://' + loopback + ':' + address.port + '/api/v1')
 
-    const items = collection.item.flatMap((folder) =>
-      folder.item.map((item) => ({ folder: folder.name, item })))
-    for (const { folder, item } of items) {
-      const requestUrl = item.request.url.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
-        need(variables.has(key) && variables.get(key) !== '', 'Missing execution value ' + key)
-        return variables.get(key)
-      })
-      const parsedUrl = new URL(requestUrl)
-      need(parsedUrl.protocol === 'http:' && parsedUrl.hostname === loopback &&
-        Number(parsedUrl.port) === address.port && parsedUrl.pathname.startsWith('/api/v1/'),
-      'Request is not addressed to the owned loopback server')
-      const bearer = item.request.auth?.bearer?.[0]?.value
-      const authorization = bearer
-        ? 'Bearer ' + bearer.replace(/\{\{(\w+)\}\}/g, (_match, key) => String(variables.get(key) ?? ''))
-        : undefined
-      activeDispatch = {
-        method: item.request.method,
-        path: parsedUrl.pathname + parsedUrl.search,
-        authorization,
-        received: false,
-      }
-      const before = expectedStatus(item) >= 400 ? await writeFingerprint() : undefined
-      const executable = structuredClone(collection)
-      executable.variable = executable.variable.map((variable) => ({
-        ...variable,
-        value: variables.get(variable.key) ?? variable.value,
-      }))
-      executable.event = executable.event.map((event) => ({
-        ...event,
-        script: {
-          ...event.script,
-          exec: event.script.exec.filter((line) => !line.includes('pm.execution.setNextRequest(null)')),
-        },
-      }))
-      executable.item = [{ name: folder, item: [item] }]
-      const responseState = {}
-      const summary = await new Promise((resolve, reject) => {
-        const run = newman.run({
-          collection: executable,
-          reporters: [],
-          ignoreRedirects: true,
-          insecureFileRead: false,
-          workingDir: root,
-          iterationCount: 1,
-          timeoutRequest: 10000,
-          timeoutScript: 5000,
-          timeout: 22000,
-        }, (error, result) => error ? reject(error) : resolve(result))
-        run.on('request', (_error, args) => {
-          report.requestsReceived += 1
-          responseState.status = args?.response?.code
-          responseState.body = args?.response?.stream?.toString('utf8')
+    for (const [index, { folder, item }] of items.entries()) {
+      currentRequestIndex = index
+      const entry = report.requests[index]
+      const planned = plan.requests[index]
+      entry.outcome = 'running'
+      entry.startedAt = new Date().toISOString()
+      await persist()
+      try {
+        const requestUrl = item.request.url.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
+          need(variables.has(key) && variables.get(key) !== '', 'Missing execution value ' + key)
+          return variables.get(key)
         })
-      })
-      activeDispatch = undefined
-      need(summary.run.stats.requests.total === 1 && responseState.status === expectedStatus(item),
-        item.name + ': expected HTTP ' + expectedStatus(item) + ', received ' +
-          (responseState.status ?? 'no response') + '; Newman requests=' +
-          summary.run.stats.requests.total)
-      report.assertionsFailed += summary.run.stats.assertions.failed
-      need(summary.run.stats.assertions.failed === 0 && summary.run.failures.length === 0,
-        item.name + ': Postman assertion failed: ' + JSON.stringify(summary.run.failures.map(
-          ({ source, error, at }) => ({
-            request: source?.name ?? item.name,
-            test: error?.test ?? at ?? 'unknown assertion',
-          }),
-        )) + '; stop and reconcile the disposable fixture')
-      if (before !== undefined)
-        need(before === await writeFingerprint(), 'Negative request changed persistent records: ' + item.name)
-      const capture = item.event.find(({ listen }) => listen === 'test')?.script.exec.join('\n')
-        .match(/pm\.collectionVariables\.set\("(\w+)",\s*record\._id\)/)?.[1]
-      if (capture) {
-        const payload = JSON.parse(responseState.body).data
-        const record = Array.isArray(payload) ? payload[0] : payload
-        need(record && /^[a-f0-9]{24}$/.test(String(record._id)), 'Invalid captured record ID')
-        variables.set(capture, String(record._id))
+        const parsedUrl = new URL(requestUrl)
+        need(parsedUrl.protocol === 'http:' && parsedUrl.hostname === loopback &&
+          Number(parsedUrl.port) === address.port && parsedUrl.pathname.startsWith('/api/v1/'),
+        'Request is not addressed to the owned loopback server')
+        const bearer = item.request.auth?.bearer?.[0]?.value
+        const authorization = bearer
+          ? 'Bearer ' + bearer.replace(/\{\{(\w+)\}\}/g, (_match, key) =>
+            String(variables.get(key) ?? ''))
+          : undefined
+        activeDispatch = {
+          method: item.request.method,
+          path: parsedUrl.pathname + parsedUrl.search,
+          authorization,
+          received: false,
+        }
+        const before = expectedStatus(item) >= 400 ? await writeFingerprint() : undefined
+        if (before) entry.persistence.negativeNoMutation = {
+          beforeSha256: before,
+          afterSha256: null,
+          unchanged: null,
+        }
+        const executable = structuredClone(collection)
+        executable.variable = executable.variable.map((variable) => ({
+          ...variable,
+          value: variables.get(variable.key) ?? variable.value,
+        }))
+        executable.event = executable.event.map((event) => ({
+          ...event,
+          script: {
+            ...event.script,
+            exec: event.script.exec.filter((line) => !line.includes('pm.execution.setNextRequest(null)')),
+          },
+        }))
+        executable.item = [{ name: folder, item: [item] }]
+        const responseState = {}
+        const summary = await new Promise((resolve, reject) => {
+          const run = newman.run({
+            collection: executable,
+            reporters: [],
+            ignoreRedirects: true,
+            insecureFileRead: false,
+            workingDir: root,
+            iterationCount: 1,
+            timeoutRequest: 10000,
+            timeoutScript: 5000,
+            timeout: 22000,
+          }, (error, result) => error ? reject(error) : resolve(result))
+          run.on('request', (_error, event) => {
+            entry.requestReceived = true
+            entry.actualStatus = event?.response?.code ?? null
+            responseState.status = event?.response?.code
+            responseState.body = event?.response?.stream?.toString('utf8')
+          })
+          run.on('assertion', (error, event) => {
+            entry.assertions.push({
+              label: safeAssertionLabel(event?.assertion),
+              outcome: error ? 'failed' : 'passed',
+            })
+          })
+        })
+        activeDispatch = undefined
+        if (!entry.requestReceived && summary.run.stats.requests.skipped)
+          entry.outcome = 'skipped'
+        need(summary.run.stats.requests.total === 1 && responseState.status === expectedStatus(item),
+          'Unexpected response or request dispatch result')
+        need(entry.assertions.length === summary.run.stats.assertions.total,
+          'Sanitized assertion evidence count differs from Newman')
+        need(summary.run.stats.assertions.failed === 0 && summary.run.failures.length === 0,
+          'Postman assertion failed')
+        if (entry.persistence.negativeNoMutation) {
+          const after = await writeFingerprint()
+          entry.persistence.negativeNoMutation.afterSha256 = after
+          entry.persistence.negativeNoMutation.unchanged =
+            entry.persistence.negativeNoMutation.beforeSha256 === after
+          need(entry.persistence.negativeNoMutation.unchanged,
+            'Negative request changed persistent records')
+        }
+        entry.persistence.writeResponseVerified = planned.policy === 'write'
+        for (const previous of report.requests.slice(0, index)) {
+          if (previous.persistence.verifiedByRequestIds.includes(entry.id))
+            previous.persistence.readBackOutcomes.push({ requestId: entry.id, outcome: 'passed' })
+        }
+        const capture = item.event.find(({ listen }) => listen === 'test')?.script.exec.join('\n')
+          .match(/pm\.collectionVariables\.set\("(\w+)",\s*record\._id\)/)?.[1]
+        if (capture) {
+          const payload = JSON.parse(responseState.body).data
+          const record = Array.isArray(payload) ? payload[0] : payload
+          need(record && /^[a-f0-9]{24}$/.test(String(record._id)), 'Invalid captured record ID')
+          variables.set(capture, String(record._id))
+        }
+        entry.outcome = 'passed'
+        entry.endedAt = new Date().toISOString()
+        refreshRequestCounts(report)
+        await persist()
+      } catch (error) {
+        activeDispatch = undefined
+        entry.outcome = entry.outcome === 'skipped' ? 'skipped' : 'failed'
+        entry.failureCode = safeFailure(error)
+        entry.endedAt = new Date().toISOString()
+        if (entry.outcome === 'failed')
+          report.failedScenarios.push({ id: entry.id, failureCode: entry.failureCode })
+        else
+          report.skippedScenarios.push({ id: entry.id, reasonCode: entry.failureCode })
+        blockAfter(index, entry.id)
+        refreshRequestCounts(report)
+        await persist()
+        throw error
       }
     }
-    need(report.requestsReceived === plan.inventory.requests, 'Not all planned requests were dispatched')
+    need(report.requestCounts.dispatched === plan.inventory.requests,
+      'Not all planned requests were dispatched')
+  } catch (error) {
+    report.failureCode = safeFailure(error)
+    if (currentRequestIndex < 0) {
+      report.unexecutedScenarios = report.requests.map(({ id }) => ({
+        id,
+        reasonCode: report.environment.newmanVersion ? 'execution-setup-failed' : 'runner-unavailable',
+      }))
+    }
+    refreshRequestCounts(report)
+    await persist()
+    throw error
   } finally {
     try {
       if (target?.listening) {
@@ -598,52 +947,156 @@ async function runIsolated(collection, plan, args) {
               report.cleanup.ownedDirectoryRemoved = true
             }
           }
-          report.blockedExternalConnections = isolation.denied()
+          report.networkIsolation.blockedExternalConnections = isolation.denied()
+          if (!owned.directory) report.cleanup.ownedDirectoryRemoved = true
         } finally {
           isolation.restore()
           childProcess.spawn = originals.spawn
           filesystem.mkdtemp = originals.mkdtemp
           syncBuiltinESMExports()
+          report.networkIsolation.guardsRestored = isolation.restored()
+          report.cleanup.networkGuardsRestored = report.networkIsolation.guardsRestored
+          report.cleanup.processSpawnRestored = childProcess.spawn === originals.spawn
+          report.cleanup.temporaryDirectoryHookRestored = filesystem.mkdtemp === originals.mkdtemp
           delete process.env.MONGODB_URI
           delete process.env.JWT_SECRET
         }
       }
     }
   }
+  if (!probe) report.cleanup.probeClosed = true
+  refreshRequestCounts(report)
   need(Object.values(report.cleanup).every(Boolean), 'Owned resource cleanup did not complete')
-  need(report.blockedExternalConnections === 0, 'An external network attempt was blocked')
+  need(report.networkIsolation.blockedExternalConnections === 0,
+    'An external network attempt was blocked')
+  return report
+}
+
+async function finalizeEvidence(context, succeeded, error) {
+  const { report, reportPath, startedAt } = context
+  let finalizationFailure
+  try {
+    report.candidateAfter = repositoryState()
+    const frontendRepository = await filesystem.realpath(frontendRoot)
+    report.frontendRepositoryAfter = {
+      root: frontendRepository,
+      branch: gitAt(frontendRepository, 'branch', '--show-current'),
+      head: gitAt(frontendRepository, 'rev-parse', 'HEAD'),
+      tree: gitAt(frontendRepository, 'rev-parse', 'HEAD^{tree}'),
+      worktree: trackedState(frontendRepository),
+    }
+    report.artifactSha256.after = await artifactFingerprints()
+    if (report.artifactSha256.before) {
+      report.artifactSha256.unchanged = Object.keys(report.artifactSha256.before)
+        .every((path) => report.artifactSha256.before[path] === report.artifactSha256.after[path])
+      if (!report.artifactSha256.unchanged) {
+        succeeded = false
+        report.failureCode = report.failureCode ?? 'delivery-artifact-changed-during-execution'
+      }
+    }
+  } catch (finalizationError) {
+    finalizationFailure = safeFailure(finalizationError)
+    succeeded = false
+  }
+  report.failureCode = report.failureCode ?? (error ? safeFailure(error) : finalizationFailure ?? null)
+  report.unexecutedScenarios = report.requests
+    .filter(({ outcome }) => outcome === 'unexecuted')
+    .map(({ id }) => ({ id, reasonCode: report.failureCode ?? 'not-started' }))
+  refreshRequestCounts(report)
+  report.endedAt = new Date().toISOString()
+  report.durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+  report.exitStatus = succeeded ? 0 : 1
+  report.outcome = succeeded ? 'PASS' : 'FAIL'
+  await persistEvidence(reportPath, report)
   return report
 }
 
 async function main() {
   const args = argumentsFor(process.argv.slice(2))
-  const collection = JSON.parse(await filesystem.readFile(join(root, collectionPath), 'utf8'))
-  const plan = JSON.parse(await filesystem.readFile(join(root, planPath), 'utf8'))
-  const evidence = await sourceEvidence(plan, collection)
-  if (args.has('--plan')) {
+  const evidenceContext = args.has('--execute')
+    ? await createEvidence(args.get('--evidence-dir'))
+    : null
+  try {
+    const collection = JSON.parse(await filesystem.readFile(join(root, collectionPath), 'utf8'))
+    const plan = JSON.parse(await filesystem.readFile(join(root, planPath), 'utf8'))
+    if (evidenceContext) {
+      evidenceContext.report.requests = requestEvidence(plan, collection)
+      refreshRequestCounts(evidenceContext.report)
+      await persistEvidence(evidenceContext.reportPath, evidenceContext.report)
+    }
+    const evidence = await sourceEvidence(plan, collection, {
+      allowPreparationChanges: args.has('--plan'),
+    })
+    if (evidenceContext) {
+      evidenceContext.report.candidateBefore = evidence.state
+      evidenceContext.report.frontendRepositoryBefore = evidence.frontend
+      evidenceContext.report.artifactSha256.before = evidence.artifacts
+      evidenceContext.report.coverage = {
+        totalDistinctOperations: evidence.operations,
+        s2OwnedOperations: evidence.s2OwnedOperations,
+        crossModuleOperations: evidence.crossModuleOperations,
+      }
+      await persistEvidence(evidenceContext.reportPath, evidenceContext.report)
+    }
+    if (args.has('--plan')) {
+      console.log(JSON.stringify({
+        candidate: {
+          ...evidence.state,
+          expectedBaseline: baseline,
+          baseHead,
+          committed: evidence.committed,
+          frontendRepository: evidence.frontend,
+        },
+        artifacts: evidence.artifacts,
+        collection: {
+          canonicalSha256: plan.collectionSha256,
+          requests: plan.inventory.requests,
+          positive: evidence.positive,
+          negative: evidence.negative,
+          distinctOperations: evidence.operations,
+          s2OwnedOperations: evidence.s2OwnedOperations,
+          crossModuleOperations: evidence.crossModuleOperations,
+          compiledScripts: evidence.scripts,
+        },
+        execution: plan.execution,
+        evidenceRetention: plan.evidenceRetention,
+        exporterCompatibility: plan.exporterCompatibility,
+        reviewGates: plan.reviewGates,
+      }, null, 2))
+      return
+    }
+    if (args.has('--check-runner')) {
+      const { version } = externalRunner(args.get('--runner-root'))
+      console.log(JSON.stringify({ runner: 'newman', version, installedByThisCommand: false,
+        staticValidation: 'passed', runtimeStarted: false }, null, 2))
+      return
+    }
+    await runIsolated(collection, plan, args, evidenceContext)
+    const report = await finalizeEvidence(evidenceContext, true)
     console.log(JSON.stringify({
-      candidate: { branch: branchName, baseline, baseHead,
-        head: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'),
-        committed: evidence.committed, staged: evidence.staged, unstaged: evidence.unstaged, untracked: evidence.untracked },
-      collection: { sha256: plan.collectionSha256, requests: plan.inventory.requests,
-        positive: evidence.positive, negative: evidence.negative, distinctOperations: evidence.operations,
-        compiledScripts: evidence.scripts },
-      execution: plan.execution,
-      reviewGates: plan.reviewGates,
+      outcome: report.outcome,
+      requestCounts: report.requestCounts,
+      exitStatus: report.exitStatus,
+      evidenceReport: evidenceContext.reportPath,
     }, null, 2))
-    return
+    if (report.exitStatus !== 0) process.exitCode = 1
+  } catch (error) {
+    if (evidenceContext) {
+      const report = await finalizeEvidence(evidenceContext, false, error)
+      console.error(JSON.stringify({
+        failure: report.failureCode,
+        outcome: report.outcome,
+        exitStatus: report.exitStatus,
+        evidenceReport: evidenceContext.reportPath,
+      }))
+    } else {
+      console.error(JSON.stringify({ failure: error.message }))
+    }
+    process.exitCode = 1
   }
-  if (args.has('--check-runner')) {
-    const { version } = externalRunner(args.get('--runner-root'))
-    console.log(JSON.stringify({ runner: 'newman', version, installedByThisCommand: false,
-      staticValidation: 'passed', runtimeStarted: false }, null, 2))
-    return
-  }
-  const report = await runIsolated(collection, plan, args)
-  console.log(JSON.stringify(report, null, 2))
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({ failure: error.message }))
+  console.error(JSON.stringify({ failure: safeFailure(error) }))
   process.exitCode = 1
 })
