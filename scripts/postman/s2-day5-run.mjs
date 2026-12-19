@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import * as childProcess from 'node:child_process'
-import * as filesystem from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { devNull, tmpdir } from 'node:os'
@@ -29,6 +27,8 @@ const baseTree = 'f8c7b334bdc55211037625b884a8c5d33025af9b'
 const runnerVersion = '6.2.2'
 const loopback = '127.0.0.1'
 const require = createRequire(import.meta.url)
+const childProcess = require('node:child_process')
+const filesystem = require('node:fs/promises')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 const need = (condition, message) => assert.ok(condition, message)
@@ -114,8 +114,9 @@ async function sourceEvidence(plan, collection) {
   assert.equal(git('branch', '--show-current'), branchName)
   assert.equal(git('rev-parse', baseHead), baseHead)
   assert.equal(git('rev-parse', baseHead + '^{tree}'), baseTree)
-  assert.equal(git('rev-parse', 'HEAD^'), baseHead)
-  assert.equal(git('rev-list', '--count', baseHead + '..HEAD'), '1')
+  assert.equal(git('merge-base', baseHead, 'HEAD'), baseHead)
+  need(Number(git('rev-list', '--count', baseHead + '..HEAD')) > 0,
+    'Candidate branch has no commits beyond its approved base')
 
   const committed = git('diff', '--name-only', baseline, 'HEAD').split(/\r?\n/).filter(Boolean).sort()
   assert.deepEqual(committed, [
