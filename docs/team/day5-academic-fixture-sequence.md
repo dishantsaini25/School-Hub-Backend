@@ -1,28 +1,61 @@
 # Day 5 Academic Fixture Sequence
 
-The end-to-end fixture is covered by the `Day 5 academic fixture sequence joins enrollment, grading and teacher scope` scenario in `test/teacher.test.js`. It creates fresh synthetic actors and academic records in the disposable MongoDB replica used by the teacher test suite; it does not add persistent seed users or credentials.
+The end-to-end scenario is `Day 5 academic fixture sequence joins enrollment, grading and teacher scope` in `test/teacher.test.js`. It creates synthetic actors and academic records in the disposable replica used by that test file. It does not create persistent seed users or credentials.
 
-## Synthetic authorization actors
+## Actors and academic prerequisites
 
-- **Subject teacher**: allocated to Grade A / Section A / Mathematics; authorized for that roster, exam marks, assignment, and grading.
-- **Other teacher**: allocated to Grade A / Section B / Science; denied access to Section A and its work.
+- **Admin** creates and maintains sessions, classes, sections, subjects, enrollments, allocations, timetables, and exams.
+- **Subject teacher** is allocated Grade A / Section A / Mathematics. That exact active section/subject allocation authorizes the subject roster, period attendance, exam marks, assignments, and grading.
+- **Class teacher** is the `classTeacherId` on Section A. Section-level attendance (period `0`) is authorized through this relationship; it is distinct from subject-teacher allocation.
+- **Other teacher** is allocated Grade A / Section B / Science and must be denied Section A data and writes.
+- **Student One** and **Student Two** are actively enrolled in Section A. **Outside Student** is enrolled in Section B.
 
-The fixture also creates an admin, two Section A students, and one Section B student. IDs and bearer tokens are generated for each test run.
+Create prerequisites in dependency order:
 
-## Workflow order
+1. Create a current academic session whose inclusive start/end dates contain today and the dates used for exams and attendance.
+2. Create Grade A, then Section A and Section B under that class and session. Each section needs a valid teacher as its class teacher and enough capacity for the fixture roster.
+3. Create Mathematics and Science under Grade A. A section and its subject must belong to the same class.
+4. Create active enrollments: Student One and Student Two in Section A, Outside Student in Section B. The enrollment session must equal the section's session; roll numbers must be unique within the relevant scope.
+5. Create the subject allocations: Subject teacher → Section A / Mathematics; Other teacher → Section B / Science. Allocation needs a teacher, section, and subject from matching classes.
 
-1. Admin enrolls two students in Section A and one in Section B.
-2. Admin allocates Subject teacher to Section A / Mathematics and Other teacher to Section B / Science.
-3. Subject teacher reads the Section A roster; Other teacher is denied.
-4. Admin creates the Section A exam. Subject teacher records marks for the full roster; Other teacher is denied. Admin then publishes the complete exam, and a Section A student verifies the published result.
-5. Subject teacher publishes a Section A assignment; Other teacher cannot create work for that scope.
-6. An enrolled Section A student submits. Subject teacher retrieves the submission; the Section B student is denied.
-7. Subject teacher grades the submission; Other teacher is denied. The student verifies the grade and feedback through their assignment list and sees the grading notification in their inbox.
+### Attendance prerequisites
 
-## Run
+Attendance is a teacher-owned write and is separate from the admin's attendance reads/academic setup. Before creating attendance, the teacher must have an active current-session scope and every attendance entry must target an actively enrolled student in that section. The date must be a valid ISO calendar date, no later than today, and inside the current session.
+
+- Use **period `0` with no `subjectId`** for section-level attendance by the section's class teacher.
+- Use **periods `1`–`8` with a `subjectId`** for subject-period attendance by a teacher allocated to that section/subject pair.
+- To exercise both authorization paths, submit one bulk record for the subject teacher's allocated period and one for the class teacher's section-level period. Do not have the unallocated Section B teacher target Section A.
+- Correct attendance only after capturing the created attendance ID; corrections must use the original marking teacher and preserve active student membership.
+
+### Timetable prerequisites
+
+Create a timetable only after the session, class, section, subject, and matching teacher allocation exist. The section and subject must share a class, and the specified teacher must be authorized for that exact section/subject pair. The service derives the timetable's session from the section; callers do not choose it.
+
+Use a day in `1`–`6`, a period in `1`–`8`, and a non-empty room. Do not reuse a teacher or section slot already occupied in that session. Create one valid entry before checking the teacher timetable; list/read it back to verify persistence. A second conflicting slot is a negative case, not a retry candidate.
+
+## Ordered cross-module workflow
+
+1. Admin creates the academic session, class, sections, subjects, enrollments, and allocations in the order above.
+2. Admin creates a non-conflicting timetable entry. Subject teacher reads their scoped timetable; another teacher cannot see or act on Section A.
+3. Class teacher records Section A period-`0` attendance; Subject teacher records Mathematics period attendance. Verify the records are persisted and that a Section B actor cannot access Section A.
+4. Subject teacher reads the Section A roster. Admin creates an exam for Section A / Mathematics dated inside the current session.
+5. Subject teacher records marks for every active Section A student. An out-of-scope teacher is denied and incomplete marks must not be published. Admin publishes only after marks cover the active roster.
+6. A Section A student reads the published result; an unrelated Section B student must not receive Section A results.
+7. Subject teacher publishes a Section A assignment. Student One submits; the teacher retrieves the submission and grades it. Verify the grade/feedback in the student's assignment view and the grading notification in the student's inbox. Section B access and submission attempts are denied.
+8. For parent-view integration, use an explicitly linked synthetic parent and query only that child's academic projections. This is S4-owned authorization behavior; do not treat a parent token as a substitute for student or teacher authorization.
+
+Each write must have a successful response and a subsequent persisted/read-model assertion. Stop after a timeout, uncertain write, or failed assertion; do not resend it. Cleanup is fixture teardown only, in reverse dependency order, against the disposable replica.
+
+## Concurrency coverage boundary
+
+The Day 5 fixture and collection verify sequential assignment grading, scope denial, and the resulting student/notification views. The existing S3 regression scenario `competing grades including the maximum produce a single committed winner` in `test/s3-day4.test.js` issues two grade requests with `Promise.all`, expects one `200` and one `409`, then verifies the committed grade. It does not use a synchronization barrier, so which grade wins is intentionally nondeterministic; the S2 collection does not repeat that race. This is an evidence boundary, not a claim that concurrent grading is unsupported. Aadi's review is requested on the S2 test addition and this concurrency evidence/limitation. Do not change S3-owned application logic as part of this S2 verification task.
+
+## Test harness and runtime gate
+
+The existing focused test command is:
 
 ```powershell
 node --test test/teacher.test.js
 ```
 
-The test starts its own loopback-only replica set and cleans it up afterward. At preparation, the branch was based on develop commit `6382220dbd4b3e720d267ecb4e5fdfb156c98267`.
+It uses the test suite's loopback-only disposable MongoDB replica and cleanup hooks. The final regression gate for this delivery is the complete backend suite, not this focused command or the historical 627-test result. The stated baseline is 643 tests; report any newly added tests separately. Runtime execution remains pending explicit approval.
