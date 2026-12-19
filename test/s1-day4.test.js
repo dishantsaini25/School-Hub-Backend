@@ -188,6 +188,9 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
   const upload = () => attach(send('post'))
   const internalError = { success: false, code: 'INTERNAL', message: 'INTERNAL', fieldErrors: {} }
   const uploadAudit = { action: 'POST /admin/media' }
+  const providerDiagnostics = (logs) => logs.calls
+    .map(({ arguments: args }) => args)
+    .filter(([label]) => label === 'Media provider diagnostic')
 
   await t.test('auth precedes multipart parsing for guests and non-admins', async () => {
     for (const [token, status] of [['', 401], [teacher.token, 403]]) {
@@ -224,34 +227,79 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     assert.equal(uploads.callCount(), 0)
   })
 
-  await t.test('provider failure and invalid provider results never persist or disclose details', async () => {
-    resetQuota()
+  await t.test('provider failure and invalid provider results never persist or disclose details', async (failure) => {
+    const privateDetail = 'synthetic-private-provider-sentinel'
     const valid = providerResult
-    try {
-      providerError = new Error('synthetic private provider diagnostics')
-      await upload().expect(500, internalError)
-      providerError = undefined
-      for (const response of [
+    const rejected = (properties) => Object.assign(new Error(privateDetail), properties)
+    const cases = [
+      ['provider rejection', rejected({ http_code: 400 }), 'provider-rejection', 400],
+      ['authorization rejection', rejected({ http_code: 403 }), 'authorization-rejection', 403],
+      ['connection reset', rejected({ code: 'ECONNRESET' }), 'connection-reset'],
+      ['DNS failure', rejected({ code: 'ENOTFOUND' }), 'dns-failure'],
+      ['timeout', rejected({ name: 'TimeoutError', http_code: 499 }), 'timeout', 499],
+      ['unknown code', rejected({ code: privateDetail }), 'unknown-failure'],
+      ...[99, 600, 500.5, '401'].map((status) => [
+        'invalid status ' + JSON.stringify(status),
+        rejected({ http_code: status }),
+        'unknown-failure',
+      ]),
+    ]
+
+    async function verifyFailure(context, expected, { error, result = valid, loggerFails = false } = {}) {
+      resetQuota()
+      const logs = context.mock.method(console, 'error', (label) => {
+        if (loggerFails && label === 'Media provider diagnostic') throw new Error(privateDetail)
+      }).mock
+      const before = uploads.callCount()
+      providerError = error
+      providerResult = result
+      try {
+        const response = await upload().expect(500, internalError)
+        assert.deepEqual(providerDiagnostics(logs), [['Media provider diagnostic', expected]])
+        assert.doesNotMatch(response.text, new RegExp(privateDetail))
+        assert.doesNotMatch(JSON.stringify(logs.calls.map(({ arguments: args }) => args)), new RegExp(privateDetail))
+        assert.equal(uploads.callCount(), before + 1)
+        assert.equal(await Media.countDocuments(), 0)
+        assert.equal(await Audit.countDocuments(uploadAudit), 0)
+      } finally {
+        providerError = undefined
+        providerResult = valid
+      }
+    }
+
+    for (const [label, error, category, upstreamStatus] of cases) {
+      await failure.test(label, async (context) => {
+        const expected = { stage: 'upload', category }
+        if (upstreamStatus !== undefined) expected.upstreamStatus = upstreamStatus
+        await verifyFailure(context, expected, { error })
+      })
+    }
+
+    await failure.test('invalid provider responses use the response-validation stage', async (context) => {
+      for (const result of [
         { ...valid, secure_url: 'http://media.school.test/upload.png' },
-        { ...valid, secure_url: 'https://test:password@media.school.test/upload.png' },
+        { ...valid, secure_url: 'https://test:' + privateDetail + '@media.school.test/upload.png' },
         { ...valid, public_id: ' ' },
         { public_id: valid.public_id },
       ]) {
-        providerResult = response
-        await upload().expect(500, internalError)
+        await context.test('rejects invalid metadata', (attempt) =>
+          verifyFailure(attempt, { stage: 'response-validation', category: 'invalid-response' }, { result }),
+        )
       }
-    } finally {
-      providerError = undefined
-      providerResult = valid
-    }
-    assert.equal(await Media.countDocuments(), 0)
-    assert.equal(await Audit.countDocuments(uploadAudit), 0)
-    assert.equal(uploads.callCount(), 5)
+    })
+
+    await failure.test('a throwing logger cannot replace the provider failure', (context) =>
+      verifyFailure(context, { stage: 'upload', category: 'unknown-failure' }, {
+        error: rejected({}),
+        loggerFails: true,
+      }),
+    )
   })
 
   let media
   await t.test('commits one Media row and audit after a retried transaction and one upload', async (retry) => {
     resetQuota()
+    const logs = retry.mock.method(console, 'error', () => {}).mock
     const before = uploads.callCount()
     let auditCalls = 0
     const create = Audit.create
@@ -265,6 +313,7 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     }).mock
     const { body } = await upload().expect(201)
     assert.equal(uploads.callCount() - before, 1)
+    assert.deepEqual(providerDiagnostics(logs), [])
     assert.equal(attempts.callCount(), 2)
     assert.equal(await Media.countDocuments(), 1)
     media = await Media.findById(body.data._id)
@@ -291,6 +340,7 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
       assert.equal(uploads.callCount() - before, 1)
       assert.equal(await Media.countDocuments(), 1)
       assert.equal(await Audit.countDocuments(uploadAudit), 1)
+      assert.deepEqual(providerDiagnostics(logs), [])
       const orphanLogs = logs.calls.filter(({ arguments: args }) =>
         args[0] === 'Media upload requires reconciliation')
       const { digest } = await import('../src/utils/crypto.util.js')
