@@ -1,0 +1,1127 @@
+{
+  "version": 2,
+  "source": "docs/postman/s4-day5.postman_collection.json",
+  "collectionSha256": "3b237dce24d72f0057d65e6b407f46c224bb350b41c8745a5615a6370df70681",
+  "approvedHead": "7b73ce815b33dfeb32177765ce07dffc45b2a896",
+  "inventory": {
+    "requests": 90,
+    "positive": 58,
+    "negative": 32,
+    "distinctOperations": 40,
+    "familyOperations": 31,
+    "providerGated": 19
+  },
+  "network": {
+    "bind": "127.0.0.1",
+    "redirects": false,
+    "providerMode": "mock-only"
+  },
+  "scheduling": "Original collection identities and scripts are preserved. Dependency order follows its Read Me: login before protected calls, overlap before decision, Admission payment before enrollment, invoice before fee archive, ingestion before queries, logout last. Every step depends on previous successful verification; stop on uncertainty.",
+  "fixtures": [
+    "five authenticated synthetic adults (parent, second linked guardian, unlinked guardian, admin, class teacher)",
+    "active child, unrelated child, full-section occupant, current and alternate session, class, sections, enrollment, allocation, attendance, timetable, published exam/mark and assignment",
+    "Admission fee, one pending-payment invoice, submitted rejection and unpaid approved application",
+    "teacher-only anonymous Knowledge fixture; shared policy ingested through HTTP"
+  ],
+  "supplemental": [
+    {
+      "id": "pending-order",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 201,
+      "reason": "Separate pending invoice must obtain real local payment and mock provider order ID before 08.03."
+    }
+  ],
+  "cleanup": "Close owned HTTP listener, bootstrap and Mongoose connections; await the owned mongod process exit and verify removal of only its owned temporary directory. Record isolated resource and sanitized results on stdout. Never retry uncertain writes.",
+  "steps": [
+    {
+      "id": "01.01",
+      "request": "Sign in synthetic parent",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "providerGate": false,
+      "requires": [],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "01.02",
+      "request": "Sign in synthetic guardian",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.01"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "01.03",
+      "request": "Sign in synthetic outsider",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.02"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "01.04",
+      "request": "Sign in synthetic admin",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.03"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "01.05",
+      "request": "Sign in synthetic teacher",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.04"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "01.07",
+      "request": "GET /auth/me",
+      "method": "GET",
+      "path": "/auth/me",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.05"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "01.08",
+      "request": "Wrong synthetic password",
+      "method": "POST",
+      "path": "/auth/login",
+      "status": 401,
+      "providerGate": false,
+      "requires": [
+        "01.07"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.01",
+      "request": "GET /parent/children",
+      "method": "GET",
+      "path": "/parent/children",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "01.08"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.02",
+      "request": "GET /parent/children/:id/dashboard",
+      "method": "GET",
+      "path": "/parent/children/:id/dashboard",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.01"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.03",
+      "request": "GET /parent/children/:id/attendance",
+      "method": "GET",
+      "path": "/parent/children/:id/attendance",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.02"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.04",
+      "request": "GET /parent/children/:id/timetable",
+      "method": "GET",
+      "path": "/parent/children/:id/timetable",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.03"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.05",
+      "request": "GET /parent/children/:id/exams",
+      "method": "GET",
+      "path": "/parent/children/:id/exams",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.04"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.06",
+      "request": "GET /parent/children/:id/results",
+      "method": "GET",
+      "path": "/parent/children/:id/results",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.05"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.07",
+      "request": "GET /parent/children/:id/teachers",
+      "method": "GET",
+      "path": "/parent/children/:id/teachers",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.06"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.08",
+      "request": "GET /parent/children/:id/assignments",
+      "method": "GET",
+      "path": "/parent/children/:id/assignments",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.07"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.09",
+      "request": "GET /parent/children/:id/progress",
+      "method": "GET",
+      "path": "/parent/children/:id/progress",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.08"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.10",
+      "request": "Missing authentication",
+      "method": "GET",
+      "path": "/parent/children",
+      "status": 401,
+      "providerGate": false,
+      "requires": [
+        "02.09"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.11",
+      "request": "Teacher denied parent listing",
+      "method": "GET",
+      "path": "/parent/children",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "02.10"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.12",
+      "request": "Guardian without qualifying links",
+      "method": "GET",
+      "path": "/parent/children",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.11"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.13",
+      "request": "Alternate session dashboard",
+      "method": "GET",
+      "path": "/parent/children/:id/dashboard",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.12"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "02.14",
+      "request": "Malformed child ID denied",
+      "method": "GET",
+      "path": "/parent/children/:id/dashboard",
+      "status": 400,
+      "providerGate": false,
+      "requires": [
+        "02.13"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.15",
+      "request": "Unlinked attendance denied",
+      "method": "GET",
+      "path": "/parent/children/:id/attendance",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "02.14"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.16",
+      "request": "Unlinked results denied",
+      "method": "GET",
+      "path": "/parent/children/:id/results",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "02.15"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "02.17",
+      "request": "Unexpected query rejected",
+      "method": "GET",
+      "path": "/parent/children/:id/timetable",
+      "status": 400,
+      "providerGate": false,
+      "requires": [
+        "02.16"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "03.01",
+      "request": "GET /parent/children/:id/leaves",
+      "method": "GET",
+      "path": "/parent/children/:id/leaves",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "02.17"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "03.02",
+      "request": "POST /parent/children/:id/leaves",
+      "method": "POST",
+      "path": "/parent/children/:id/leaves",
+      "status": 201,
+      "providerGate": false,
+      "requires": [
+        "03.01"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "03.03",
+      "request": "GET /teacher/leaves",
+      "method": "GET",
+      "path": "/teacher/leaves",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.02"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "03.05",
+      "request": "Other guardian sees own leave history",
+      "method": "GET",
+      "path": "/parent/children/:id/leaves",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.03"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "03.06",
+      "request": "Overlap from second linked guardian rejected",
+      "method": "POST",
+      "path": "/parent/children/:id/leaves",
+      "status": 409,
+      "providerGate": false,
+      "requires": [
+        "03.05"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "03.07",
+      "request": "Unlinked leave submission rejected",
+      "method": "POST",
+      "path": "/parent/children/:id/leaves",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "03.06"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "03.08",
+      "request": "Parent cannot decide leave",
+      "method": "PATCH",
+      "path": "/teacher/leaves/:id",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "03.07"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "03.10",
+      "request": "teacher notification inbox after Leave pending",
+      "method": "GET",
+      "path": "/notifications",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.08"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "03.04",
+      "request": "PATCH /teacher/leaves/:id",
+      "method": "PATCH",
+      "path": "/teacher/leaves/:id",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.10"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "03.09",
+      "request": "Repeated teacher decision rejected",
+      "method": "PATCH",
+      "path": "/teacher/leaves/:id",
+      "status": 409,
+      "providerGate": false,
+      "requires": [
+        "03.04"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "03.11",
+      "request": "parent notification inbox after Leave request approved",
+      "method": "GET",
+      "path": "/notifications",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.09"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "04.01",
+      "request": "GET /public/classes",
+      "method": "GET",
+      "path": "/public/classes",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "03.11"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "04.02",
+      "request": "POST /public/applications",
+      "method": "POST",
+      "path": "/public/applications",
+      "status": 201,
+      "providerGate": false,
+      "requires": [
+        "04.01"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "04.03",
+      "request": "GET /admin/applications",
+      "method": "GET",
+      "path": "/admin/applications",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "04.02"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "04.04",
+      "request": "PATCH /admin/applications/:id/status",
+      "method": "PATCH",
+      "path": "/admin/applications/:id/status",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "04.03"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "04.06",
+      "request": "Missing required class rejected",
+      "method": "POST",
+      "path": "/public/applications",
+      "status": 400,
+      "providerGate": false,
+      "requires": [
+        "04.04"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "04.07",
+      "request": "Parent cannot approve application",
+      "method": "PATCH",
+      "path": "/admin/applications/:id/status",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "04.06"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "04.08",
+      "request": "Reject separate submitted application",
+      "method": "PATCH",
+      "path": "/admin/applications/:id/status",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "04.07"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "04.09",
+      "request": "Unpaid application rejected",
+      "method": "POST",
+      "path": "/admin/applications/:id/enroll",
+      "status": 409,
+      "providerGate": false,
+      "requires": [
+        "04.08"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "05.01",
+      "request": "GET /public/applications/:id/status",
+      "method": "GET",
+      "path": "/public/applications/:id/status",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "04.09"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "05.02",
+      "request": "Missing status token rejected",
+      "method": "GET",
+      "path": "/public/applications/:id/status",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "05.01"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "05.03",
+      "request": "Modified status token rejected",
+      "method": "GET",
+      "path": "/public/applications/:id/status",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "05.02"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "06.01",
+      "request": "GET /parent/children/:id/invoices",
+      "method": "GET",
+      "path": "/parent/children/:id/invoices",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "05.03"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "06.02",
+      "request": "GET /admin/fee-structures",
+      "method": "GET",
+      "path": "/admin/fee-structures",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.01"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "06.04",
+      "request": "POST /admin/fee-structures",
+      "method": "POST",
+      "path": "/admin/fee-structures",
+      "status": 201,
+      "providerGate": false,
+      "requires": [
+        "06.02"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "06.03",
+      "request": "GET /admin/fee-structures/:id",
+      "method": "GET",
+      "path": "/admin/fee-structures/:id",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.04"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "06.05",
+      "request": "PATCH /admin/fee-structures/:id",
+      "method": "PATCH",
+      "path": "/admin/fee-structures/:id",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.03"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "06.07",
+      "request": "GET /admin/invoices",
+      "method": "GET",
+      "path": "/admin/invoices",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.05"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "06.08",
+      "request": "POST /admin/invoices",
+      "method": "POST",
+      "path": "/admin/invoices",
+      "status": 201,
+      "providerGate": false,
+      "requires": [
+        "06.07"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "06.09",
+      "request": "Second guardian sees same child invoices",
+      "method": "GET",
+      "path": "/parent/children/:id/invoices",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.08"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "06.10",
+      "request": "Unlinked child denied",
+      "method": "GET",
+      "path": "/parent/children/:id/invoices",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "06.09"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "06.11",
+      "request": "Invalid amount rejected",
+      "method": "POST",
+      "path": "/admin/fee-structures",
+      "status": 400,
+      "providerGate": false,
+      "requires": [
+        "06.10"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "06.12",
+      "request": "Caller amount rejected",
+      "method": "POST",
+      "path": "/admin/invoices",
+      "status": 400,
+      "providerGate": false,
+      "requires": [
+        "06.11"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "06.13",
+      "request": "Parent cannot list admin invoices",
+      "method": "GET",
+      "path": "/admin/invoices",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "06.12"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "06.06",
+      "request": "DELETE /admin/fee-structures/:id",
+      "method": "DELETE",
+      "path": "/admin/fee-structures/:id",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "06.13"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "07.01",
+      "request": "POST /payments/orders",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 201,
+      "providerGate": true,
+      "requires": [
+        "06.06"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "07.02",
+      "request": "Matching authorized order replay",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 201,
+      "providerGate": true,
+      "requires": [
+        "07.01"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "07.03",
+      "request": "Unrelated guardian denied",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 403,
+      "providerGate": true,
+      "requires": [
+        "07.02"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "07.04",
+      "request": "Caller-supplied price rejected",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 400,
+      "providerGate": true,
+      "requires": [
+        "07.03"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "07.05",
+      "request": "Applicant order using private token",
+      "method": "POST",
+      "path": "/payments/orders",
+      "status": 201,
+      "providerGate": true,
+      "requires": [
+        "07.04"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "08.02",
+      "request": "Invalid callback signature rejected",
+      "method": "POST",
+      "path": "/payments/verify",
+      "status": 400,
+      "providerGate": true,
+      "requires": [
+        "07.05"
+      ],
+      "verify": "no-mutation",
+      "paymentPath": "invalid-callback-signature"
+    },
+    {
+      "id": "09.01",
+      "request": "POST /payments/webhook",
+      "method": "POST",
+      "path": "/payments/webhook",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "08.02"
+      ],
+      "verify": "committed-mutation",
+      "prepare": "signed-webhook",
+      "paymentPath": "parent-webhook-completion"
+    },
+    {
+      "id": "09.02",
+      "request": "Invalid raw signature rejected",
+      "method": "POST",
+      "path": "/payments/webhook",
+      "status": 400,
+      "providerGate": true,
+      "requires": [
+        "09.01"
+      ],
+      "verify": "no-mutation",
+      "paymentPath": "invalid-webhook-signature"
+    },
+    {
+      "id": "08.01",
+      "request": "POST /payments/verify",
+      "method": "POST",
+      "path": "/payments/verify",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "09.02"
+      ],
+      "verify": "read-or-idempotent",
+      "paymentPath": "parent-callback-replay"
+    },
+    {
+      "id": "09.03",
+      "request": "Replay same signed payload and event id",
+      "method": "POST",
+      "path": "/payments/webhook",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "08.01"
+      ],
+      "verify": "read-or-idempotent",
+      "paymentPath": "duplicate-webhook-replay"
+    },
+    {
+      "id": "08.03",
+      "request": "Matching uncaptured provider proof returns pending",
+      "method": "POST",
+      "path": "/payments/verify",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "09.03"
+      ],
+      "verify": "read-or-idempotent",
+      "prepare": "pending-order",
+      "paymentPath": "pending-provider-proof"
+    },
+    {
+      "id": "08.04",
+      "request": "Applicant verifies its order",
+      "method": "POST",
+      "path": "/payments/verify",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "08.03"
+      ],
+      "verify": "committed-mutation",
+      "paymentPath": "applicant-callback-completion"
+    },
+    {
+      "id": "04.10",
+      "request": "Full section rejected (paid approved fixture)",
+      "method": "POST",
+      "path": "/admin/applications/:id/enroll",
+      "status": 409,
+      "providerGate": false,
+      "requires": [
+        "08.04"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "04.05",
+      "request": "POST /admin/applications/:id/enroll",
+      "method": "POST",
+      "path": "/admin/applications/:id/enroll",
+      "status": 201,
+      "providerGate": false,
+      "requires": [
+        "04.10"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "10.01",
+      "request": "GET /parent/payments",
+      "method": "GET",
+      "path": "/parent/payments",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "04.05"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "10.02",
+      "request": "GET /payments/:id/receipt",
+      "method": "GET",
+      "path": "/payments/:id/receipt",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "10.01"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "10.03",
+      "request": "Other active guardian denied payer receipt",
+      "method": "GET",
+      "path": "/payments/:id/receipt",
+      "status": 403,
+      "providerGate": false,
+      "requires": [
+        "10.02"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "10.04",
+      "request": "Unknown local payment ID rejected",
+      "method": "GET",
+      "path": "/payments/:id/receipt",
+      "status": 404,
+      "providerGate": false,
+      "requires": [
+        "10.03"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "10.05",
+      "request": "Unpaid payment receipt rejected",
+      "method": "GET",
+      "path": "/payments/:id/receipt",
+      "status": 409,
+      "providerGate": false,
+      "requires": [
+        "10.04"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "10.06",
+      "request": "Applicant receipt using private token",
+      "method": "GET",
+      "path": "/payments/:id/receipt",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "10.05"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "10.07",
+      "request": "parent notification inbox after Payment received",
+      "method": "GET",
+      "path": "/notifications",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "10.06"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "11.04",
+      "request": "POST /admin/knowledge",
+      "method": "POST",
+      "path": "/admin/knowledge",
+      "status": 201,
+      "providerGate": true,
+      "requires": [
+        "10.07"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "11.02",
+      "request": "GET /admin/knowledge",
+      "method": "GET",
+      "path": "/admin/knowledge",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "11.04"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "11.01",
+      "request": "POST /ai/query",
+      "method": "POST",
+      "path": "/ai/query",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "11.02"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "11.05",
+      "request": "Anonymous query denied",
+      "method": "POST",
+      "path": "/ai/query",
+      "status": 401,
+      "providerGate": true,
+      "requires": [
+        "11.01"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "11.06",
+      "request": "Sensitive-pattern question rejected",
+      "method": "POST",
+      "path": "/ai/query",
+      "status": 400,
+      "providerGate": true,
+      "requires": [
+        "11.05"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "11.08",
+      "request": "Provider error sanitized",
+      "method": "POST",
+      "path": "/ai/query",
+      "status": 500,
+      "providerGate": true,
+      "requires": [
+        "11.06"
+      ],
+      "verify": "no-mutation",
+      "prepare": "embedding-failure"
+    },
+    {
+      "id": "11.09",
+      "request": "Unapproved policy rejected",
+      "method": "POST",
+      "path": "/admin/knowledge",
+      "status": 400,
+      "providerGate": true,
+      "requires": [
+        "11.08"
+      ],
+      "verify": "no-mutation"
+    },
+    {
+      "id": "11.03",
+      "request": "DELETE /admin/knowledge/:id",
+      "method": "DELETE",
+      "path": "/admin/knowledge/:id",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "11.09"
+      ],
+      "verify": "committed-mutation"
+    },
+    {
+      "id": "11.07",
+      "request": "No eligible policy returns fallback",
+      "method": "POST",
+      "path": "/ai/query",
+      "status": 200,
+      "providerGate": true,
+      "requires": [
+        "11.03"
+      ],
+      "verify": "read-or-idempotent"
+    },
+    {
+      "id": "01.06",
+      "request": "POST /auth/logout",
+      "method": "POST",
+      "path": "/auth/logout",
+      "status": 200,
+      "providerGate": false,
+      "requires": [
+        "11.07"
+      ],
+      "verify": "committed-mutation"
+    }
+  ],
+  "isolation": "Owned loopback replica probe port is explicitly registered before bootstrap; only owned HTTP listener and replica endpoint are allowed. Three controlled denial probes are counted separately. SDK mocks are installed before application import. Exact original document and collection hashes plus baseline ancestry and Git difference allowlist are verified."
+}
