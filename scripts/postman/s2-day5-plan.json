@@ -5,7 +5,7 @@
   "baseHead": "f332c60273a05dc3d5d778fcf306cbc6278aecce",
   "baseTree": "f8c7b334bdc55211037625b884a8c5d33025af9b",
   "source": "docs/postman/s2-day5.postman_collection.json",
-  "collectionSha256": "dd89f81e2027119f3fb5a78eee238cac4cfb7dfca95f34dbc32b3ec7dba5c474",
+  "collectionSha256": "9ce0d9a64cca3864b746fc5db9c63ee58bab4753df0c62b4d2a309ecd6c7e227",
   "inventory": {
     "requests": 78,
     "positive": 63,
@@ -599,29 +599,28 @@
     },
     {
       "id": "01.27",
-      "name": "PATCH /admin/exams/:id/publish",
-      "method": "PATCH",
-      "route": "/admin/exams/:id/publish",
+      "name": "GET /admin/sessions/:id",
+      "method": "GET",
+      "route": "/admin/sessions/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
-      "policy": "exam-publish",
+      "policy": "read",
       "requires": [
         "01.26"
       ],
       "captures": [],
       "persistence": [
-        "successful-response",
-        "captured-id",
-        "workflow-read-back"
+        "success-envelope",
+        "read-after-write-where-applicable"
       ],
       "folder": "00 - Foundation and admin academic operations"
     },
     {
       "id": "01.28",
-      "name": "GET /admin/sessions/:id",
+      "name": "GET /admin/classes/:id",
       "method": "GET",
-      "route": "/admin/sessions/:id",
+      "route": "/admin/classes/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -638,9 +637,9 @@
     },
     {
       "id": "01.29",
-      "name": "GET /admin/classes/:id",
+      "name": "GET /admin/sections/:id",
       "method": "GET",
-      "route": "/admin/classes/:id",
+      "route": "/admin/sections/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -657,9 +656,9 @@
     },
     {
       "id": "01.30",
-      "name": "GET /admin/sections/:id",
+      "name": "GET /admin/subjects/:id",
       "method": "GET",
-      "route": "/admin/sections/:id",
+      "route": "/admin/subjects/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -676,9 +675,9 @@
     },
     {
       "id": "01.31",
-      "name": "GET /admin/subjects/:id",
+      "name": "GET /admin/enrollments/:id",
       "method": "GET",
-      "route": "/admin/subjects/:id",
+      "route": "/admin/enrollments/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -695,9 +694,9 @@
     },
     {
       "id": "01.32",
-      "name": "GET /admin/enrollments/:id",
+      "name": "GET /admin/allocations/:id",
       "method": "GET",
-      "route": "/admin/enrollments/:id",
+      "route": "/admin/allocations/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -714,9 +713,9 @@
     },
     {
       "id": "01.33",
-      "name": "GET /admin/allocations/:id",
+      "name": "GET /admin/timetables/:id",
       "method": "GET",
-      "route": "/admin/allocations/:id",
+      "route": "/admin/timetables/:id",
       "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
@@ -733,25 +732,6 @@
     },
     {
       "id": "01.34",
-      "name": "GET /admin/timetables/:id",
-      "method": "GET",
-      "route": "/admin/timetables/:id",
-      "actor": "admin",
-      "expectedStatus": 200,
-      "classification": "positive",
-      "policy": "read",
-      "requires": [
-        "01.33"
-      ],
-      "captures": [],
-      "persistence": [
-        "success-envelope",
-        "read-after-write-where-applicable"
-      ],
-      "folder": "00 - Foundation and admin academic operations"
-    },
-    {
-      "id": "01.35",
       "name": "GET /admin/exams/:id",
       "method": "GET",
       "route": "/admin/exams/:id",
@@ -760,7 +740,7 @@
       "classification": "positive",
       "policy": "read",
       "requires": [
-        "01.34"
+        "01.33"
       ],
       "captures": [],
       "persistence": [
@@ -779,7 +759,7 @@
       "classification": "positive",
       "policy": "read",
       "requires": [
-        "01.35"
+        "01.34"
       ],
       "captures": [],
       "persistence": [
@@ -1009,28 +989,29 @@
     },
     {
       "id": "03.05",
-      "name": "GET /student/dashboard",
-      "method": "GET",
-      "route": "/student/dashboard",
-      "actor": "student",
+      "name": "PATCH /admin/exams/:id/publish",
+      "method": "PATCH",
+      "route": "/admin/exams/:id/publish",
+      "actor": "admin",
       "expectedStatus": 200,
       "classification": "positive",
-      "policy": "read",
+      "policy": "exam-publish",
       "requires": [
         "03.04"
       ],
       "captures": [],
       "persistence": [
-        "success-envelope",
-        "read-after-write-where-applicable"
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
       ],
       "folder": "02 - Exam publication and student academic reads"
     },
     {
       "id": "03.06",
-      "name": "GET /student/attendance",
+      "name": "GET /student/dashboard",
       "method": "GET",
-      "route": "/student/attendance",
+      "route": "/student/dashboard",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1047,9 +1028,9 @@
     },
     {
       "id": "03.07",
-      "name": "GET /student/timetable",
+      "name": "GET /student/attendance",
       "method": "GET",
-      "route": "/student/timetable",
+      "route": "/student/attendance",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1066,9 +1047,9 @@
     },
     {
       "id": "03.08",
-      "name": "GET /student/exams",
+      "name": "GET /student/timetable",
       "method": "GET",
-      "route": "/student/exams",
+      "route": "/student/timetable",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1085,9 +1066,9 @@
     },
     {
       "id": "03.09",
-      "name": "GET /student/results",
+      "name": "GET /student/exams",
       "method": "GET",
-      "route": "/student/results",
+      "route": "/student/exams",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1104,9 +1085,9 @@
     },
     {
       "id": "03.10",
-      "name": "GET /student/teachers",
+      "name": "GET /student/results",
       "method": "GET",
-      "route": "/student/teachers",
+      "route": "/student/results",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1123,9 +1104,9 @@
     },
     {
       "id": "03.11",
-      "name": "GET /student/profile",
+      "name": "GET /student/teachers",
       "method": "GET",
-      "route": "/student/profile",
+      "route": "/student/teachers",
       "actor": "student",
       "expectedStatus": 200,
       "classification": "positive",
@@ -1142,6 +1123,25 @@
     },
     {
       "id": "03.12",
+      "name": "GET /student/profile",
+      "method": "GET",
+      "route": "/student/profile",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.11"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.13",
       "name": "GET /student/resources",
       "method": "GET",
       "route": "/student/resources",
@@ -1150,7 +1150,7 @@
       "classification": "positive",
       "policy": "read",
       "requires": [
-        "03.11"
+        "03.12"
       ],
       "captures": [],
       "persistence": [
@@ -1169,7 +1169,7 @@
       "classification": "positive",
       "policy": "read",
       "requires": [
-        "03.12"
+        "03.13"
       ],
       "captures": [],
       "persistence": [

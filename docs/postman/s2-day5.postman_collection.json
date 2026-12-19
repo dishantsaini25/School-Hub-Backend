@@ -1714,67 +1714,6 @@
           ]
         },
         {
-          "name": "PATCH /admin/exams/:id/publish",
-          "description": "Owner: S2 admin academics. Expected status 200. API contract access: admin. Use only synthetic disposable fixture identifiers. Verify persisted state through the later read/workflow request; do not retry an uncertain write.",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "url": "{{baseUrl}}/admin/exams/{{examId}}/publish",
-            "body": {
-              "mode": "raw",
-              "raw": "{}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-local\") { console.warn(\"Preparation-only request skipped.\"); pm.execution.skipRequest(); }",
-                  "const roleToken = pm.request.auth?.bearer?.[0]?.value;",
-                  "if (roleToken && !pm.variables.replaceIn(roleToken).trim()) { console.warn(\"Synthetic role token is missing; request skipped.\"); pm.execution.skipRequest(); }"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
-                  "pm.test(\"Published state is persisted\", function () { pm.expect(pm.response.json().data.published).to.eql(true); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "GET /admin/sessions/:id",
           "description": "Owner: S2 admin academics. Expected status 200. API contract access: admin. Use only synthetic disposable fixture identifiers. Verify persisted state through the later read/workflow request; do not retry an uncertain write.",
           "request": {
@@ -2809,6 +2748,67 @@
                   "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
                   "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
                   "pm.test(\"Teacher marks read reflects the corrected score\", function () { const rows = pm.response.json().data; pm.expect(rows.some(function (row) { return row._id === pm.collectionVariables.get(\"markId\") && row.marksObtained === 81; })).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /admin/exams/:id/publish",
+          "description": "Owner: S2 admin academics. Expected status 200. Publish only after teacher marks cover the complete active roster and any mark correction has been read back.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/admin/exams/{{examId}}/publish",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-local\") { console.warn(\"Preparation-only request skipped.\"); pm.execution.skipRequest(); }",
+                  "const roleToken = pm.request.auth?.bearer?.[0]?.value;",
+                  "if (roleToken && !pm.variables.replaceIn(roleToken).trim()) { console.warn(\"Synthetic role token is missing; request skipped.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.test(\"Published state is persisted\", function () { pm.expect(pm.response.json().data.published).to.eql(true); });"
                 ]
               }
             }
