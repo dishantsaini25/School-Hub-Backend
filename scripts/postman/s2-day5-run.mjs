@@ -556,7 +556,12 @@ async function runIsolated(collection, plan, args) {
           summary.run.stats.requests.total)
       report.assertionsFailed += summary.run.stats.assertions.failed
       need(summary.run.stats.assertions.failed === 0 && summary.run.failures.length === 0,
-        'Postman assertion failed; stop and do not retry writes')
+        item.name + ': Postman assertion failed: ' + JSON.stringify(summary.run.failures.map(
+          ({ source, error, at }) => ({
+            request: source?.name ?? item.name,
+            test: error?.test ?? at ?? 'unknown assertion',
+          }),
+        )) + '; stop and reconcile the disposable fixture')
       if (before !== undefined)
         need(before === await writeFingerprint(), 'Negative request changed persistent records: ' + item.name)
       const capture = item.event.find(({ listen }) => listen === 'test')?.script.exec.join('\n')
