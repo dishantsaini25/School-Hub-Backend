@@ -1,0 +1,2667 @@
+{
+  "collectionSha256": "d4e028224209d084d3c94f4c68ec6d539d1ff01d23bef290a0cefe8bb96039e5",
+  "runner": {
+    "package": "newman",
+    "version": "6.2.2"
+  },
+  "profiles": {
+    "core": {
+      "requests": 70,
+      "excludes": "All 12 Knowledge folder requests, including three S4 AI queries."
+    },
+    "full": {
+      "requests": 82,
+      "excludes": "None."
+    }
+  },
+  "requests": [
+    {
+      "id": "sign-in-as-teacher",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Sign in as teacher",
+      "method": "POST",
+      "route": "/auth/login",
+      "actor": "teacher",
+      "auth": "credentials",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherEmail",
+        "teacherPassword",
+        "baseUrl"
+      ],
+      "captures": [
+        "teacherToken",
+        "teacherId"
+      ],
+      "after": [],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "sign-in-as-teacher2",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Sign in as teacher2",
+      "method": "POST",
+      "route": "/auth/login",
+      "actor": "teacher2",
+      "auth": "credentials",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacher2Email",
+        "teacher2Password",
+        "baseUrl"
+      ],
+      "captures": [
+        "teacher2Token",
+        "teacher2Id"
+      ],
+      "after": [],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "sign-in-as-student",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Sign in as student",
+      "method": "POST",
+      "route": "/auth/login",
+      "actor": "student",
+      "auth": "credentials",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentEmail",
+        "studentPassword",
+        "baseUrl"
+      ],
+      "captures": [
+        "studentToken",
+        "studentId"
+      ],
+      "after": [],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "sign-in-as-parent",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Sign in as parent",
+      "method": "POST",
+      "route": "/auth/login",
+      "actor": "parent",
+      "auth": "credentials",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "parentEmail",
+        "parentPassword",
+        "baseUrl"
+      ],
+      "captures": [
+        "parentToken",
+        "parentId"
+      ],
+      "after": [],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "sign-in-as-admin",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Sign in as admin",
+      "method": "POST",
+      "route": "/auth/login",
+      "actor": "admin",
+      "auth": "credentials",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "adminEmail",
+        "adminPassword",
+        "baseUrl"
+      ],
+      "captures": [
+        "adminToken",
+        "adminId"
+      ],
+      "after": [],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "anonymous-dashboard-is-denied",
+      "name": "S3 | READ | NEGATIVE | Anonymous dashboard is denied",
+      "method": "GET",
+      "route": "/teacher/dashboard",
+      "actor": null,
+      "auth": "anonymous",
+      "classification": "negative",
+      "expectedStatus": 401,
+      "requiredVariables": [
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "student-cannot-read-teacher-dashboard",
+      "name": "S3 | READ | NEGATIVE | Student cannot read teacher dashboard",
+      "method": "GET",
+      "route": "/teacher/dashboard",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "studentToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "current-allocations-with-populated-references",
+      "name": "S3 | READ | POSITIVE | Current allocations with populated references",
+      "method": "GET",
+      "route": "/teacher/classes",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "scope"
+      ]
+    },
+    {
+      "id": "dashboard-counts",
+      "name": "S3 | READ | POSITIVE | Dashboard counts",
+      "method": "GET",
+      "route": "/teacher/dashboard",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "current-allocations-with-populated-references"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "dashboard"
+      ]
+    },
+    {
+      "id": "roster-for-the-allocated-class-and-subject",
+      "name": "S3 | READ | POSITIVE | Roster for the allocated class and subject",
+      "method": "GET",
+      "route": "/teacher/classes/{{classId}}/students?sectionId={{sectionId}}&subjectId={{subjectId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "studentId",
+        "classId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "scope"
+      ]
+    },
+    {
+      "id": "unallocated-teacher-cannot-read-roster",
+      "name": "S3 | READ | NEGATIVE | Unallocated teacher cannot read roster",
+      "method": "GET",
+      "route": "/teacher/classes/{{classId}}/students?sectionId={{sectionId}}&subjectId={{subjectId}}",
+      "actor": "teacher2",
+      "auth": "teacher2Token",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacher2Token",
+        "classId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher2"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "scope"
+      ]
+    },
+    {
+      "id": "teacher-timetable",
+      "name": "S3 | READ | POSITIVE | Teacher timetable",
+      "method": "GET",
+      "route": "/teacher/timetable",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "scope"
+      ]
+    },
+    {
+      "id": "record-daily-attendance",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Record daily attendance",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "fixtureDate",
+        "teacherId",
+        "sectionId",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [
+        "attendanceId"
+      ],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "daily-created"
+      ]
+    },
+    {
+      "id": "record-subject-attendance",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Record subject attendance",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "fixtureDate",
+        "sectionId",
+        "subjectId",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "subject-created"
+      ]
+    },
+    {
+      "id": "reject-period-zero-with-a-subject",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject period zero with a subject",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "teacherToken",
+        "fixtureDate",
+        "sectionId",
+        "subjectId",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student",
+        "record-subject-attendance"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "attendance-unchanged"
+      ]
+    },
+    {
+      "id": "correct-daily-attendance",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Correct daily attendance",
+      "method": "PATCH",
+      "route": "/teacher/attendance/{{attendanceId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "attendanceId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "record-daily-attendance"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "daily-corrected"
+      ]
+    },
+    {
+      "id": "list-scoped-attendance",
+      "name": "S3 | READ | POSITIVE | List scoped attendance",
+      "method": "GET",
+      "route": "/teacher/attendance",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "correct-daily-attendance"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "list-scoped-exams",
+      "name": "S3 | READ | POSITIVE | List scoped exams",
+      "method": "GET",
+      "route": "/teacher/exams",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "examId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "enter-exam-marks",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Enter exam marks",
+      "method": "POST",
+      "route": "/teacher/marks/bulk",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "examId",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [
+        "markId"
+      ],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "marks-created"
+      ]
+    },
+    {
+      "id": "reject-nonzero-marks-for-absence",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject nonzero marks for absence",
+      "method": "PATCH",
+      "route": "/teacher/marks/{{markId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "teacherToken",
+        "markId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "enter-exam-marks"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "marks-unchanged"
+      ]
+    },
+    {
+      "id": "correct-exam-marks-before-publication",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Correct exam marks before publication",
+      "method": "PATCH",
+      "route": "/teacher/marks/{{markId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "markId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "enter-exam-marks",
+        "reject-nonzero-marks-for-absence"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "marks-corrected"
+      ]
+    },
+    {
+      "id": "list-owned-marks",
+      "name": "S3 | READ | POSITIVE | List owned marks",
+      "method": "GET",
+      "route": "/teacher/marks",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "correct-exam-marks-before-publication"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "publish-exam-after-completing-the-roster",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Publish exam after completing the roster",
+      "method": "PATCH",
+      "route": "/admin/exams/{{examId}}/publish",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "adminToken",
+        "adminId",
+        "examId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "correct-exam-marks-before-publication"
+      ],
+      "approvals": [
+        "allow-writes",
+        "allow-exam-publish"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "exam-published"
+      ]
+    },
+    {
+      "id": "create-draft-synthetic-exercise-a",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Create draft Synthetic exercise A",
+      "method": "POST",
+      "route": "/teacher/assignments",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "dueDate",
+        "teacherId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [
+        "assignmentId"
+      ],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-draft"
+      ]
+    },
+    {
+      "id": "create-published-synthetic-exercise-b",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Create published Synthetic exercise B",
+      "method": "POST",
+      "route": "/teacher/assignments",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "dueDate",
+        "teacherId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [
+        "maxAssignmentId"
+      ],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-max"
+      ]
+    },
+    {
+      "id": "read-assignment-by-id",
+      "name": "S3 | READ | POSITIVE | Read assignment by ID",
+      "method": "GET",
+      "route": "/teacher/assignments/{{assignmentId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-draft-synthetic-exercise-a"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-draft"
+      ]
+    },
+    {
+      "id": "another-teacher-cannot-read-owned-assignment",
+      "name": "S3 | READ | NEGATIVE | Another teacher cannot read owned assignment",
+      "method": "GET",
+      "route": "/teacher/assignments/{{assignmentId}}",
+      "actor": "teacher2",
+      "auth": "teacher2Token",
+      "classification": "negative",
+      "expectedStatus": 404,
+      "requiredVariables": [
+        "teacher2Token",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher2",
+        "create-draft-synthetic-exercise-a"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-draft"
+      ]
+    },
+    {
+      "id": "publish-the-draft-assignment",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Publish the draft assignment",
+      "method": "PATCH",
+      "route": "/teacher/assignments/{{assignmentId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-draft-synthetic-exercise-a",
+        "read-assignment-by-id",
+        "another-teacher-cannot-read-owned-assignment"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-published"
+      ]
+    },
+    {
+      "id": "submit-student-work-for-zero-grading",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Submit student work for zero grading",
+      "method": "POST",
+      "route": "/student/assignments/{{assignmentId}}/submissions",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [
+        "submissionId"
+      ],
+      "after": [
+        "sign-in-as-student",
+        "create-draft-synthetic-exercise-a"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "submission-zero"
+      ]
+    },
+    {
+      "id": "submit-student-work-for-maximum-grading",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Submit student work for maximum grading",
+      "method": "POST",
+      "route": "/student/assignments/{{maxAssignmentId}}/submissions",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "maxAssignmentId",
+        "baseUrl"
+      ],
+      "captures": [
+        "maxSubmissionId"
+      ],
+      "after": [
+        "sign-in-as-student",
+        "create-published-synthetic-exercise-b"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "submission-max"
+      ]
+    },
+    {
+      "id": "list-assignment-submissions",
+      "name": "S3 | READ | POSITIVE | List assignment submissions",
+      "method": "GET",
+      "route": "/teacher/assignments/{{assignmentId}}/submissions",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "submissionId",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "submit-student-work-for-zero-grading",
+        "create-draft-synthetic-exercise-a"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "submission-zero"
+      ]
+    },
+    {
+      "id": "reject-unpublishing-after-submission",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject unpublishing after submission",
+      "method": "PATCH",
+      "route": "/teacher/assignments/{{assignmentId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 409,
+      "requiredVariables": [
+        "teacherToken",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-draft-synthetic-exercise-a",
+        "submit-student-work-for-zero-grading"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-published"
+      ]
+    },
+    {
+      "id": "list-assignments",
+      "name": "S3 | READ | POSITIVE | List assignments",
+      "method": "GET",
+      "route": "/teacher/assignments?page=1&limit=25",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "publish-the-draft-assignment",
+        "create-published-synthetic-exercise-b"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "reject-marks-above-the-assignment-maximum",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject marks above the assignment maximum",
+      "method": "PATCH",
+      "route": "/teacher/submissions/{{submissionId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "teacherToken",
+        "submissionId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "submit-student-work-for-zero-grading",
+        "reject-unpublishing-after-submission"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "grade-none"
+      ]
+    },
+    {
+      "id": "reject-grading-by-another-teacher",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject grading by another teacher",
+      "method": "PATCH",
+      "route": "/teacher/submissions/{{submissionId}}",
+      "actor": "teacher2",
+      "auth": "teacher2Token",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacher2Token",
+        "submissionId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher2",
+        "submit-student-work-for-zero-grading",
+        "reject-marks-above-the-assignment-maximum"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "grade-none"
+      ]
+    },
+    {
+      "id": "grade-a-fresh-submission-with-zero",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Grade a fresh submission with zero",
+      "method": "PATCH",
+      "route": "/teacher/submissions/{{submissionId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "submissionId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "submit-student-work-for-zero-grading",
+        "reject-grading-by-another-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "grade-zero"
+      ]
+    },
+    {
+      "id": "grade-a-separate-submission-at-the-maximum",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Grade a separate submission at the maximum",
+      "method": "PATCH",
+      "route": "/teacher/submissions/{{maxSubmissionId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "maxSubmissionId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "submit-student-work-for-maximum-grading"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "grade-max"
+      ]
+    },
+    {
+      "id": "reject-repeat-grading-after-zero",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject repeat grading after zero",
+      "method": "PATCH",
+      "route": "/teacher/submissions/{{submissionId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 409,
+      "requiredVariables": [
+        "teacherToken",
+        "submissionId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "submit-student-work-for-zero-grading",
+        "grade-a-fresh-submission-with-zero"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "grade-zero"
+      ]
+    },
+    {
+      "id": "observe-student-grading-notification",
+      "name": "S3 | READ | POSITIVE | Observe student grading notification",
+      "method": "GET",
+      "route": "/notifications?page=1&limit=25",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "grade-a-fresh-submission-with-zero",
+        "grade-a-separate-submission-at-the-maximum"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "archive-assignment-after-grading",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Archive assignment after grading",
+      "method": "DELETE",
+      "route": "/teacher/assignments/{{assignmentId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "assignmentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-draft-synthetic-exercise-a",
+        "grade-a-fresh-submission-with-zero",
+        "grade-a-separate-submission-at-the-maximum",
+        "reject-repeat-grading-after-zero",
+        "observe-student-grading-notification"
+      ],
+      "approvals": [
+        "allow-writes",
+        "allow-archive"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "assignment-archived"
+      ]
+    },
+    {
+      "id": "create-resource",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Create resource",
+      "method": "POST",
+      "route": "/teacher/resources",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "sectionId",
+        "subjectId",
+        "baseUrl"
+      ],
+      "captures": [
+        "resourceId"
+      ],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "resource-created"
+      ]
+    },
+    {
+      "id": "read-resource",
+      "name": "S3 | READ | POSITIVE | Read resource",
+      "method": "GET",
+      "route": "/teacher/resources/{{resourceId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "resourceId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-resource"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "reject-non-https-resource-url",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject non-HTTPS resource URL",
+      "method": "PATCH",
+      "route": "/teacher/resources/{{resourceId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "teacherToken",
+        "resourceId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-resource",
+        "read-resource"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "edit-resource-description",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Edit resource description",
+      "method": "PATCH",
+      "route": "/teacher/resources/{{resourceId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "resourceId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-resource",
+        "reject-non-https-resource-url"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "resource-edited"
+      ]
+    },
+    {
+      "id": "list-resources",
+      "name": "S3 | READ | POSITIVE | List resources",
+      "method": "GET",
+      "route": "/teacher/resources?page=1&limit=25",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "edit-resource-description"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "archive-resource",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Archive resource",
+      "method": "DELETE",
+      "route": "/teacher/resources/{{resourceId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "resourceId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-resource",
+        "list-resources"
+      ],
+      "approvals": [
+        "allow-writes",
+        "allow-archive"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "resource-archived"
+      ]
+    },
+    {
+      "id": "create-a-pending-synthetic-leave-as-parent",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | Create a pending synthetic leave as parent",
+      "method": "POST",
+      "route": "/parent/children/{{studentId}}/leaves",
+      "actor": "parent",
+      "auth": "parentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "parentToken",
+        "leaveFrom",
+        "leaveTo",
+        "parentId",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [
+        "leaveId"
+      ],
+      "after": [
+        "sign-in-as-parent",
+        "sign-in-as-student"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "leave-pending"
+      ]
+    },
+    {
+      "id": "list-pending-class-teacher-leaves",
+      "name": "S3 | READ | POSITIVE | List pending class-teacher leaves",
+      "method": "GET",
+      "route": "/teacher/leaves",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "baseUrl",
+        "leaveId"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-a-pending-synthetic-leave-as-parent"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "unrelated-teacher-cannot-decide-the-leave",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Unrelated teacher cannot decide the leave",
+      "method": "PATCH",
+      "route": "/teacher/leaves/{{leaveId}}",
+      "actor": "teacher2",
+      "auth": "teacher2Token",
+      "classification": "negative",
+      "expectedStatus": 404,
+      "requiredVariables": [
+        "teacher2Token",
+        "leaveId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher2",
+        "create-a-pending-synthetic-leave-as-parent",
+        "list-pending-class-teacher-leaves"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "approve-pending-leave",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Approve pending leave",
+      "method": "PATCH",
+      "route": "/teacher/leaves/{{leaveId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "leaveId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-a-pending-synthetic-leave-as-parent",
+        "unrelated-teacher-cannot-decide-the-leave"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "leave-decided"
+      ]
+    },
+    {
+      "id": "approved-leave-disappears-from-pending-list",
+      "name": "S3 | READ | POSITIVE | Approved leave disappears from pending list",
+      "method": "GET",
+      "route": "/teacher/leaves",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "leaveId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-a-pending-synthetic-leave-as-parent",
+        "approve-pending-leave"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "reject-repeated-leave-decision",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject repeated leave decision",
+      "method": "PATCH",
+      "route": "/teacher/leaves/{{leaveId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 409,
+      "requiredVariables": [
+        "teacherToken",
+        "leaveId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "create-a-pending-synthetic-leave-as-parent",
+        "approved-leave-disappears-from-pending-list"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "leave-decided"
+      ]
+    },
+    {
+      "id": "open-student-conversation",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Open student conversation",
+      "method": "POST",
+      "route": "/chat/conversations",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [
+        "conversationId"
+      ],
+      "after": [
+        "sign-in-as-student",
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "conversation-student"
+      ]
+    },
+    {
+      "id": "open-parent-conversation",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Open parent conversation",
+      "method": "POST",
+      "route": "/chat/conversations",
+      "actor": "parent",
+      "auth": "parentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "parentToken",
+        "parentId",
+        "studentId",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [
+        "parentConversationId"
+      ],
+      "after": [
+        "sign-in-as-parent",
+        "sign-in-as-student",
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "conversation-parent"
+      ]
+    },
+    {
+      "id": "teacher-lists-both-conversations",
+      "name": "S3 | READ | POSITIVE | Teacher lists both conversations",
+      "method": "GET",
+      "route": "/chat/conversations",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "conversationId",
+        "parentConversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "open-student-conversation",
+        "open-parent-conversation"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "conversation-student",
+        "conversation-parent"
+      ]
+    },
+    {
+      "id": "nonmember-cannot-read-message-history",
+      "name": "S3 | READ | NEGATIVE | Nonmember cannot read message history",
+      "method": "GET",
+      "route": "/chat/conversations/{{conversationId}}/messages",
+      "actor": "teacher2",
+      "auth": "teacher2Token",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacher2Token",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher2",
+        "open-student-conversation",
+        "teacher-lists-both-conversations"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "send-student-message",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Send student message",
+      "method": "POST",
+      "route": "/chat/conversations/{{conversationId}}/messages",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "clientMsgId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [
+        "messageId"
+      ],
+      "after": [
+        "sign-in-as-student",
+        "open-student-conversation",
+        "teacher-lists-both-conversations",
+        "nonmember-cannot-read-message-history"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-single"
+      ]
+    },
+    {
+      "id": "replay-the-same-message-key-and-text",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Replay the same message key and text",
+      "method": "POST",
+      "route": "/chat/conversations/{{conversationId}}/messages",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "studentToken",
+        "studentId",
+        "clientMsgId",
+        "messageId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "send-student-message",
+        "open-student-conversation"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-single"
+      ]
+    },
+    {
+      "id": "reject-the-same-key-with-different-text",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject the same key with different text",
+      "method": "POST",
+      "route": "/chat/conversations/{{conversationId}}/messages",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "negative",
+      "expectedStatus": 409,
+      "requiredVariables": [
+        "studentToken",
+        "clientMsgId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "open-student-conversation",
+        "replay-the-same-message-key-and-text"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-single"
+      ]
+    },
+    {
+      "id": "send-teacher-reply",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Send teacher reply",
+      "method": "POST",
+      "route": "/chat/conversations/{{conversationId}}/messages",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "replyClientMsgId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [
+        "replyId"
+      ],
+      "after": [
+        "sign-in-as-teacher",
+        "open-student-conversation",
+        "reject-the-same-key-with-different-text"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-reply"
+      ]
+    },
+    {
+      "id": "read-paginated-history",
+      "name": "S3 | READ | POSITIVE | Read paginated history",
+      "method": "GET",
+      "route": "/chat/conversations/{{conversationId}}/messages?page=1&limit=25",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "messageId",
+        "replyId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "send-student-message",
+        "send-teacher-reply",
+        "open-student-conversation"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "mark-received-messages-read",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Mark received messages read",
+      "method": "PATCH",
+      "route": "/chat/conversations/{{conversationId}}/read",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "open-student-conversation",
+        "read-paginated-history"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-read"
+      ]
+    },
+    {
+      "id": "verify-only-the-received-message-changed",
+      "name": "S3 | READ | POSITIVE | Verify only the received message changed",
+      "method": "GET",
+      "route": "/chat/conversations/{{conversationId}}/messages?page=1&limit=25",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "messageId",
+        "replyId",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "send-student-message",
+        "send-teacher-reply",
+        "open-student-conversation",
+        "mark-received-messages-read"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-read"
+      ]
+    },
+    {
+      "id": "repeated-read-leaves-message-state-unchanged",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Repeated read leaves message state unchanged",
+      "method": "PATCH",
+      "route": "/chat/conversations/{{conversationId}}/read",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "conversationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "open-student-conversation",
+        "verify-only-the-received-message-changed"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "message-read"
+      ]
+    },
+    {
+      "id": "list-teacher-inbox-and-capture-unread-id",
+      "name": "S3 | READ | POSITIVE | List teacher inbox and capture unread ID",
+      "method": "GET",
+      "route": "/notifications?page=1&limit=25",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "baseUrl"
+      ],
+      "captures": [
+        "notificationId"
+      ],
+      "after": [
+        "sign-in-as-teacher",
+        "repeated-read-leaves-message-state-unchanged"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "inbox-unread"
+      ]
+    },
+    {
+      "id": "reject-recipient-override",
+      "name": "S3 | READ | NEGATIVE | Reject recipient override",
+      "method": "GET",
+      "route": "/notifications?page=1&limit=25&userId={{studentId}}",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "teacherToken",
+        "studentId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "sign-in-as-student"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": []
+    },
+    {
+      "id": "another-recipient-cannot-mark-the-notification",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Another recipient cannot mark the notification",
+      "method": "PATCH",
+      "route": "/notifications/{{notificationId}}/read",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "negative",
+      "expectedStatus": 404,
+      "requiredVariables": [
+        "studentToken",
+        "notificationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "list-teacher-inbox-and-capture-unread-id"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "inbox-unread"
+      ]
+    },
+    {
+      "id": "mark-owned-notification-read",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Mark owned notification read",
+      "method": "PATCH",
+      "route": "/notifications/{{notificationId}}/read",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "teacherToken",
+        "teacherId",
+        "notificationId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher",
+        "list-teacher-inbox-and-capture-unread-id",
+        "another-recipient-cannot-mark-the-notification"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "inbox-read"
+      ]
+    },
+    {
+      "id": "reject-teacher-announcement",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | Reject teacher announcement",
+      "method": "POST",
+      "route": "/admin/announcements",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacherToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "announcement-none"
+      ]
+    },
+    {
+      "id": "send-synthetic-announcement-to-teachers",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Send synthetic announcement to teachers",
+      "method": "POST",
+      "route": "/admin/announcements",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "adminToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "reject-teacher-announcement"
+      ],
+      "approvals": [
+        "allow-writes",
+        "allow-fanout"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "core",
+      "persistence": [
+        "announcement"
+      ]
+    },
+    {
+      "id": "reject-non-admin-ingestion",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | MOCK PROVIDER | Reject non-admin ingestion",
+      "method": "POST",
+      "route": "/admin/knowledge",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacherToken",
+        "policyTitle",
+        "policyText",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-empty"
+      ]
+    },
+    {
+      "id": "reject-missing-approved-true",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | MOCK PROVIDER | Reject missing approved true",
+      "method": "POST",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "adminToken",
+        "policyTitle",
+        "policyText",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "reject-non-admin-ingestion"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-empty"
+      ]
+    },
+    {
+      "id": "reject-invalid-category",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | MOCK PROVIDER | Reject invalid category",
+      "method": "POST",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "adminToken",
+        "policyTitle",
+        "policyText",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "reject-missing-approved-true"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-empty"
+      ]
+    },
+    {
+      "id": "reject-invalid-audience",
+      "name": "S3 | MANUAL WRITE | NEGATIVE | MOCK PROVIDER | Reject invalid audience",
+      "method": "POST",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "negative",
+      "expectedStatus": 400,
+      "requiredVariables": [
+        "adminToken",
+        "policyTitle",
+        "policyText",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "reject-invalid-category"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-empty"
+      ]
+    },
+    {
+      "id": "ingest-approved-anonymous-policy",
+      "name": "S3 | MANUAL WRITE | POSITIVE | MOCK PROVIDER | Ingest approved anonymous policy",
+      "method": "POST",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 201,
+      "requiredVariables": [
+        "adminToken",
+        "policyTitle",
+        "policyText",
+        "baseUrl"
+      ],
+      "captures": [
+        "knowledgeId"
+      ],
+      "after": [
+        "sign-in-as-admin",
+        "reject-invalid-audience"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        1,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-stored"
+      ]
+    },
+    {
+      "id": "list-metadata-without-chunks-or-vectors",
+      "name": "S3 | READ | POSITIVE | List metadata without chunks or vectors",
+      "method": "GET",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "adminToken",
+        "knowledgeId",
+        "adminId",
+        "policyTitle",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "ingest-approved-anonymous-policy"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-stored"
+      ]
+    },
+    {
+      "id": "reject-teacher-metadata-listing",
+      "name": "S3 | READ | NEGATIVE | Reject teacher metadata listing",
+      "method": "GET",
+      "route": "/admin/knowledge",
+      "actor": "teacher",
+      "auth": "teacherToken",
+      "classification": "negative",
+      "expectedStatus": 403,
+      "requiredVariables": [
+        "teacherToken",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-teacher"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": []
+    },
+    {
+      "id": "linked-workflow-queries-the-parent-policy",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | MOCK PROVIDER | Linked workflow queries the parent policy",
+      "method": "POST",
+      "route": "/ai/query",
+      "actor": "parent",
+      "auth": "parentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "parentToken",
+        "knowledgeId",
+        "policyQuestion",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-parent",
+        "ingest-approved-anonymous-policy",
+        "list-metadata-without-chunks-or-vectors"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        1,
+        1
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-stored"
+      ]
+    },
+    {
+      "id": "student-cannot-retrieve-parent-only-policy",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | MOCK PROVIDER | Student cannot retrieve parent-only policy",
+      "method": "POST",
+      "route": "/ai/query",
+      "actor": "student",
+      "auth": "studentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "studentToken",
+        "knowledgeId",
+        "policyQuestion",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-student",
+        "ingest-approved-anonymous-policy",
+        "linked-workflow-queries-the-parent-policy"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-stored"
+      ]
+    },
+    {
+      "id": "archive-the-synthetic-policy",
+      "name": "S3 | MANUAL WRITE | POSITIVE | Archive the synthetic policy",
+      "method": "DELETE",
+      "route": "/admin/knowledge/{{knowledgeId}}",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "adminToken",
+        "knowledgeId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "ingest-approved-anonymous-policy",
+        "student-cannot-retrieve-parent-only-policy"
+      ],
+      "approvals": [
+        "allow-writes",
+        "allow-archive"
+      ],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-archived"
+      ]
+    },
+    {
+      "id": "archived-policy-is-absent-from-metadata",
+      "name": "S3 | READ | POSITIVE | Archived policy is absent from metadata",
+      "method": "GET",
+      "route": "/admin/knowledge",
+      "actor": "admin",
+      "auth": "adminToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "adminToken",
+        "knowledgeId",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-admin",
+        "ingest-approved-anonymous-policy",
+        "archive-the-synthetic-policy"
+      ],
+      "approvals": [],
+      "provider": "none",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-archived"
+      ]
+    },
+    {
+      "id": "archived-policy-is-excluded-from-retrieval",
+      "name": "PREREQUISITE | MANUAL WRITE | POSITIVE | MOCK PROVIDER | Archived policy is excluded from retrieval",
+      "method": "POST",
+      "route": "/ai/query",
+      "actor": "parent",
+      "auth": "parentToken",
+      "classification": "positive",
+      "expectedStatus": 200,
+      "requiredVariables": [
+        "parentToken",
+        "knowledgeId",
+        "policyQuestion",
+        "baseUrl"
+      ],
+      "captures": [],
+      "after": [
+        "sign-in-as-parent",
+        "ingest-approved-anonymous-policy",
+        "archived-policy-is-absent-from-metadata"
+      ],
+      "approvals": [
+        "allow-writes",
+        "mock-ai"
+      ],
+      "provider": "mocked",
+      "providerCalls": [
+        0,
+        0
+      ],
+      "profile": "knowledge",
+      "persistence": [
+        "knowledge-archived"
+      ]
+    }
+  ]
+}
