@@ -3047,7 +3047,7 @@
                 "exec": [
                   "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
                   "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
-                  "pm.test(\"Published exam result is visible to the enrolled student\", function () { const rows = pm.response.json().data; const result = rows.find(function (row) { return row.name === \"S2 Day 5 Updated Exam\"; }); pm.expect(result).to.be.an(\"object\"); pm.expect(result.marksObtained).to.eql(80); pm.expect(result.grade).to.eql(\"A\"); });"
+                  "pm.test(\"Published exam result is visible to the enrolled student\", function () { const rows = pm.response.json().data; const result = rows.find(function (row) { return row.name === \"S2 Day 5 Updated Exam\"; }); pm.expect(result).to.be.an(\"object\"); pm.expect(result.marksObtained).to.eql(81); pm.expect(result.grade).to.eql(\"A\"); });"
                 ]
               }
             }

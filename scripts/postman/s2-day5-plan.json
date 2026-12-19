@@ -5,7 +5,7 @@
   "baseHead": "f332c60273a05dc3d5d778fcf306cbc6278aecce",
   "baseTree": "f8c7b334bdc55211037625b884a8c5d33025af9b",
   "source": "docs/postman/s2-day5.postman_collection.json",
-  "collectionSha256": "9ce0d9a64cca3864b746fc5db9c63ee58bab4753df0c62b4d2a309ecd6c7e227",
+  "collectionSha256": "c7fad3164a55f24dfef9c2a315ae594360ea746b30b76e8c3eb35baad9c3b1f4",
   "inventory": {
     "requests": 78,
     "positive": 63,
