@@ -93,6 +93,17 @@ function stubOrders(t, create) {
   return call
 }
 
+function stubPaymentFetch(t, fetch) {
+  const resource = { fetch }
+  const call = t.mock.method(resource, 'fetch')
+  t.mock.method(Razorpay.prototype, 'addResources', function () {
+    assert.equal(this.key_id, checkout.RAZORPAY_KEY_ID)
+    assert.equal(this.key_secret, checkout.RAZORPAY_KEY_SECRET)
+    this.payments = resource
+  })
+  return call
+}
+
 test('payment order registration matches the additive V5 contract', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
@@ -171,6 +182,8 @@ test('receipt registration preserves the five S4 additive operations and read-on
 })
 
 test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 }, async (t) => {
+  // Fail closed if a scenario ever reaches an SDK client without its own mock.
+  t.mock.method(Razorpay.prototype, 'addResources', () => assert.fail('Unmocked Razorpay SDK initialization'))
   const uri = await startReplica(t)
   assert.ok(uri, 'Payment tests require a disposable replica')
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d*\/schoolhub_test\?replicaSet=test$/)
@@ -750,10 +763,18 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
     assert.equal(provider.mock.calls.length, 7)
   })
 
-  await verificationScenario('verify: provider is disabled by default and a simulated failure is sanitized', async (st) => {
+  await verificationScenario('verify: default SDK adapter and injected provider failures are sanitized', async (st) => {
     const fixture = await verifiedFixture()
+    const sdk = stubPaymentFetch(st, async () => {
+      throw new Error('Synthetic private SDK diagnostic ' + checkout.RAZORPAY_KEY_SECRET)
+    })
     await unchangedVerification(async () => {
-      expectError(await submitVerify(fixture.body, { status: 500 }), 'INTERNAL', 'Payment verification unavailable')
+      const sdkResponse = await submitVerify(fixture.body, { status: 500 })
+      expectError(sdkResponse, 'INTERNAL', 'Payment verification unavailable')
+      assert.equal(sdkResponse.text.includes('Synthetic private SDK'), false)
+      assert.equal(sdkResponse.text.includes(checkout.RAZORPAY_KEY_SECRET), false)
+      assert.equal(sdk.mock.calls.length, 1)
+      assert.deepEqual(sdk.mock.calls[0].arguments, [fixture.providerId])
       const provider = st.mock.method(paymentVerificationProvider, 'fetchPayment', async () => {
         throw new Error('Synthetic private provider diagnostic')
       })
@@ -761,7 +782,62 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       expectError(response, 'INTERNAL', 'Payment verification unavailable')
       assert.equal(response.text.includes('Synthetic private'), false)
       assert.equal(provider.mock.calls.length, 1)
+      assert.equal(sdk.mock.calls.length, 1)
     })
+  })
+
+  await verificationScenario('verify: default SDK adapter fetches the signed provider payment and captures only once', async (st) => {
+    const fixture = await verifiedFixture()
+    const before = await notices()
+    const sdk = stubPaymentFetch(st, async () => proofFor(fixture))
+    expectVerification(await submitVerify(fixture.body), fixture.payment, 'paid')
+    const paid = await assertCaptured(fixture, before)
+    await unchangedVerification(async () =>
+      expectVerification(await submitVerify(fixture.body), fixture.payment, 'paid'))
+    assert.equal((await Payment.findById(paid.id)).paidAt.getTime(), paid.paidAt.getTime())
+    assert.deepEqual(sdk.mock.calls.map(({ arguments: args }) => args), [[fixture.providerId], [fixture.providerId]])
+  })
+
+  await verificationScenario('verify: default SDK adapter preserves pending payment with no writes', async (st) => {
+    const fixture = await verifiedFixture()
+    const sdk = stubPaymentFetch(st, async () => proofFor(fixture, { status: 'authorized', captured: false }))
+    await unchangedVerification(async () =>
+      expectVerification(await submitVerify(fixture.body), fixture.payment, 'pending'))
+    assert.equal(sdk.mock.calls.length, 1)
+    assert.deepEqual(sdk.mock.calls[0].arguments, [fixture.providerId])
+  })
+
+  await verificationScenario('verify: default SDK adapter rejects invalid provider proof without capture effects', async (st) => {
+    const fixture = await verifiedFixture()
+    let entity
+    const sdk = stubPaymentFetch(st, async () => entity)
+    await unchangedVerification(async () => {
+      for (entity of [null, proofFor(fixture, { id: paymentCode() }), proofFor(fixture, { order_id: 'order_other' }),
+        proofFor(fixture, { amount: 1 }), proofFor(fixture, { currency: 'USD' }),
+        proofFor(fixture, { status: 'authorized' })]) {
+        expectError(await submitVerify(fixture.body, { status: 400 }), 'INVALID', 'Capture mismatch')
+      }
+    })
+    assert.equal(sdk.mock.calls.length, 6)
+    for (const call of sdk.mock.calls) assert.deepEqual(call.arguments, [fixture.providerId])
+  })
+
+  await verificationScenario('verify: missing or live-mode credentials cannot initialize the default SDK adapter', async (st) => {
+    const fixture = await verifiedFixture()
+    const sdk = st.mock.method(Razorpay.prototype, 'addResources', () => assert.fail('Unexpected SDK initialization'))
+    await unchangedVerification(async () => {
+      for (const [key, value] of [
+        ['RAZORPAY_KEY_ID', ''], ['RAZORPAY_KEY_ID', 'rzp_live_synthetic'],
+        ['RAZORPAY_KEY_SECRET', ''], ['RAZORPAY_KEY_SECRET', '   '],
+      ]) {
+        Object.assign(process.env, checkout, { [key]: value })
+        expectError(await submitVerify(fixture.body, { status: 409 }), 'CONFLICT', 'Configure test checkout')
+        await assert.rejects(paymentVerificationProvider.fetchPayment(fixture.providerId), {
+          http: 409, message: 'Configure test checkout',
+        })
+      }
+    })
+    assert.equal(sdk.mock.calls.length, 0)
   })
 
   await verificationScenario('verify: same-payment concurrent verification converges on one capture', async (st) => {
@@ -976,6 +1052,32 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
     })
     assert.equal(lookup.mock.calls.length, 0)
     assert.equal(provider.mock.calls.length, 0)
+  })
+
+  await webhookScenario('webhook: valid signatures cannot bypass missing or live-mode checkout credentials', async (st) => {
+    const fixture = await verifiedFixture()
+    const raw = capturedPayload(fixture)
+    const eventId = eventCode()
+    const lookup = st.mock.method(Payment, 'findOne', () => assert.fail('Unexpected payment lookup'))
+    const provider = noWebhookLookup(st)
+    const sdk = st.mock.method(Razorpay.prototype, 'addResources', () => assert.fail('Unexpected SDK initialization'))
+    await unchangedVerification(async () => {
+      for (const [key, value] of [
+        ['RAZORPAY_KEY_ID', ''], ['RAZORPAY_KEY_ID', 'rzp_live_synthetic'],
+        ['RAZORPAY_KEY_SECRET', ''], ['RAZORPAY_KEY_SECRET', '   '],
+      ]) {
+        Object.assign(process.env, checkout, { [key]: value })
+        expectError(await submitWebhook(raw, { eventId, status: 409 }), 'CONFLICT', 'Configure test checkout')
+        expectError(await submitWebhook(JSON.stringify({ event: 'payment.failed' }), { status: 409 }),
+          'CONFLICT', 'Configure test checkout')
+      }
+      // The independent webhook signature check retains precedence over configuration.
+      expectError(await submitWebhook(raw, { eventId, signature: '0'.repeat(64), status: 400 }),
+        'INVALID', 'Invalid signature')
+    })
+    assert.equal(lookup.mock.calls.length, 0)
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(sdk.mock.calls.length, 0)
   })
 
   await webhookScenario('webhook: malformed signed JSON and invalid transport are rejected safely', async (st) => {

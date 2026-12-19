@@ -48,12 +48,13 @@ function checkoutConfig() {
   }
 }
 
-function requireCheckout({ keyId, keySecret, webhookSecret }) {
-  check(
-    keyId?.startsWith('rzp_test_') && keySecret?.trim() && webhookSecret?.trim(),
-    409,
-    'Configure test checkout',
-  )
+function requireTestCredentials({ keyId, keySecret }) {
+  check(keyId?.startsWith('rzp_test_') && keySecret?.trim(), 409, 'Configure test checkout')
+}
+
+function requireCheckout(config) {
+  requireTestCredentials(config)
+  check(config.webhookSecret?.trim(), 409, 'Configure test checkout')
 }
 
 function invoiceAmount(invoice) {
@@ -168,10 +169,16 @@ const paymentIdPattern = /^pay_[a-zA-Z0-9]+$/
 const providerStatuses = ['created', 'authorized', 'captured', 'refunded', 'failed']
 const conflictingPayment = 'Reconcile conflicting payment'
 
-// This increment deliberately supports injected provider fixtures only.
 export const paymentVerificationProvider = {
-  async fetchPayment() {
-    check(false, 500, 'Payment verification unavailable')
+  async fetchPayment(providerId) {
+    const config = checkoutConfig()
+    requireTestCredentials(config)
+    try {
+      const client = new Razorpay({ key_id: config.keyId, key_secret: config.keySecret })
+      return await client.payments.fetch(providerId)
+    } catch {
+      check(false, 500, 'Payment verification unavailable')
+    }
   },
 }
 
@@ -261,7 +268,7 @@ export async function verifyPayment(input) {
   checkStoredPayment(payment, invoice)
   invoiceAmount(invoice)
   const config = checkoutConfig()
-  check(config.keyId?.startsWith('rzp_test_') && config.keySecret?.trim(), 409, 'Configure test checkout')
+  requireTestCredentials(config)
   verifySignature(config.keySecret, payment.orderId, providerId, signature)
   if (payment.status === 'paid') check(payment.providerId === providerId, 409, conflictingPayment)
 
@@ -302,6 +309,9 @@ export async function handlePaymentWebhook(input) {
   const { body, signature, eventId } = input
   check(Buffer.isBuffer(body) && body.length > 0, 400, 'Invalid webhook body')
   verifyWebhookSignature(body, signature)
+  // Razorpay must deliver test-mode events using the configured test webhook secret.
+  // The local API key prefix alone cannot establish the incoming event's mode.
+  requireTestCredentials(checkoutConfig())
   check(isUtf8(body), 400, 'Invalid webhook body')
   let event
   try {
