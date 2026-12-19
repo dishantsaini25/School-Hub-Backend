@@ -402,6 +402,129 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await call('GET', path + '/' + published._id + '/submissions', f.teacher).expect(403)
   })
 
+  await scenario('Day 5 academic fixture sequence joins enrollment, grading and teacher scope', async (f) => {
+    await Enrollment.deleteMany({})
+    await Allocation.deleteMany({})
+
+    for (const [student, section, rollNo] of [
+      [f.student, f.section, 'A-01'],
+      [f.peer, f.section, 'A-02'],
+      [f.outsider, f.otherSection, 'B-01'],
+    ]) {
+      await call('POST', '/admin/enrollments', f.admin, {
+        studentId: student.user.id,
+        sessionId: f.session.id,
+        sectionId: section.id,
+        rollNo,
+      }).expect(201)
+    }
+
+    for (const [teacher, section, subject] of [
+      [f.teacher, f.section, f.subject],
+      [f.other, f.otherSection, f.otherSubject],
+    ]) {
+      await call('POST', '/admin/allocations', f.admin, {
+        teacherId: teacher.user.id,
+        sectionId: section.id,
+        subjectId: subject.id,
+      }).expect(201)
+    }
+
+    const rosterPath = '/teacher/classes/' + f.schoolClass.id + '/students'
+    const rosterQuery = { sectionId: f.section.id, subjectId: f.subject.id }
+    const roster = await call('GET', rosterPath, f.teacher, undefined, rosterQuery).expect(200)
+    assert.deepEqual(
+      roster.body.data.map((row) => row.studentId._id).sort(),
+      [f.student.user.id, f.peer.user.id].sort(),
+    )
+    await call('GET', rosterPath, f.other, undefined, rosterQuery).expect(403)
+
+    const examResponse = await call('POST', '/admin/exams', f.admin, {
+      sectionId: f.section.id,
+      subjectId: f.subject.id,
+      name: 'Day 5 Integration Exam',
+      date: f.day,
+      maxMarks: 100,
+    }).expect(201)
+    const examId = examResponse.body.data._id
+    await call('POST', '/teacher/marks/bulk', f.other, {
+      examId,
+      entries: [{ studentId: f.student.user.id, marksObtained: 80, isAbsent: false }],
+    }).expect(403)
+    const marks = await call('POST', '/teacher/marks/bulk', f.teacher, {
+      examId,
+      entries: [
+        { studentId: f.student.user.id, marksObtained: 80, isAbsent: false },
+        { studentId: f.peer.user.id, marksObtained: 90, isAbsent: false },
+      ],
+    }).expect(201)
+    assert.ok(marks.body.data.every((row) => row.examId === examId))
+    assert.ok(marks.body.data.every((row) => row.enteredBy === f.teacher.user.id))
+    await call('PATCH', '/admin/exams/' + examId + '/publish', f.admin).expect(200)
+    const results = await call('GET', '/student/results', f.student).expect(200)
+    const examResult = results.body.data.find((row) => row.name === 'Day 5 Integration Exam')
+    assert.equal(examResult.marksObtained, 80)
+    assert.equal(examResult.grade, 'A')
+
+    const assignmentResponse = await call('POST', '/teacher/assignments', f.teacher, {
+      ...work(f),
+      maxMarks: 100,
+      dueDate: shiftDate(f.day, 1),
+      status: 'published',
+    }).expect(201)
+    const assignmentId = assignmentResponse.body.data._id
+    const assignmentPath = '/teacher/assignments/' + assignmentId
+    await call('POST', '/teacher/assignments', f.other, {
+      ...work(f),
+      maxMarks: 100,
+      dueDate: shiftDate(f.day, 1),
+      status: 'published',
+    }).expect(403)
+
+    const submissionResponse = await call(
+      'POST',
+      '/student/assignments/' + assignmentId + '/submissions',
+      f.student,
+      { text: 'Day 5 integration answer' },
+    ).expect(201)
+    const submissionId = submissionResponse.body.data._id
+    const teacherSubmissions = await call(
+      'GET',
+      assignmentPath + '/submissions',
+      f.teacher,
+    ).expect(200)
+    assert.equal(teacherSubmissions.body.data.length, 1)
+    assert.equal(teacherSubmissions.body.data[0]._id, submissionId)
+    await call('GET', assignmentPath + '/submissions', f.other).expect(403)
+    await call(
+      'POST',
+      '/student/assignments/' + assignmentId + '/submissions',
+      f.outsider,
+      { text: 'Out-of-scope answer' },
+    ).expect(404)
+    await call('PATCH', '/teacher/submissions/' + submissionId, f.other, {
+      marks: 90,
+      feedback: 'Out-of-scope grading attempt',
+    }).expect(403)
+    const graded = await call('PATCH', '/teacher/submissions/' + submissionId, f.teacher, {
+      marks: 90,
+      feedback: 'Good work',
+    }).expect(200)
+    assert.equal(graded.body.data.marks, 90)
+    assert.equal(graded.body.data.feedback, 'Good work')
+
+    const studentAssignments = await call('GET', '/student/assignments', f.student).expect(200)
+    const gradedAssignment = studentAssignments.body.data.find((row) => row._id === assignmentId)
+    assert.equal(gradedAssignment.submission._id, submissionId)
+    assert.equal(gradedAssignment.submission.marks, 90)
+    assert.equal(gradedAssignment.submission.feedback, 'Good work')
+
+    const notifications = await call('GET', '/notifications', f.student).expect(200)
+    assert.ok(notifications.body.data.some((row) =>
+      String(row.userId) === f.student.user.id &&
+      row.text === 'Assignment graded: ' + assignmentResponse.body.data.title))
+  })
+
   await scenario('resource CRUD preserves scope and accepts optional HTTPS URLs', async (f) => {
     const path = '/teacher/resources'
     const body = work(f)
