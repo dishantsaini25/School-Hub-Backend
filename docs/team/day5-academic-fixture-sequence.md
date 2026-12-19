@@ -29,7 +29,7 @@ Attendance is a teacher-owned write and is separate from the admin's attendance 
 
 ### Timetable prerequisites
 
-Create a timetable only after the session, class, section, subject, and matching teacher allocation exist. The section and subject must share a class, and the specified teacher must be authorized for that exact section/subject pair. The service derives the timetable's session from the section; callers do not choose it.
+Create a timetable only after the session, class, section, subject, and matching teacher allocation exist. The section and subject must share a class, and the specified teacher must be authorized for that exact section/subject pair. Complete allocation changes before creating timetable entries: an active timetable entry prevents the allocation from being modified. The service derives the timetable's session from the section; callers do not choose it.
 
 Use a day in `1`–`6`, a period in `1`–`8`, and a non-empty room. Do not reuse a teacher or section slot already occupied in that session. Create one valid entry before checking the teacher timetable; list/read it back to verify persistence. A second conflicting slot is a negative case, not a retry candidate.
 

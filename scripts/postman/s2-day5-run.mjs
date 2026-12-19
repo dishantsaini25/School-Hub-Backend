@@ -551,7 +551,9 @@ async function runIsolated(collection, plan, args) {
       })
       activeDispatch = undefined
       need(summary.run.stats.requests.total === 1 && responseState.status === expectedStatus(item),
-        'Request did not receive its single expected HTTP response: ' + item.name)
+        item.name + ': expected HTTP ' + expectedStatus(item) + ', received ' +
+          (responseState.status ?? 'no response') + '; Newman requests=' +
+          summary.run.stats.requests.total)
       report.assertionsFailed += summary.run.stats.assertions.failed
       need(summary.run.stats.assertions.failed === 0 && summary.run.failures.length === 0,
         'Postman assertion failed; stop and do not retry writes')

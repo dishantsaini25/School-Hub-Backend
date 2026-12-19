@@ -641,7 +641,7 @@
             "url": "{{baseUrl}}/admin/allocations",
             "body": {
               "mode": "raw",
-              "raw": "{\"teacherId\":\"{{teacherId}}\",\"sectionId\":\"{{sectionId}}\",\"subjectId\":\"{{subjectId}}\"}",
+              "raw": "{\"teacherId\":\"{{classTeacherId}}\",\"sectionId\":\"{{sectionId}}\",\"subjectId\":\"{{subjectId}}\"}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -669,6 +669,67 @@
                   "pm.test(\"HTTP status is 201\", function () { pm.response.to.have.status(201); });",
                   "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
                   "pm.test(\"Capture synthetic record id\", function () { const payload = pm.response.json().data; const record = Array.isArray(payload) ? payload[0] : payload; pm.expect(record).to.have.property(\"_id\"); pm.collectionVariables.set(\"allocationId\", record._id); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /admin/allocations/:id",
+          "description": "Owner: S2 admin academics. Expected status 200. Reassign the newly created allocation before scheduling its first timetable entry; active timetable entries lock allocation changes. Preserve Section A / Mathematics and verify the reassignment.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/admin/allocations/{{allocationId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":\"{{teacherId}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-local\") { console.warn(\"Preparation-only request skipped.\"); pm.execution.skipRequest(); }",
+                  "const roleToken = pm.request.auth?.bearer?.[0]?.value;",
+                  "if (roleToken && !pm.variables.replaceIn(roleToken).trim()) { console.warn(\"Synthetic role token is missing; request skipped.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.test(\"Allocation reassignment is persisted\", function () { const body = pm.response.json().data; pm.expect(String(body.teacherId)).to.eql(pm.collectionVariables.get(\"teacherId\")); pm.expect(String(body.sectionId)).to.eql(pm.collectionVariables.get(\"sectionId\")); pm.expect(String(body.subjectId)).to.eql(pm.collectionVariables.get(\"subjectId\")); });"
                 ]
               }
             }
@@ -730,6 +791,66 @@
                   "pm.test(\"HTTP status is 201\", function () { pm.response.to.have.status(201); });",
                   "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
                   "pm.test(\"Capture synthetic record id\", function () { const payload = pm.response.json().data; const record = Array.isArray(payload) ? payload[0] : payload; pm.expect(record).to.have.property(\"_id\"); pm.collectionVariables.set(\"timetableId\", record._id); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "409 - Allocation edit blocked by timetable dependency",
+          "description": "Owner: S2 admin academics. Expected status 409. Attempt to change the Section A / Mathematics allocation after its timetable entry exists; verify the conflict response and that persistent records remain unchanged.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": "{{baseUrl}}/admin/allocations/{{allocationId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"teacherId\":\"{{classTeacherId}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-local\") { console.warn(\"Preparation-only request skipped.\"); pm.execution.skipRequest(); }",
+                  "const roleToken = pm.request.auth?.bearer?.[0]?.value;",
+                  "if (roleToken && !pm.variables.replaceIn(roleToken).trim()) { console.warn(\"Synthetic role token is missing; request skipped.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP status is 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Conflict envelope is false\", function () { pm.expect(pm.response.json().success).to.eql(false); });"
                 ]
               }
             }
@@ -1441,66 +1562,6 @@
             "body": {
               "mode": "raw",
               "raw": "{\"rollNo\":\"S2-01-UPDATED\"}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-local\") { console.warn(\"Preparation-only request skipped.\"); pm.execution.skipRequest(); }",
-                  "const roleToken = pm.request.auth?.bearer?.[0]?.value;",
-                  "if (roleToken && !pm.variables.replaceIn(roleToken).trim()) { console.warn(\"Synthetic role token is missing; request skipped.\"); pm.execution.skipRequest(); }"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"HTTP status is 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Success envelope is true\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "PATCH /admin/allocations/:id",
-          "description": "Owner: S2 admin academics. Expected status 200. API contract access: admin. Use only synthetic disposable fixture identifiers. Verify persisted state through the later read/workflow request; do not retry an uncertain write.",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "url": "{{baseUrl}}/admin/allocations/{{allocationId}}",
-            "body": {
-              "mode": "raw",
-              "raw": "{\"teacherId\":\"{{teacherId}}\"}",
               "options": {
                 "raw": {
                   "language": "json"
