@@ -30,6 +30,11 @@ import {
   listApplicationsSchema,
   reviewApplicationSchema,
   enrollApplicationSchema,
+  queryPolicySchema,
+  createPaymentOrderSchema,
+  verifyPaymentSchema,
+  handlePaymentWebhookSchema,
+  readPaymentReceiptSchema,
 } from '../validators/family.validator.js'
 
 // Submission and status queries have separate quotas within the shared application limit.
@@ -217,4 +222,42 @@ familyRouter.post(
   authorize('admin'),
   validateRequest(enrollApplicationSchema),
   familyController.enrollApplication,
+)
+
+familyRouter.post(
+  '/ai/query',
+  limiter(8),
+  authorize('any'),
+  validateRequest(queryPolicySchema),
+  familyController.queryPolicy,
+)
+
+familyRouter.post(
+  '/payments/orders',
+  limiter(20),
+  authorize('payer'),
+  validateRequest(createPaymentOrderSchema),
+  familyController.createPaymentOrder,
+)
+
+familyRouter.post(
+  '/payments/verify',
+  limiter(20),
+  authorize('payer'),
+  validateRequest(verifyPaymentSchema),
+  familyController.verifyPayment,
+)
+
+familyRouter.post(
+  '/payments/webhook',
+  authorize('signed'),
+  validateRequest(handlePaymentWebhookSchema, { raw: true }),
+  familyController.handlePaymentWebhook,
+)
+
+familyRouter.get(
+  '/payments/:id/receipt',
+  authorize('payer'),
+  validateRequest(readPaymentReceiptSchema),
+  familyController.readPaymentReceipt,
 )

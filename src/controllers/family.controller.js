@@ -1,6 +1,13 @@
 import * as parentService from '../services/parent.service.js'
 import * as billingService from '../services/billing.service.js'
 import * as admissionService from '../services/admission.service.js'
+import { queryPolicy as queryPolicyService } from '../services/policyQuery.service.js'
+import {
+  createPaymentOrder as createPaymentOrderService,
+  verifyPayment as verifyPaymentService,
+  handlePaymentWebhook as handlePaymentWebhookService,
+  readPaymentReceipt as readPaymentReceiptService,
+} from '../services/payment.service.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
 
@@ -149,4 +156,33 @@ export async function enrollApplication(req, res) {
   const outcome = await admissionService.enrollApplication(input)
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 201, outcome.data)
+}
+
+export async function queryPolicy(req, res) {
+  const input = requestContext(req, res)
+  return sendSuccess(res, 200, await queryPolicyService(input))
+}
+
+export async function createPaymentOrder(req, res) {
+  const input = requestContext(req, res, { applicant: true })
+  return sendSuccess(res, 201, await createPaymentOrderService(input))
+}
+
+export async function verifyPayment(req, res) {
+  const input = requestContext(req, res, { applicant: true })
+  return sendSuccess(res, 200, await verifyPaymentService(input))
+}
+
+export async function handlePaymentWebhook(req, res) {
+  const input = {
+    ...requestContext(req, res),
+    signature: req.get('X-Razorpay-Signature'),
+    eventId: req.get('X-Razorpay-Event-Id'),
+  }
+  return sendSuccess(res, 200, await handlePaymentWebhookService(input))
+}
+
+export async function readPaymentReceipt(req, res) {
+  const input = requestContext(req, res, { applicant: true })
+  return sendSuccess(res, 200, await readPaymentReceiptService(input))
 }
