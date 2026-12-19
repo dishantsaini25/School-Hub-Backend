@@ -16,9 +16,52 @@ function uploadImage({ buffer }) {
   })
 }
 
-async function confirmedMedia(file) {
+const transportCategories = new Map([
+  ['ETIMEDOUT', 'timeout'],
+  ['ESOCKETTIMEDOUT', 'timeout'],
+  ['ECONNRESET', 'connection-reset'],
+  ['ENOTFOUND', 'dns-failure'],
+  ['EAI_AGAIN', 'dns-failure'],
+])
+
+function uploadFailureDetails(error) {
+  const details = { stage: 'upload', category: 'unknown-failure' }
   try {
-    const { secure_url: url, public_id: publicId } = await uploadImage(file)
+    const status = error?.http_code
+    if (Number.isInteger(status) && status >= 100 && status <= 599) {
+      details.upstreamStatus = status
+    }
+    if (status === 401 || status === 403) details.category = 'authorization-rejection'
+    else if (error?.name === 'TimeoutError') details.category = 'timeout'
+    else {
+      details.category = transportCategories.get(error?.code)
+        ?? (details.upstreamStatus >= 400 ? 'provider-rejection' : 'unknown-failure')
+    }
+  } catch {
+    // A provider-supplied property accessor can throw. Keep only validated details.
+  }
+  return details
+}
+
+function logProviderFailure(details) {
+  try {
+    console.error('Media provider diagnostic', details)
+  } catch {
+    // Diagnostics must not replace the upload failure.
+  }
+}
+
+async function confirmedMedia(file) {
+  let result
+  try {
+    result = await uploadImage(file)
+  } catch (error) {
+    logProviderFailure(uploadFailureDetails(error))
+    throw new Error('Media provider upload failed')
+  }
+
+  try {
+    const { secure_url: url, public_id: publicId } = result
     if (typeof url !== 'string' || typeof publicId !== 'string' || !publicId.trim()) {
       throw new Error('Incomplete provider response')
     }
@@ -28,6 +71,7 @@ async function confirmedMedia(file) {
     }
     return { url, publicId }
   } catch {
+    logProviderFailure({ stage: 'response-validation', category: 'invalid-response' })
     throw new Error('Media provider upload failed')
   }
 }
