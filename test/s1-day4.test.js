@@ -154,7 +154,7 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     new Writable({
       write(chunk, encoding, done) {
         assert.deepEqual(chunk, png)
-        assert.deepEqual(options, { resource_type: 'image' })
+        assert.deepEqual(options, { resource_type: 'image', asset_folder: 'schoolhub' })
         callback(providerError, providerResult)
         done()
       },

@@ -7,10 +7,13 @@ import { runWrite } from './write.service.js'
 
 function uploadImage({ buffer }) {
   return new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream({ resource_type: 'image' }, (error, result) => {
-      if (error) reject(error)
-      else resolve(result)
-    })
+    const stream = cloudinary.uploader.upload_stream(
+      { resource_type: 'image', asset_folder: 'schoolhub' },
+      (error, result) => {
+        if (error) reject(error)
+        else resolve(result)
+      },
+    )
     stream.once('error', reject)
     stream.end(buffer)
   })
