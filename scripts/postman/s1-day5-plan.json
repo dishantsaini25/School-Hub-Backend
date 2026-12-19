@@ -1,0 +1,1913 @@
+{
+  "version": 1,
+  "source": "docs/postman/s1-day5.postman_collection.json",
+  "collectionSha256": "00a9776a410892c928c8f0ed3b1030645ea8071cc38f710c032e800e9ef28e4b",
+  "inventory": {
+    "catalog": 78,
+    "workflow": 14,
+    "negative": 6,
+    "cleanup": 4,
+    "providerDependent": 3,
+    "total": 105
+  },
+  "fixtures": {
+    "users": [
+      "synthetic admin",
+      "synthetic teacher"
+    ],
+    "media": [
+      "one synthetic Media with no remote asset"
+    ]
+  },
+  "network": {
+    "bind": "127.0.0.1",
+    "redirects": false,
+    "providerMode": false
+  },
+  "lifecycle": "Run workflow, negatives and cleanup before catalog authentication. During the teacher stage, use the real teacher bearer for supplemental identity, audit, and dashboard checks and restore catalog variables afterward. Create catalog entities through API calls, archive links before members, publish before public checks, check linked visibility before and after fixture Media archival, and archive CMS before ending the catalog session. On uncertainty stop subsequent operations and preserve sanitized stage evidence until teardown. Unresolved dependency IDs block their consumers.",
+  "assertions": {
+    "session": "Check the exact session targeted by the returned/used bearer, active state, rotation or revocation, school cookie scope and exactly one matching audit.",
+    "write-and-audit": "Check the committed record fields, archive flags and audit action, target and actor where applicable.",
+    "no-mutation": "Compare before/after document snapshots of affected collections, including Audit.",
+    "projection": "Run the approved response assertions and independently check scoped IDs, pagination, public shapes and dashboard counts."
+  },
+  "supplemental": "Variants are reported separately. Separately expected errors use the same collection pre-request guards and harness error assertions in place of the incompatible positive status test. Positive variants run the collection response test.",
+  "cleanup": "Soft-archive only captured fixtures; leave enquiries for disposable database teardown. Close server, mongoose connections and mongod in finally.",
+  "steps": [
+    {
+      "id": "08.01",
+      "request": "01 Health check",
+      "method": "GET",
+      "path": "/health",
+      "actor": "public",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection"
+    },
+    {
+      "id": "08.02",
+      "request": "02 Admin login and start run",
+      "method": "POST",
+      "path": "/auth/login",
+      "actor": "admin login",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "session",
+      "requires": [
+        "08.01"
+      ]
+    },
+    {
+      "id": "08.03",
+      "request": "03 Current admin identity",
+      "method": "GET",
+      "path": "/auth/me",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.02"
+      ]
+    },
+    {
+      "id": "08.04",
+      "request": "04 Refresh admin session once",
+      "method": "POST",
+      "path": "/auth/refresh",
+      "actor": "public",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "session",
+      "requires": [
+        "08.03"
+      ]
+    },
+    {
+      "id": "08.05",
+      "request": "05 Verify identity with refreshed bearer",
+      "method": "GET",
+      "path": "/auth/me",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.04"
+      ]
+    },
+    {
+      "id": "08.06",
+      "request": "06 Read admin user page",
+      "method": "GET",
+      "path": "/admin/users",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.05"
+      ]
+    },
+    {
+      "id": "08.07",
+      "request": "07 Read dashboard",
+      "method": "GET",
+      "path": "/admin/dashboard",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.06"
+      ]
+    },
+    {
+      "id": "08.08",
+      "request": "08 Read audit page",
+      "method": "GET",
+      "path": "/admin/audit-logs",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.07"
+      ]
+    },
+    {
+      "id": "08.09",
+      "request": "09 Create a draft page",
+      "method": "POST",
+      "path": "/admin/cms/pages",
+      "actor": "admin",
+      "status": 201,
+      "mode": "workflow",
+      "verify": "write-and-audit",
+      "requires": [
+        "08.08"
+      ],
+      "model": "CMS_pages"
+    },
+    {
+      "id": "08.10",
+      "request": "10 Draft page is absent publicly",
+      "method": "GET",
+      "path": "/public/pages/:slug",
+      "actor": "public",
+      "status": 404,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "08.09"
+      ]
+    },
+    {
+      "id": "08.11",
+      "request": "11 Publish the captured page",
+      "method": "PATCH",
+      "path": "/admin/cms/pages/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "write-and-audit",
+      "requires": [
+        "08.10"
+      ],
+      "model": "CMS_pages"
+    },
+    {
+      "id": "08.12",
+      "request": "12 Verify the published page",
+      "method": "GET",
+      "path": "/public/pages/:slug",
+      "actor": "public",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.11"
+      ]
+    },
+    {
+      "id": "08.13",
+      "request": "13 Submit one synthetic enquiry",
+      "method": "POST",
+      "path": "/public/enquiries",
+      "actor": "public",
+      "status": 201,
+      "mode": "workflow",
+      "verify": "write-and-audit",
+      "requires": [
+        "08.12"
+      ],
+      "model": "Enquiry"
+    },
+    {
+      "id": "08.14",
+      "request": "14 Verify the enquiry ticket in admin listing",
+      "method": "GET",
+      "path": "/admin/enquiries",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "projection",
+      "requires": [
+        "08.13"
+      ]
+    },
+    {
+      "id": "09.01",
+      "request": "01 Invalid enquiry email is rejected",
+      "method": "POST",
+      "path": "/public/enquiries",
+      "actor": "public",
+      "status": 400,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "08.14"
+      ]
+    },
+    {
+      "id": "09.02",
+      "request": "02 Sign in as synthetic teacher",
+      "method": "POST",
+      "path": "/auth/login",
+      "actor": "teacher login",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "session",
+      "requires": [
+        "09.01"
+      ]
+    },
+    {
+      "id": "V.teacher-me",
+      "request": "Current identity with the separate teacher bearer",
+      "source": "01.05",
+      "mode": "catalog",
+      "actor": "teacher",
+      "status": 200,
+      "verify": "projection",
+      "runCollectionTest": true,
+      "requires": [
+        "09.02"
+      ],
+      "inputs": {
+        "catalogAccessToken": "@teacherBearer"
+      },
+      "reason": "Use the real teacher bearer captured by the approved workflow login."
+    },
+    {
+      "id": "V.teacher-audit",
+      "request": "Teacher denied audit listing",
+      "source": "07.01",
+      "mode": "catalog",
+      "actor": "teacher",
+      "status": 403,
+      "verify": "no-mutation",
+      "requires": [
+        "09.02"
+      ],
+      "inputs": {
+        "catalogAccessToken": "@teacherBearer"
+      },
+      "reason": "Verify audit authorization against the actual route with the captured teacher bearer."
+    },
+    {
+      "id": "V.teacher-dashboard",
+      "request": "Teacher denied admin dashboard",
+      "source": "07.02",
+      "mode": "catalog",
+      "actor": "teacher",
+      "status": 403,
+      "verify": "no-mutation",
+      "requires": [
+        "09.02"
+      ],
+      "inputs": {
+        "catalogAccessToken": "@teacherBearer"
+      },
+      "reason": "Verify dashboard authorization with the actual captured teacher bearer."
+    },
+    {
+      "id": "09.03",
+      "request": "03 Teacher denied admin user listing",
+      "method": "GET",
+      "path": "/admin/users",
+      "actor": "teacher",
+      "status": 403,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "09.02"
+      ]
+    },
+    {
+      "id": "09.04",
+      "request": "04 Missing bearer is rejected",
+      "method": "GET",
+      "path": "/auth/me",
+      "actor": "public",
+      "status": 401,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "09.03"
+      ]
+    },
+    {
+      "id": "09.05",
+      "request": "05 Invalid bearer is rejected",
+      "method": "GET",
+      "path": "/auth/me",
+      "actor": "public",
+      "status": 401,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "09.04"
+      ]
+    },
+    {
+      "id": "09.06",
+      "request": "06 Media validation only - no multipart body",
+      "method": "POST",
+      "path": "/admin/media",
+      "actor": "admin",
+      "status": 400,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "09.05"
+      ]
+    },
+    {
+      "id": "10.01",
+      "request": "01 Archive the current-run page",
+      "method": "DELETE",
+      "path": "/admin/cms/pages/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "write-and-audit",
+      "requires": [
+        "09.06"
+      ],
+      "model": "CMS_pages"
+    },
+    {
+      "id": "10.02",
+      "request": "02 Confirm the archived page is absent publicly",
+      "method": "GET",
+      "path": "/public/pages/:slug",
+      "actor": "public",
+      "status": 404,
+      "mode": "workflow",
+      "verify": "no-mutation",
+      "requires": [
+        "10.01"
+      ]
+    },
+    {
+      "id": "10.03",
+      "request": "03 Log out teacher",
+      "method": "POST",
+      "path": "/auth/logout",
+      "actor": "teacher",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "session",
+      "requires": [
+        "10.02"
+      ]
+    },
+    {
+      "id": "10.04",
+      "request": "04 Log out administrator",
+      "method": "POST",
+      "path": "/auth/logout",
+      "actor": "admin",
+      "status": 200,
+      "mode": "workflow",
+      "verify": "session",
+      "requires": [
+        "10.03"
+      ]
+    },
+    {
+      "id": "01.01",
+      "request": "GET /health",
+      "method": "GET",
+      "path": "/health",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "10.04"
+      ]
+    },
+    {
+      "id": "V.credentials",
+      "request": "Invalid credentials",
+      "source": "01.02",
+      "mode": "catalog",
+      "actor": "admin login",
+      "status": 401,
+      "verify": "no-mutation",
+      "inputs": {
+        "adminPassword": "rejected synthetic password"
+      },
+      "reason": "Approved catalog login guard and request with an intentionally invalid credential and supplemental error-envelope assertions."
+    },
+    {
+      "id": "01.02",
+      "request": "POST /auth/login",
+      "method": "POST",
+      "path": "/auth/login",
+      "actor": "admin login",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "session",
+      "requires": [
+        "10.04"
+      ]
+    },
+    {
+      "id": "01.03",
+      "request": "POST /auth/refresh",
+      "method": "POST",
+      "path": "/auth/refresh",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "session",
+      "requires": [
+        "01.02"
+      ]
+    },
+    {
+      "id": "01.05",
+      "request": "GET /auth/me",
+      "method": "GET",
+      "path": "/auth/me",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "01.03"
+      ]
+    },
+    {
+      "id": "02.03",
+      "request": "POST /admin/users",
+      "method": "POST",
+      "path": "/admin/users",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "User",
+      "capture": "users",
+      "inputs": {
+        "body": {
+          "email": "s1-catalog-users@example.test",
+          "role": "teacher"
+        }
+      }
+    },
+    {
+      "id": "V.duplicate-user",
+      "request": "Duplicate identity email rejected",
+      "source": "02.03",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 409,
+      "verify": "no-mutation",
+      "requires": [
+        "02.03"
+      ],
+      "inputs": {
+        "body": {
+          "email": "s1-catalog-users@example.test",
+          "role": "teacher"
+        }
+      },
+      "reason": "Exact duplicate email through the API."
+    },
+    {
+      "id": "V.invalid-user",
+      "request": "Malformed identity email rejected",
+      "source": "02.03",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 400,
+      "verify": "no-mutation",
+      "requires": [
+        "02.03"
+      ],
+      "inputs": {
+        "body": {
+          "email": "invalid-email"
+        }
+      },
+      "reason": "Malformed email through the actual validator."
+    },
+    {
+      "id": "02.01",
+      "request": "GET /admin/users",
+      "method": "GET",
+      "path": "/admin/users",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.03"
+      ]
+    },
+    {
+      "id": "02.02",
+      "request": "GET /admin/users/:id",
+      "method": "GET",
+      "path": "/admin/users/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.03"
+      ],
+      "inputs": {
+        "catalogId": "@users"
+      },
+      "assertId": "users"
+    },
+    {
+      "id": "02.04",
+      "request": "PATCH /admin/users/:id",
+      "method": "PATCH",
+      "path": "/admin/users/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.03"
+      ],
+      "inputs": {
+        "catalogId": "@users",
+        "body": {
+          "name": "Updated synthetic users"
+        }
+      },
+      "model": "User"
+    },
+    {
+      "id": "02.08",
+      "request": "POST /admin/students",
+      "method": "POST",
+      "path": "/admin/students",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "User",
+      "capture": "students",
+      "inputs": {
+        "body": {
+          "email": "s1-catalog-students@example.test"
+        }
+      }
+    },
+    {
+      "id": "02.06",
+      "request": "GET /admin/students",
+      "method": "GET",
+      "path": "/admin/students",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.08"
+      ]
+    },
+    {
+      "id": "02.07",
+      "request": "GET /admin/students/:id",
+      "method": "GET",
+      "path": "/admin/students/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.08"
+      ],
+      "inputs": {
+        "catalogId": "@students"
+      },
+      "assertId": "students"
+    },
+    {
+      "id": "02.09",
+      "request": "PATCH /admin/students/:id",
+      "method": "PATCH",
+      "path": "/admin/students/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.08"
+      ],
+      "inputs": {
+        "catalogId": "@students",
+        "body": {
+          "name": "Updated synthetic students"
+        }
+      },
+      "model": "User"
+    },
+    {
+      "id": "02.13",
+      "request": "POST /admin/teachers",
+      "method": "POST",
+      "path": "/admin/teachers",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "User",
+      "capture": "teachers",
+      "inputs": {
+        "body": {
+          "email": "s1-catalog-teachers@example.test"
+        }
+      }
+    },
+    {
+      "id": "02.11",
+      "request": "GET /admin/teachers",
+      "method": "GET",
+      "path": "/admin/teachers",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.13"
+      ]
+    },
+    {
+      "id": "02.12",
+      "request": "GET /admin/teachers/:id",
+      "method": "GET",
+      "path": "/admin/teachers/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.13"
+      ],
+      "inputs": {
+        "catalogId": "@teachers"
+      },
+      "assertId": "teachers"
+    },
+    {
+      "id": "02.14",
+      "request": "PATCH /admin/teachers/:id",
+      "method": "PATCH",
+      "path": "/admin/teachers/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.13"
+      ],
+      "inputs": {
+        "catalogId": "@teachers",
+        "body": {
+          "name": "Updated synthetic teachers"
+        }
+      },
+      "model": "User"
+    },
+    {
+      "id": "02.18",
+      "request": "POST /admin/parents",
+      "method": "POST",
+      "path": "/admin/parents",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "User",
+      "capture": "parents",
+      "inputs": {
+        "body": {
+          "email": "s1-catalog-parents@example.test"
+        }
+      }
+    },
+    {
+      "id": "02.16",
+      "request": "GET /admin/parents",
+      "method": "GET",
+      "path": "/admin/parents",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.18"
+      ]
+    },
+    {
+      "id": "02.17",
+      "request": "GET /admin/parents/:id",
+      "method": "GET",
+      "path": "/admin/parents/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.18"
+      ],
+      "inputs": {
+        "catalogId": "@parents"
+      },
+      "assertId": "parents"
+    },
+    {
+      "id": "02.19",
+      "request": "PATCH /admin/parents/:id",
+      "method": "PATCH",
+      "path": "/admin/parents/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.18"
+      ],
+      "inputs": {
+        "catalogId": "@parents",
+        "body": {
+          "name": "Updated synthetic parents"
+        }
+      },
+      "model": "User"
+    },
+    {
+      "id": "02.21",
+      "request": "POST /admin/parent-links",
+      "method": "POST",
+      "path": "/admin/parent-links",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.18",
+        "02.08"
+      ],
+      "model": "ParentLink",
+      "capture": "link",
+      "inputs": {
+        "catalogParentId": "@parents",
+        "catalogStudentId": "@students"
+      }
+    },
+    {
+      "id": "02.22",
+      "request": "GET /admin/parent-links",
+      "method": "GET",
+      "path": "/admin/parent-links",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "02.21"
+      ]
+    },
+    {
+      "id": "V.linked-archive",
+      "request": "Active parent link blocks student archive",
+      "source": "02.10",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 409,
+      "verify": "no-mutation",
+      "requires": [
+        "02.21"
+      ],
+      "inputs": {
+        "catalogId": "@students"
+      },
+      "reason": "Archive must fail while an active ParentLink references the student."
+    },
+    {
+      "id": "02.23",
+      "request": "DELETE /admin/parent-links/:id",
+      "method": "DELETE",
+      "path": "/admin/parent-links/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.21"
+      ],
+      "model": "ParentLink",
+      "inputs": {
+        "catalogId": "@link"
+      }
+    },
+    {
+      "id": "02.05",
+      "request": "DELETE /admin/users/:id",
+      "method": "DELETE",
+      "path": "/admin/users/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.03"
+      ],
+      "model": "User",
+      "inputs": {
+        "catalogId": "@users"
+      }
+    },
+    {
+      "id": "02.10",
+      "request": "DELETE /admin/students/:id",
+      "method": "DELETE",
+      "path": "/admin/students/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.08",
+        "02.23"
+      ],
+      "model": "User",
+      "inputs": {
+        "catalogId": "@students"
+      }
+    },
+    {
+      "id": "V.archived-student",
+      "request": "Archived student is absent from role-scoped detail",
+      "source": "02.07",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 404,
+      "verify": "no-mutation",
+      "requires": [
+        "02.10"
+      ],
+      "inputs": {
+        "catalogId": "@students"
+      },
+      "reason": "Read route must exclude the archived record."
+    },
+    {
+      "id": "02.15",
+      "request": "DELETE /admin/teachers/:id",
+      "method": "DELETE",
+      "path": "/admin/teachers/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.13"
+      ],
+      "model": "User",
+      "inputs": {
+        "catalogId": "@teachers"
+      }
+    },
+    {
+      "id": "02.20",
+      "request": "DELETE /admin/parents/:id",
+      "method": "DELETE",
+      "path": "/admin/parents/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "02.18",
+        "02.23"
+      ],
+      "model": "User",
+      "inputs": {
+        "catalogId": "@parents"
+      }
+    },
+    {
+      "id": "03.03",
+      "request": "POST /admin/cms/pages",
+      "method": "POST",
+      "path": "/admin/cms/pages",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_pages",
+      "capture": "pages",
+      "inputs": {}
+    },
+    {
+      "id": "03.01",
+      "request": "GET /admin/cms/pages",
+      "method": "GET",
+      "path": "/admin/cms/pages",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.03"
+      ]
+    },
+    {
+      "id": "03.02",
+      "request": "GET /admin/cms/pages/:id",
+      "method": "GET",
+      "path": "/admin/cms/pages/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.03"
+      ],
+      "inputs": {
+        "catalogId": "@pages"
+      },
+      "assertId": "pages"
+    },
+    {
+      "id": "03.04",
+      "request": "PATCH /admin/cms/pages/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/pages/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.03"
+      ],
+      "model": "CMS_pages",
+      "inputs": {
+        "catalogId": "@pages",
+        "body": {
+          "title": "Published synthetic pages",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.08",
+      "request": "POST /admin/cms/heroes",
+      "method": "POST",
+      "path": "/admin/cms/heroes",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_heroes",
+      "capture": "heroes",
+      "inputs": {
+        "catalogImageId": "@fixtureMedia"
+      }
+    },
+    {
+      "id": "03.06",
+      "request": "GET /admin/cms/heroes",
+      "method": "GET",
+      "path": "/admin/cms/heroes",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.08"
+      ]
+    },
+    {
+      "id": "03.07",
+      "request": "GET /admin/cms/heroes/:id",
+      "method": "GET",
+      "path": "/admin/cms/heroes/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.08"
+      ],
+      "inputs": {
+        "catalogId": "@heroes"
+      },
+      "assertId": "heroes"
+    },
+    {
+      "id": "03.09",
+      "request": "PATCH /admin/cms/heroes/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/heroes/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.08"
+      ],
+      "model": "CMS_heroes",
+      "inputs": {
+        "catalogId": "@heroes",
+        "body": {
+          "title": "Published synthetic heroes",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.13",
+      "request": "POST /admin/cms/gallery",
+      "method": "POST",
+      "path": "/admin/cms/gallery",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_gallery",
+      "capture": "gallery",
+      "inputs": {
+        "catalogImageId": "@fixtureMedia"
+      }
+    },
+    {
+      "id": "03.11",
+      "request": "GET /admin/cms/gallery",
+      "method": "GET",
+      "path": "/admin/cms/gallery",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.13"
+      ]
+    },
+    {
+      "id": "03.12",
+      "request": "GET /admin/cms/gallery/:id",
+      "method": "GET",
+      "path": "/admin/cms/gallery/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.13"
+      ],
+      "inputs": {
+        "catalogId": "@gallery"
+      },
+      "assertId": "gallery"
+    },
+    {
+      "id": "03.14",
+      "request": "PATCH /admin/cms/gallery/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/gallery/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.13"
+      ],
+      "model": "CMS_gallery",
+      "inputs": {
+        "catalogId": "@gallery",
+        "body": {
+          "title": "Published synthetic gallery",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.18",
+      "request": "POST /admin/cms/notices",
+      "method": "POST",
+      "path": "/admin/cms/notices",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_notices",
+      "capture": "notices",
+      "inputs": {}
+    },
+    {
+      "id": "03.16",
+      "request": "GET /admin/cms/notices",
+      "method": "GET",
+      "path": "/admin/cms/notices",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.18"
+      ]
+    },
+    {
+      "id": "03.17",
+      "request": "GET /admin/cms/notices/:id",
+      "method": "GET",
+      "path": "/admin/cms/notices/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.18"
+      ],
+      "inputs": {
+        "catalogId": "@notices"
+      },
+      "assertId": "notices"
+    },
+    {
+      "id": "03.19",
+      "request": "PATCH /admin/cms/notices/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/notices/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.18"
+      ],
+      "model": "CMS_notices",
+      "inputs": {
+        "catalogId": "@notices",
+        "body": {
+          "title": "Published synthetic notices",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.23",
+      "request": "POST /admin/cms/events",
+      "method": "POST",
+      "path": "/admin/cms/events",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_events",
+      "capture": "events",
+      "inputs": {}
+    },
+    {
+      "id": "03.21",
+      "request": "GET /admin/cms/events",
+      "method": "GET",
+      "path": "/admin/cms/events",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.23"
+      ]
+    },
+    {
+      "id": "03.22",
+      "request": "GET /admin/cms/events/:id",
+      "method": "GET",
+      "path": "/admin/cms/events/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.23"
+      ],
+      "inputs": {
+        "catalogId": "@events"
+      },
+      "assertId": "events"
+    },
+    {
+      "id": "03.24",
+      "request": "PATCH /admin/cms/events/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/events/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.23"
+      ],
+      "model": "CMS_events",
+      "inputs": {
+        "catalogId": "@events",
+        "body": {
+          "title": "Published synthetic events",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.28",
+      "request": "POST /admin/cms/faqs",
+      "method": "POST",
+      "path": "/admin/cms/faqs",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_faqs",
+      "capture": "faqs",
+      "inputs": {}
+    },
+    {
+      "id": "03.26",
+      "request": "GET /admin/cms/faqs",
+      "method": "GET",
+      "path": "/admin/cms/faqs",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.28"
+      ]
+    },
+    {
+      "id": "03.27",
+      "request": "GET /admin/cms/faqs/:id",
+      "method": "GET",
+      "path": "/admin/cms/faqs/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.28"
+      ],
+      "inputs": {
+        "catalogId": "@faqs"
+      },
+      "assertId": "faqs"
+    },
+    {
+      "id": "03.29",
+      "request": "PATCH /admin/cms/faqs/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/faqs/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.28"
+      ],
+      "model": "CMS_faqs",
+      "inputs": {
+        "catalogId": "@faqs",
+        "body": {
+          "title": "Published synthetic faqs",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "03.33",
+      "request": "POST /admin/cms/settings",
+      "method": "POST",
+      "path": "/admin/cms/settings",
+      "actor": "admin",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "CMS_settings",
+      "capture": "settings",
+      "inputs": {}
+    },
+    {
+      "id": "03.31",
+      "request": "GET /admin/cms/settings",
+      "method": "GET",
+      "path": "/admin/cms/settings",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.33"
+      ]
+    },
+    {
+      "id": "03.32",
+      "request": "GET /admin/cms/settings/:id",
+      "method": "GET",
+      "path": "/admin/cms/settings/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.33"
+      ],
+      "inputs": {
+        "catalogId": "@settings"
+      },
+      "assertId": "settings"
+    },
+    {
+      "id": "03.34",
+      "request": "PATCH /admin/cms/settings/:id",
+      "method": "PATCH",
+      "path": "/admin/cms/settings/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.33"
+      ],
+      "model": "CMS_settings",
+      "inputs": {
+        "catalogId": "@settings",
+        "body": {
+          "title": "Published synthetic settings",
+          "status": "published"
+        }
+      }
+    },
+    {
+      "id": "04.01",
+      "request": "GET /public/gallery",
+      "method": "GET",
+      "path": "/public/gallery",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.14"
+      ],
+      "present": {
+        "list": "gallery"
+      }
+    },
+    {
+      "id": "04.02",
+      "request": "GET /public/notices",
+      "method": "GET",
+      "path": "/public/notices",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.19"
+      ],
+      "present": {
+        "list": "notices"
+      }
+    },
+    {
+      "id": "04.03",
+      "request": "GET /public/events",
+      "method": "GET",
+      "path": "/public/events",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.24"
+      ],
+      "present": {
+        "list": "events"
+      }
+    },
+    {
+      "id": "04.04",
+      "request": "GET /public/faqs",
+      "method": "GET",
+      "path": "/public/faqs",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.29"
+      ],
+      "present": {
+        "list": "faqs"
+      }
+    },
+    {
+      "id": "04.05",
+      "request": "GET /public/settings",
+      "method": "GET",
+      "path": "/public/settings",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.34"
+      ],
+      "present": {
+        "list": "settings"
+      }
+    },
+    {
+      "id": "04.06",
+      "request": "GET /public/home",
+      "method": "GET",
+      "path": "/public/home",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.09",
+        "03.19",
+        "03.24"
+      ],
+      "present": {
+        "heroes": "heroes",
+        "notices": "notices",
+        "events": "events"
+      }
+    },
+    {
+      "id": "04.07",
+      "request": "GET /public/pages/:slug",
+      "method": "GET",
+      "path": "/public/pages/:slug",
+      "actor": "public",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "03.04"
+      ],
+      "assertId": "pages"
+    },
+    {
+      "id": "05.01",
+      "request": "Manual real upload - POST /admin/media",
+      "method": "POST",
+      "path": "/admin/media",
+      "actor": "admin",
+      "status": 201,
+      "mode": "never",
+      "verify": "write-and-audit",
+      "skip": "Real Cloudinary upload is prohibited. No provider mode or one-shot confirmation is enabled."
+    },
+    {
+      "id": "05.02",
+      "request": "GET /admin/media",
+      "method": "GET",
+      "path": "/admin/media",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "01.03"
+      ],
+      "present": {
+        "list": "fixtureMedia"
+      }
+    },
+    {
+      "id": "05.03",
+      "request": "DELETE /admin/media/:id",
+      "method": "DELETE",
+      "path": "/admin/media/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "05.02",
+        "03.14",
+        "03.09"
+      ],
+      "inputs": {
+        "catalogId": "@fixtureMedia"
+      },
+      "model": "Media"
+    },
+    {
+      "id": "V.archived-media",
+      "request": "Archived Media is absent from the active list",
+      "source": "05.02",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 200,
+      "verify": "projection",
+      "runCollectionTest": true,
+      "requires": [
+        "05.03"
+      ],
+      "absent": {
+        "list": "fixtureMedia"
+      },
+      "reason": "Fixture-backed archive through the real API."
+    },
+    {
+      "id": "V.archived-image",
+      "request": "Archived Media hides the published gallery item",
+      "source": "04.01",
+      "mode": "catalog",
+      "actor": "public",
+      "status": 200,
+      "verify": "projection",
+      "runCollectionTest": true,
+      "requires": [
+        "05.03"
+      ],
+      "absent": {
+        "list": "gallery"
+      },
+      "reason": "Read current projection after Media soft archive."
+    },
+    {
+      "id": "V.archived-hero-image",
+      "request": "Archived Media hides the published hero",
+      "source": "04.06",
+      "mode": "catalog",
+      "actor": "public",
+      "status": 200,
+      "verify": "projection",
+      "runCollectionTest": true,
+      "requires": [
+        "05.03"
+      ],
+      "absent": {
+        "heroes": "heroes"
+      },
+      "reason": "Read current homepage after Media soft archive."
+    },
+    {
+      "id": "03.05",
+      "request": "DELETE /admin/cms/pages/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/pages/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.04",
+        "05.03"
+      ],
+      "model": "CMS_pages",
+      "inputs": {
+        "catalogId": "@pages"
+      }
+    },
+    {
+      "id": "V.archived-page",
+      "request": "Archived catalog page is absent publicly",
+      "source": "04.07",
+      "mode": "catalog",
+      "actor": "public",
+      "status": 404,
+      "verify": "no-mutation",
+      "requires": [
+        "03.05"
+      ],
+      "reason": "The established slug becomes unavailable after soft archive."
+    },
+    {
+      "id": "03.10",
+      "request": "DELETE /admin/cms/heroes/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/heroes/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.09",
+        "05.03"
+      ],
+      "model": "CMS_heroes",
+      "inputs": {
+        "catalogId": "@heroes"
+      }
+    },
+    {
+      "id": "03.15",
+      "request": "DELETE /admin/cms/gallery/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/gallery/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.14",
+        "05.03"
+      ],
+      "model": "CMS_gallery",
+      "inputs": {
+        "catalogId": "@gallery"
+      }
+    },
+    {
+      "id": "03.20",
+      "request": "DELETE /admin/cms/notices/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/notices/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.19",
+        "05.03"
+      ],
+      "model": "CMS_notices",
+      "inputs": {
+        "catalogId": "@notices"
+      }
+    },
+    {
+      "id": "03.25",
+      "request": "DELETE /admin/cms/events/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/events/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.24",
+        "05.03"
+      ],
+      "model": "CMS_events",
+      "inputs": {
+        "catalogId": "@events"
+      }
+    },
+    {
+      "id": "03.30",
+      "request": "DELETE /admin/cms/faqs/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/faqs/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.29",
+        "05.03"
+      ],
+      "model": "CMS_faqs",
+      "inputs": {
+        "catalogId": "@faqs"
+      }
+    },
+    {
+      "id": "03.35",
+      "request": "DELETE /admin/cms/settings/:id",
+      "method": "DELETE",
+      "path": "/admin/cms/settings/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "03.34",
+        "05.03"
+      ],
+      "model": "CMS_settings",
+      "inputs": {
+        "catalogId": "@settings"
+      }
+    },
+    {
+      "id": "06.01",
+      "request": "POST /public/enquiries",
+      "method": "POST",
+      "path": "/public/enquiries",
+      "actor": "public",
+      "status": 201,
+      "mode": "catalog",
+      "verify": "write-and-audit",
+      "requires": [
+        "01.03"
+      ],
+      "model": "Enquiry",
+      "capture": "catalogEnquiry"
+    },
+    {
+      "id": "06.02",
+      "request": "GET /admin/enquiries",
+      "method": "GET",
+      "path": "/admin/enquiries",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "06.01"
+      ],
+      "present": {
+        "list": "catalogEnquiry"
+      },
+      "query": {
+        "page": 1,
+        "limit": 1
+      }
+    },
+    {
+      "id": "V.enquiry-page-two",
+      "request": "Enquiry pagination reports an earlier ticket",
+      "source": "06.02",
+      "mode": "catalog",
+      "actor": "admin",
+      "status": 200,
+      "verify": "projection",
+      "runCollectionTest": true,
+      "requires": [
+        "06.01"
+      ],
+      "query": {
+        "page": 2,
+        "limit": 1
+      },
+      "reason": "The prior workflow enquiry supplies a second committed ticket."
+    },
+    {
+      "id": "07.01",
+      "request": "GET /admin/audit-logs",
+      "method": "GET",
+      "path": "/admin/audit-logs",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "01.03"
+      ]
+    },
+    {
+      "id": "07.02",
+      "request": "GET /admin/dashboard",
+      "method": "GET",
+      "path": "/admin/dashboard",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "projection",
+      "requires": [
+        "01.03"
+      ]
+    },
+    {
+      "id": "01.06",
+      "request": "PATCH /auth/password",
+      "method": "PATCH",
+      "path": "/auth/password",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "session",
+      "requires": [
+        "01.03"
+      ]
+    },
+    {
+      "id": "V.rotated-password",
+      "request": "Login with the changed synthetic password",
+      "source": "01.02",
+      "mode": "catalog",
+      "actor": "admin login",
+      "status": 200,
+      "verify": "session",
+      "runCollectionTest": true,
+      "requires": [
+        "01.06"
+      ],
+      "inputs": {
+        "adminPassword": "@rotatedPassword"
+      },
+      "reason": "Confirm the committed password change through the real login before logout."
+    },
+    {
+      "id": "01.04",
+      "request": "POST /auth/logout",
+      "method": "POST",
+      "path": "/auth/logout",
+      "actor": "admin",
+      "status": 200,
+      "mode": "catalog",
+      "verify": "session",
+      "requires": [
+        "V.rotated-password"
+      ]
+    },
+    {
+      "id": "11.01",
+      "request": "01 Verify captured Media in active listing",
+      "method": "GET",
+      "path": "/admin/media",
+      "actor": "admin",
+      "status": 200,
+      "mode": "never",
+      "verify": "projection",
+      "skip": "Requires a current-run successful real provider upload and provider mode. The catalog fixture-backed Media checks cover local listing, soft archive and public omission separately."
+    },
+    {
+      "id": "11.02",
+      "request": "02 Soft-archive the captured Media",
+      "method": "DELETE",
+      "path": "/admin/media/:id",
+      "actor": "admin",
+      "status": 200,
+      "mode": "never",
+      "verify": "write-and-audit",
+      "skip": "Requires a current-run successful real provider upload and provider mode. The catalog fixture-backed Media checks cover local listing, soft archive and public omission separately."
+    },
+    {
+      "id": "11.03",
+      "request": "03 Verify captured Media is absent from active listing",
+      "method": "GET",
+      "path": "/admin/media",
+      "actor": "admin",
+      "status": 200,
+      "mode": "never",
+      "verify": "projection",
+      "skip": "Requires a current-run successful real provider upload and provider mode. The catalog fixture-backed Media checks cover local listing, soft archive and public omission separately."
+    }
+  ]
+}
