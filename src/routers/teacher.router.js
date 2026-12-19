@@ -1,6 +1,7 @@
 import express from 'express'
 import * as teacherController from '../controllers/teacher.controller.js'
 import { authorize } from '../middleware/auth.middleware.js'
+import { limiter } from '../middleware/rateLimit.middleware.js'
 import { validateRequest } from '../middleware/validate.middleware.js'
 import {
   listTeacherClassesSchema,
@@ -27,6 +28,18 @@ import {
   correctMarkSchema,
   listTeacherLeavesSchema,
   decideTeacherLeaveSchema,
+  openConversationSchema,
+  listConversationsSchema,
+  listMessagesSchema,
+  sendMessageSchema,
+  markConversationReadSchema,
+  listNotificationsSchema,
+  markNotificationReadSchema,
+  sendAnnouncementSchema,
+  listKnowledgeSchema,
+  archiveKnowledgeSchema,
+  gradeSubmissionSchema,
+  ingestKnowledgeSchema,
 } from '../validators/teacher.validator.js'
 
 export const teacherRouter = express.Router()
@@ -197,4 +210,90 @@ teacherRouter.patch(
   authorize('teacher'),
   validateRequest(decideTeacherLeaveSchema),
   teacherController.decideTeacherLeave,
+)
+
+teacherRouter.post(
+  '/chat/conversations',
+  authorize('student|parent'),
+  validateRequest(openConversationSchema),
+  teacherController.openConversation,
+)
+
+teacherRouter.get(
+  '/chat/conversations',
+  authorize('student|parent|teacher'),
+  validateRequest(listConversationsSchema),
+  teacherController.listConversations,
+)
+
+teacherRouter.get(
+  '/chat/conversations/:id/messages',
+  authorize('student|parent|teacher'),
+  validateRequest(listMessagesSchema),
+  teacherController.listMessages,
+)
+
+teacherRouter.post(
+  '/chat/conversations/:id/messages',
+  limiter(60),
+  authorize('student|parent|teacher'),
+  validateRequest(sendMessageSchema),
+  teacherController.sendMessage,
+)
+
+teacherRouter.patch(
+  '/chat/conversations/:id/read',
+  authorize('student|parent|teacher'),
+  validateRequest(markConversationReadSchema),
+  teacherController.markConversationRead,
+)
+
+teacherRouter.get(
+  '/notifications',
+  authorize('any'),
+  validateRequest(listNotificationsSchema),
+  teacherController.listNotifications,
+)
+
+teacherRouter.patch(
+  '/notifications/:id/read',
+  authorize('any'),
+  validateRequest(markNotificationReadSchema),
+  teacherController.markNotificationRead,
+)
+
+teacherRouter.post(
+  '/admin/announcements',
+  authorize('admin'),
+  validateRequest(sendAnnouncementSchema),
+  teacherController.sendAnnouncement,
+)
+
+teacherRouter.get(
+  '/admin/knowledge',
+  authorize('admin'),
+  validateRequest(listKnowledgeSchema),
+  teacherController.listKnowledge,
+)
+
+teacherRouter.delete(
+  '/admin/knowledge/:id',
+  authorize('admin'),
+  validateRequest(archiveKnowledgeSchema),
+  teacherController.archiveKnowledge,
+)
+
+teacherRouter.patch(
+  '/teacher/submissions/:id',
+  authorize('teacher'),
+  validateRequest(gradeSubmissionSchema),
+  teacherController.gradeSubmission,
+)
+
+teacherRouter.post(
+  '/admin/knowledge',
+  limiter(4),
+  authorize('admin'),
+  validateRequest(ingestKnowledgeSchema),
+  teacherController.ingestKnowledge,
 )
