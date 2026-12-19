@@ -54,6 +54,28 @@
     ],
     "retryPolicy": "Never retry in-place after timeout, missing response, or failed assertion; stop and reconcile/clean the owned fixture, then restart only as a complete workflow on a newly verified disposable replica after correcting the plan."
   },
+  "lastExecution": {
+    "result": "PASS",
+    "runner": "Newman 6.2.2",
+    "requestsExpected": 78,
+    "requestsReceived": 78,
+    "assertionsFailed": 0,
+    "blockedExternalConnections": 0,
+    "replicaIdentityVerified": true,
+    "cleanup": {
+      "httpListenerClosed": true,
+      "mongooseDisconnected": true,
+      "ownedMongoExited": true,
+      "ownedDirectoryRemoved": true
+    },
+    "backendRegression": {
+      "result": "PASS",
+      "total": 644,
+      "passed": 644,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
   "fixtures": [
     "synthetic admin, class teacher, subject teacher, other teacher, two enrolled Section A students and one Section B student",
     "current session and out-of-scope Section B/class/subject/enrollment/allocation seed; remaining S2 fixtures are created through the HTTP collection"
@@ -61,7 +83,7 @@
   "cleanup": "Close the owned loopback HTTP listener, disconnect Mongoose, stop only the spawned mongod process, remove only its captured schoolhub-test-* directory, and verify all cleanup flags before reporting success.",
   "reviewGates": {
     "aadiTeacherTestReview": "PENDING: required for committed test/teacher.test.js Day 5 scenario and documented grading concurrency limitation.",
-    "runnerAndPlanReview": "PENDING: review before execution approval.",
+    "runnerAndPlanReview": "PENDING: independent review remains; user-authorized isolated execution passed 78/78 with verified cleanup.",
     "applicationLogic": "No S3 application logic is changed by this candidate.",
     "fullRegression": "PASS: complete backend suite ran after runtime approval; 644 passed, 0 failed, 0 skipped."
   },
