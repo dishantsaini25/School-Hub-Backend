@@ -1,0 +1,1713 @@
+{
+  "version": 1,
+  "baseline": "6382220dbd4b3e720d267ecb4e5fdfb156c98267",
+  "branch": "feature/s2-d05-backend-integration-proof",
+  "baseHead": "f332c60273a05dc3d5d778fcf306cbc6278aecce",
+  "baseTree": "f8c7b334bdc55211037625b884a8c5d33025af9b",
+  "source": "docs/postman/s2-day5.postman_collection.json",
+  "collectionSha256": "c7fad3164a55f24dfef9c2a315ae594360ea746b30b76e8c3eb35baad9c3b1f4",
+  "protectedArtifactSha256": {
+    "docs/postman/s2-day5.postman_collection.json": "79acccaf3459d2ced52a72297b1779a0d3db40c37050aa2b0dc6351051aeac70",
+    "test/teacher.test.js": "daf46ec8dc71dfd55a8e5f40bdda3a272fb8d29120ac6119bf98183dd03d1f8f"
+  },
+  "inventory": {
+    "requests": 78,
+    "positive": 63,
+    "negative": 15,
+    "distinctOperations": 67
+  },
+  "coverage": {
+    "s2OwnedOperations": 51,
+    "crossModuleOperations": 16,
+    "adminAcademicOperations": 41,
+    "studentAcademicOperations": 10,
+    "teacherAndNotificationOperations": 16
+  },
+  "exporterCompatibility": {
+    "status": "PENDING: deterministic verification is part of the separately approved runtime checkpoint.",
+    "historicalReportedTotals": {
+      "operations": 196,
+      "originalOperations": 163,
+      "approvedAdditions": 33,
+      "models": 36,
+      "forms": 74,
+      "evidenceRetained": false
+    },
+    "s2OwnedOperationCount": 51,
+    "s2CrossModuleOperationCount": 16,
+    "s2Models": [
+      "AcademicSession",
+      "Class",
+      "Section",
+      "Subject",
+      "Enrollment",
+      "Allocation",
+      "Timetable",
+      "Exam",
+      "Attendance",
+      "Mark",
+      "Assignment",
+      "Submission"
+    ],
+    "s2FormOperations": [
+      "PATCH /admin/allocations/:id",
+      "PATCH /admin/classes/:id",
+      "PATCH /admin/enrollments/:id",
+      "PATCH /admin/exams/:id",
+      "PATCH /admin/exams/:id/publish",
+      "PATCH /admin/sections/:id",
+      "PATCH /admin/sessions/:id",
+      "PATCH /admin/subjects/:id",
+      "PATCH /admin/timetables/:id",
+      "POST /admin/allocations",
+      "POST /admin/classes",
+      "POST /admin/enrollments",
+      "POST /admin/exams",
+      "POST /admin/sections",
+      "POST /admin/sessions",
+      "POST /admin/subjects",
+      "POST /admin/timetables",
+      "POST /student/assignments/:id/submissions"
+    ],
+    "determinismCheck": "Run export.js into two distinct disposable directories outside both Git repositories; compare api.json, models.json, and forms.json byte-for-byte and retain SHA-256 fingerprints for both runs."
+  },
+  "runner": {
+    "entry": "scripts/postman/s2-day5-run.mjs",
+    "package": "newman",
+    "version": "6.2.2",
+    "runnerRoot": "Externally supplied path outside the repository; do not install dependencies.",
+    "dispatch": "One request per Newman run; stop on first failure or uncertain result.",
+    "redirects": false,
+    "reporter": "none; retain sanitized request and assertion evidence incrementally outside both repositories"
+  },
+  "evidenceRetention": {
+    "requiredArgument": "--evidence-dir <absolute-path-outside-both-repositories>",
+    "proposedDirectory": "C:\\Users\\atalh\\Documents\\SchoolHub-REV-032-01-Evidence",
+    "createdDuringPreparation": false,
+    "report": "execution-report.json in a unique s2-day5 run subdirectory",
+    "persistence": "Write an initial report before preflight, then atomically update before/after each request and after cleanup or failure.",
+    "captured": [
+      "baseline, HEAD, tree, branch, and exact backend/frontend worktree states before and after",
+      "SHA-256 fingerprints for all five delivery artifacts before and after",
+      "Node, npm, and Newman versions; start/end timestamps; duration; final outcome and exit status",
+      "request IDs, methods, route templates, expected/actual statuses, outcome, and sanitized assertion labels/results",
+      "planned persistence/read-back links and negative-request before/after database fingerprints",
+      "exact S2-owned and cross-module operation coverage; failed, skipped, blocked, and unexecuted scenarios",
+      "disposable replica and application connection identity, in-process network guard counts, and cleanup outcomes"
+    ],
+    "excluded": [
+      "credentials, tokens, cookies, authorization headers, private environment values, raw response bodies, and database URIs"
+    ],
+    "networkBoundary": "The in-process runner allows only owned 127.0.0.1 sockets, disables fetch/datagrams and redirects, clears proxy/provider credentials, and permits only the owned mongod child process. No shared database or external provider is used."
+  },
+  "isolation": {
+    "bind": "127.0.0.1",
+    "database": "newly created schoolhub_test database on owned disposable MongoDB replica set",
+    "verifyReplicaPid": true,
+    "verifyReplicaSet": true,
+    "verifyEmptyBeforeFixture": true,
+    "denyExternalSockets": true,
+    "denyFetch": true,
+    "denyDatagrams": true,
+    "providerMode": "disabled",
+    "dotenv": "disabled",
+    "proxyEnvironment": "cleared",
+    "cookies": false
+  },
+  "execution": {
+    "preflight": "node scripts/postman/s2-day5-run.mjs --plan",
+    "runnerCheck": "node scripts/postman/s2-day5-run.mjs --check-runner --runner-root <external-tooling-root>",
+    "approvedCommand": "node scripts/postman/s2-day5-run.mjs --execute --approve-runtime --allow-writes --allow-archives --allow-exam-publish --runner-root <external-tooling-root> --evidence-dir <absolute-path-outside-both-repositories>",
+    "requiredApprovals": [
+      "runtime",
+      "writes",
+      "archives",
+      "exam publication"
+    ],
+    "consolidatedRuntime": {
+      "status": "NOT EXECUTED: requires separate explicit runtime approval.",
+      "regressionCommand": "npm test",
+      "expectedRegressionTests": 644,
+      "expectedNewTests": 1,
+      "lintCommand": "npm run lint",
+      "newmanCommand": "node scripts/postman/s2-day5-run.mjs --execute --approve-runtime --allow-writes --allow-archives --allow-exam-publish --runner-root <external-tooling-root> --evidence-dir <absolute-path-outside-both-repositories>",
+      "exporterCommands": [
+        "node export.js <unique-temporary-export-directory-A>",
+        "node export.js <unique-temporary-export-directory-B>"
+      ],
+      "exporterExpectedTotals": {
+        "operations": 196,
+        "originalOperations": 163,
+        "approvedAdditions": 33,
+        "models": 36,
+        "forms": 74
+      },
+      "retention": "Capture complete regression and lint logs with exit codes, sanitized Newman evidence, both exporter output fingerprints, and a consolidated report under the external evidence directory."
+    },
+    "retryPolicy": "Never retry in-place after timeout, missing response, or failed assertion; stop and reconcile/clean the owned fixture, then restart only as a complete workflow on a newly verified disposable replica after correcting the plan."
+  },
+  "historicalReportedExecution": {
+    "provenanceStatus": "Historical reported results only. Original Newman/regression logs and exact tested HEAD/tree were not retained; these results are not independently auditable or the upcoming verification.",
+    "result": "REPORTED PASS; provenance unavailable",
+    "runner": "Newman 6.2.2",
+    "requestsExpected": 78,
+    "requestsReceived": 78,
+    "assertionsFailed": 0,
+    "blockedExternalConnections": 0,
+    "replicaIdentityVerified": true,
+    "cleanup": {
+      "httpListenerClosed": true,
+      "mongooseDisconnected": true,
+      "ownedMongoExited": true,
+      "ownedDirectoryRemoved": true
+    },
+    "backendRegression": {
+      "result": "PASS",
+      "total": 644,
+      "passed": 644,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "lastExecution": null,
+  "fixtures": [
+    "synthetic admin, class teacher, subject teacher, other teacher, two enrolled Section A students and one Section B student",
+    "current session and out-of-scope Section B/class/subject/enrollment/allocation seed; remaining S2 fixtures are created through the HTTP collection"
+  ],
+  "cleanup": "Close the owned loopback HTTP listener, disconnect Mongoose, stop only the spawned mongod process, remove only its captured schoolhub-test-* directory, and verify all cleanup flags before reporting success.",
+  "reviewGates": {
+    "aadiTeacherTestReview": "PENDING: required for committed test/teacher.test.js Day 5 scenario and documented grading concurrency limitation.",
+    "runnerAndPlanReview": "PENDING: independent review required; no REV-032-01 runtime execution has occurred.",
+    "applicationLogic": "No S3 application logic is changed by this candidate.",
+    "fullRegression": "PENDING: run the complete backend suite after separate runtime approval; historical 644/644 result lacks original log and exact candidate provenance.",
+    "s1Exporter": "PENDING: deterministic two-directory exporter verification after separate runtime approval."
+  },
+  "limitations": [
+    "S3 test/s3-day4.test.js covers competing grades with Promise.all and expects one 200 plus one 409, but does not synchronize request ordering; the S2 collection itself verifies only sequential grading.",
+    "Parent academic views remain S4-owned and are outside the S2 contract-operation inventory.",
+    "Collection defaults disable execution; all credentials and runtime approvals are blank."
+  ],
+  "requests": [
+    {
+      "id": "01.01",
+      "name": "POST /admin/sessions",
+      "method": "POST",
+      "route": "/admin/sessions",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [],
+      "captures": [
+        "newAcademicSessionId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.02",
+      "name": "POST /admin/classes",
+      "method": "POST",
+      "route": "/admin/classes",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.01"
+      ],
+      "captures": [
+        "classId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.03",
+      "name": "POST /admin/sections",
+      "method": "POST",
+      "route": "/admin/sections",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.02"
+      ],
+      "captures": [
+        "sectionId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.04",
+      "name": "POST /admin/subjects",
+      "method": "POST",
+      "route": "/admin/subjects",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.03"
+      ],
+      "captures": [
+        "subjectId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.05",
+      "name": "POST /admin/enrollments",
+      "method": "POST",
+      "route": "/admin/enrollments",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.04"
+      ],
+      "captures": [
+        "enrollmentId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.06",
+      "name": "POST /admin/enrollments - Enroll peer student",
+      "method": "POST",
+      "route": "/admin/enrollments",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.05"
+      ],
+      "captures": [
+        "enrollmentId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.07",
+      "name": "POST /admin/allocations",
+      "method": "POST",
+      "route": "/admin/allocations",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.06"
+      ],
+      "captures": [
+        "allocationId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.08",
+      "name": "PATCH /admin/allocations/:id",
+      "method": "PATCH",
+      "route": "/admin/allocations/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.09",
+      "name": "POST /admin/timetables",
+      "method": "POST",
+      "route": "/admin/timetables",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.08"
+      ],
+      "captures": [
+        "timetableId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.10",
+      "name": "409 - Allocation edit blocked by timetable dependency",
+      "method": "PATCH",
+      "route": "/admin/allocations/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "write",
+      "requires": [
+        "01.09"
+      ],
+      "captures": [],
+      "persistence": [
+        "no-persistence-change"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.11",
+      "name": "POST /admin/exams",
+      "method": "POST",
+      "route": "/admin/exams",
+      "actor": "admin",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.10"
+      ],
+      "captures": [
+        "examId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.12",
+      "name": "GET /admin/sessions",
+      "method": "GET",
+      "route": "/admin/sessions",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.11"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.13",
+      "name": "GET /admin/classes",
+      "method": "GET",
+      "route": "/admin/classes",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.12"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.14",
+      "name": "GET /admin/sections",
+      "method": "GET",
+      "route": "/admin/sections",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.13"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.15",
+      "name": "GET /admin/subjects",
+      "method": "GET",
+      "route": "/admin/subjects",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.14"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.16",
+      "name": "GET /admin/enrollments",
+      "method": "GET",
+      "route": "/admin/enrollments",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.15"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.17",
+      "name": "GET /admin/allocations",
+      "method": "GET",
+      "route": "/admin/allocations",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.16"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.18",
+      "name": "GET /admin/timetables",
+      "method": "GET",
+      "route": "/admin/timetables",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.17"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.19",
+      "name": "GET /admin/exams",
+      "method": "GET",
+      "route": "/admin/exams",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.18"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.20",
+      "name": "PATCH /admin/sessions/:id",
+      "method": "PATCH",
+      "route": "/admin/sessions/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.19"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.21",
+      "name": "PATCH /admin/classes/:id",
+      "method": "PATCH",
+      "route": "/admin/classes/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.20"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.22",
+      "name": "PATCH /admin/sections/:id",
+      "method": "PATCH",
+      "route": "/admin/sections/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.21"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.23",
+      "name": "PATCH /admin/subjects/:id",
+      "method": "PATCH",
+      "route": "/admin/subjects/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.22"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.24",
+      "name": "PATCH /admin/enrollments/:id",
+      "method": "PATCH",
+      "route": "/admin/enrollments/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.23"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.25",
+      "name": "PATCH /admin/timetables/:id",
+      "method": "PATCH",
+      "route": "/admin/timetables/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.24"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.26",
+      "name": "PATCH /admin/exams/:id",
+      "method": "PATCH",
+      "route": "/admin/exams/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "01.25"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.27",
+      "name": "GET /admin/sessions/:id",
+      "method": "GET",
+      "route": "/admin/sessions/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.26"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.28",
+      "name": "GET /admin/classes/:id",
+      "method": "GET",
+      "route": "/admin/classes/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.27"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.29",
+      "name": "GET /admin/sections/:id",
+      "method": "GET",
+      "route": "/admin/sections/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.28"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.30",
+      "name": "GET /admin/subjects/:id",
+      "method": "GET",
+      "route": "/admin/subjects/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.29"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.31",
+      "name": "GET /admin/enrollments/:id",
+      "method": "GET",
+      "route": "/admin/enrollments/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.30"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.32",
+      "name": "GET /admin/allocations/:id",
+      "method": "GET",
+      "route": "/admin/allocations/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.31"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.33",
+      "name": "GET /admin/timetables/:id",
+      "method": "GET",
+      "route": "/admin/timetables/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.32"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "01.34",
+      "name": "GET /admin/exams/:id",
+      "method": "GET",
+      "route": "/admin/exams/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.33"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "00 - Foundation and admin academic operations"
+    },
+    {
+      "id": "02.01",
+      "name": "GET /teacher/exams",
+      "method": "GET",
+      "route": "/teacher/exams",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "01.34"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.02",
+      "name": "GET /teacher/classes",
+      "method": "GET",
+      "route": "/teacher/classes",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "02.01"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.03",
+      "name": "GET /teacher/classes/:id/students",
+      "method": "GET",
+      "route": "/teacher/classes/:id/students",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "02.02"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.04",
+      "name": "GET /teacher/timetable",
+      "method": "GET",
+      "route": "/teacher/timetable",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "02.03"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.05",
+      "name": "POST /teacher/attendance/bulk - Class teacher period 0",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "classTeacher",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "02.04"
+      ],
+      "captures": [
+        "attendanceId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.06",
+      "name": "POST /teacher/attendance/bulk",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "teacher",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "02.05"
+      ],
+      "captures": [
+        "attendanceId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.07",
+      "name": "PATCH /teacher/attendance/:id",
+      "method": "PATCH",
+      "route": "/teacher/attendance/:id",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "02.06"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "02.08",
+      "name": "GET /teacher/attendance",
+      "method": "GET",
+      "route": "/teacher/attendance",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "02.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "01 - Teacher attendance, timetable and marks"
+    },
+    {
+      "id": "03.01",
+      "name": "409 - Exam publication with incomplete marks",
+      "method": "PATCH",
+      "route": "/admin/exams/:id/publish",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "exam-publish",
+      "requires": [
+        "02.08"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.02",
+      "name": "POST /teacher/marks/bulk",
+      "method": "POST",
+      "route": "/teacher/marks/bulk",
+      "actor": "teacher",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "03.01"
+      ],
+      "captures": [
+        "markId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.03",
+      "name": "PATCH /teacher/marks/:id",
+      "method": "PATCH",
+      "route": "/teacher/marks/:id",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "03.02"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.04",
+      "name": "GET /teacher/marks",
+      "method": "GET",
+      "route": "/teacher/marks",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.03"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.05",
+      "name": "PATCH /admin/exams/:id/publish",
+      "method": "PATCH",
+      "route": "/admin/exams/:id/publish",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "exam-publish",
+      "requires": [
+        "03.04"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.06",
+      "name": "GET /student/dashboard",
+      "method": "GET",
+      "route": "/student/dashboard",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.05"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.07",
+      "name": "GET /student/attendance",
+      "method": "GET",
+      "route": "/student/attendance",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.06"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.08",
+      "name": "GET /student/timetable",
+      "method": "GET",
+      "route": "/student/timetable",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.09",
+      "name": "GET /student/exams",
+      "method": "GET",
+      "route": "/student/exams",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.08"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.10",
+      "name": "GET /student/results",
+      "method": "GET",
+      "route": "/student/results",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.09"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.11",
+      "name": "GET /student/teachers",
+      "method": "GET",
+      "route": "/student/teachers",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.10"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.12",
+      "name": "GET /student/profile",
+      "method": "GET",
+      "route": "/student/profile",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.11"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "03.13",
+      "name": "GET /student/resources",
+      "method": "GET",
+      "route": "/student/resources",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.12"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "02 - Exam publication and student academic reads"
+    },
+    {
+      "id": "04.01",
+      "name": "GET /teacher/assignments",
+      "method": "GET",
+      "route": "/teacher/assignments",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "03.13"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.02",
+      "name": "POST /teacher/assignments",
+      "method": "POST",
+      "route": "/teacher/assignments",
+      "actor": "teacher",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "04.01"
+      ],
+      "captures": [
+        "assignmentId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.03",
+      "name": "GET /teacher/assignments/:id",
+      "method": "GET",
+      "route": "/teacher/assignments/:id",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "04.02"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.04",
+      "name": "POST /student/assignments/:id/submissions",
+      "method": "POST",
+      "route": "/student/assignments/:id/submissions",
+      "actor": "student",
+      "expectedStatus": 201,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "04.03"
+      ],
+      "captures": [
+        "submissionId"
+      ],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.05",
+      "name": "GET /teacher/assignments/:id/submissions",
+      "method": "GET",
+      "route": "/teacher/assignments/:id/submissions",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "04.04"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.06",
+      "name": "PATCH /teacher/submissions/:id",
+      "method": "PATCH",
+      "route": "/teacher/submissions/:id",
+      "actor": "teacher",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "write",
+      "requires": [
+        "04.05"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.07",
+      "name": "GET /student/assignments",
+      "method": "GET",
+      "route": "/student/assignments",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "04.06"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "04.08",
+      "name": "GET /notifications - Verify grading notification",
+      "method": "GET",
+      "route": "/notifications",
+      "actor": "student",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "read",
+      "requires": [
+        "04.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "success-envelope",
+        "read-after-write-where-applicable"
+      ],
+      "folder": "03 - Assignment, submission, grading and notification"
+    },
+    {
+      "id": "05.01",
+      "name": "401 - Academic list without bearer",
+      "method": "GET",
+      "route": "/admin/sessions",
+      "actor": "none",
+      "expectedStatus": 401,
+      "classification": "negative",
+      "policy": "read",
+      "requires": [
+        "04.08"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.02",
+      "name": "403 - Student cannot list admin sessions",
+      "method": "GET",
+      "route": "/admin/sessions",
+      "actor": "student",
+      "expectedStatus": 403,
+      "classification": "negative",
+      "policy": "read",
+      "requires": [
+        "05.01"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.03",
+      "name": "403 - Other teacher cannot read Section A roster",
+      "method": "GET",
+      "route": "/teacher/classes/:id/students",
+      "actor": "otherTeacher",
+      "expectedStatus": 403,
+      "classification": "negative",
+      "policy": "read",
+      "requires": [
+        "05.02"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.04",
+      "name": "400 - Attendance period outside supported range",
+      "method": "POST",
+      "route": "/teacher/attendance/bulk",
+      "actor": "teacher",
+      "expectedStatus": 400,
+      "classification": "negative",
+      "policy": "write",
+      "requires": [
+        "05.03"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.05",
+      "name": "403 - Other teacher cannot record Section A marks",
+      "method": "POST",
+      "route": "/teacher/marks/bulk",
+      "actor": "otherTeacher",
+      "expectedStatus": 403,
+      "classification": "negative",
+      "policy": "write",
+      "requires": [
+        "05.04"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.06",
+      "name": "404 - Section B student cannot submit to Section A assignment",
+      "method": "POST",
+      "route": "/student/assignments/:id/submissions",
+      "actor": "otherStudent",
+      "expectedStatus": 404,
+      "classification": "negative",
+      "policy": "write",
+      "requires": [
+        "05.05"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "05.07",
+      "name": "400 - Invalid enrollment payload",
+      "method": "POST",
+      "route": "/admin/enrollments",
+      "actor": "admin",
+      "expectedStatus": 400,
+      "classification": "negative",
+      "policy": "write",
+      "requires": [
+        "05.06"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "04 - Negative authorization and validation cases"
+    },
+    {
+      "id": "06.01",
+      "name": "DELETE /admin/sessions/:id - archive standalone session",
+      "method": "DELETE",
+      "route": "/admin/sessions/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "archive",
+      "requires": [
+        "05.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.02",
+      "name": "DELETE /admin/classes/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/classes/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.01"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.03",
+      "name": "DELETE /admin/sections/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/sections/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.02"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.04",
+      "name": "DELETE /admin/subjects/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/subjects/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.03"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.05",
+      "name": "DELETE /admin/enrollments/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/enrollments/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.04"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.06",
+      "name": "DELETE /admin/exams/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/exams/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.05"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.07",
+      "name": "DELETE /admin/allocations/:id - expected dependency conflict",
+      "method": "DELETE",
+      "route": "/admin/allocations/:id",
+      "actor": "admin",
+      "expectedStatus": 409,
+      "classification": "negative",
+      "policy": "archive",
+      "requires": [
+        "06.06"
+      ],
+      "captures": [],
+      "persistence": [
+        "database-unchanged"
+      ],
+      "folder": "05 - Archive dependency guards"
+    },
+    {
+      "id": "06.08",
+      "name": "DELETE /admin/timetables/:id",
+      "method": "DELETE",
+      "route": "/admin/timetables/:id",
+      "actor": "admin",
+      "expectedStatus": 200,
+      "classification": "positive",
+      "policy": "archive",
+      "requires": [
+        "06.07"
+      ],
+      "captures": [],
+      "persistence": [
+        "successful-response",
+        "captured-id",
+        "workflow-read-back"
+      ],
+      "folder": "05 - Archive dependency guards"
+    }
+  ]
+}
