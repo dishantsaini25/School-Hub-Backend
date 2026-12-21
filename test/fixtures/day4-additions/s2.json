@@ -1,0 +1,65 @@
+[
+  {
+    "contract": {
+      "method": "PATCH",
+      "path": "/admin/exams/:id/publish",
+      "access": "admin",
+      "status": 200,
+      "output": "Exam",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "academics",
+      "middleware": ["<anonymous>", "<anonymous>", "publishExam"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "POST",
+      "path": "/student/assignments/:id/submissions",
+      "access": "student",
+      "status": 201,
+      "output": "Submission",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "student",
+      "middleware": ["<anonymous>", "<anonymous>", "createStudentSubmission"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  }
+]

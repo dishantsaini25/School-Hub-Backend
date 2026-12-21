@@ -1,0 +1,514 @@
+[
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/gallery",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_gallery[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listPublicGallery"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/notices",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_notices[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listPublicNotices"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/events",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_events[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listPublicEvents"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/faqs",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_faqs[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listPublicFaqs"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/settings",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_settings[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listPublicSettings"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/home",
+      "access": "public",
+      "status": 200,
+      "output": "heroes[], notices[], events[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "readPublicHome"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/public/pages/:slug",
+      "access": "public",
+      "status": 200,
+      "output": "CMS_pages",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "readPublicPage"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "POST",
+      "path": "/admin/media",
+      "access": "admin",
+      "status": 201,
+      "output": "Media",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<rate-limit>",
+        "<anonymous>",
+        "parseMediaUpload",
+        "<anonymous>",
+        "uploadMedia"
+      ],
+      "middlewareCount": 5,
+      "rateLimitPositions": [
+        1
+      ]
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/media",
+      "access": "admin",
+      "status": 200,
+      "output": "Media[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listMedia"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "DELETE",
+      "path": "/admin/media/:id",
+      "access": "admin",
+      "status": 200,
+      "output": "Media",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ]
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "archiveMedia"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "POST",
+      "path": "/public/enquiries",
+      "access": "public",
+      "status": 201,
+      "output": "ticketId",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 160,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "email",
+          "message"
+        ]
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<rate-limit>",
+        "<anonymous>",
+        "<anonymous>",
+        "submitEnquiry"
+      ],
+      "middlewareCount": 4,
+      "rateLimitPositions": [
+        1
+      ]
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/enquiries",
+      "access": "admin",
+      "status": 200,
+      "output": "Enquiry[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "limit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "list": true
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listEnquiries"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/audit-logs",
+      "access": "admin",
+      "status": 200,
+      "output": "Audit[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "page": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "limit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false
+      },
+      "list": true
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "listAuditLogs"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  {
+    "contract": {
+      "method": "GET",
+      "path": "/admin/dashboard",
+      "access": "admin",
+      "status": 200,
+      "output": "students, pending, unpaid, recent",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "cms",
+      "middleware": [
+        "<anonymous>",
+        "<anonymous>",
+        "readAdminDashboard"
+      ],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  }
+]

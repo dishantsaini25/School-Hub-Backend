@@ -1,0 +1,99 @@
+import { AcademicSession } from '../models/academicSession.model.js'
+import { Allocation } from '../models/allocation.model.js'
+import { Class } from '../models/class.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { Section } from '../models/section.model.js'
+import { Subject } from '../models/subject.model.js'
+import { active, get, same } from '../utils/records.util.js'
+import { check } from '../utils/error.util.js'
+import { account } from './identity.service.js'
+
+export async function current() {
+  return check(
+    await AcademicSession.findOne({ isCurrent: true, ...active }),
+    404,
+    'No current academic session',
+  )
+}
+
+// An explicit session selects its own enrollment, allowing historical views after a student changes sections.
+export async function enrolled(studentId, sessionId) {
+  const session = sessionId
+    ? await AcademicSession.findOne({ _id: sessionId, ...active })
+    : await current()
+  check(session, 404, 'Academic session unavailable')
+  return check(
+    await Enrollment.findOne({
+      studentId,
+      sessionId: session._id,
+      ...active,
+    }),
+    404,
+    'Student is not enrolled in this academic session',
+  )
+}
+
+export async function guardSection(sectionId) {
+  const section = await get(Section, sectionId)
+  const session = await current()
+  check(same(section.sessionId, session._id), 409, 'Section is not in the current session')
+  return section
+}
+
+export async function allowed(teacherId, sectionId, subjectId = undefined) {
+  const section = await guardSection(sectionId)
+  check(await account(teacherId, 'teacher'), 403, 'Teacher unavailable')
+
+  if (!subjectId) {
+    check(same(section.classTeacherId, teacherId), 403, 'Class teacher required')
+    return section
+  }
+  check(
+    await Allocation.exists({
+      teacherId,
+      sectionId: section._id,
+      subjectId,
+      ...active,
+    }),
+    403,
+    'Subject allocation required',
+  )
+  return section
+}
+
+export async function seat(doc) {
+  check(doc, 400, 'Enrollment required')
+  check(await account(doc.studentId, 'student'), 400, 'Student unavailable')
+  const session = await get(AcademicSession, doc.sessionId)
+  const section = await get(Section, doc.sectionId)
+  check(same(section.sessionId, session._id), 400, 'Section session mismatch')
+
+  const currentEnrollment = { _id: { $ne: doc._id } }
+  check(
+    !(await Enrollment.exists({
+      studentId: doc.studentId,
+      sessionId: session._id,
+      ...currentEnrollment,
+      ...active,
+    })),
+    409,
+    'Student is already enrolled in this academic session',
+  )
+
+  // A shared Section write makes concurrent reservations conflict and retry
+  // before the enrollment count is checked inside the surrounding transaction.
+  const locked = await Section.updateOne(
+    { _id: section._id, ...active },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(locked.modifiedCount === 1, 404, 'Section unavailable')
+
+  const enrollmentCount = await Enrollment.countDocuments({
+    sectionId: section._id,
+    ...currentEnrollment,
+    ...active,
+  })
+  check(enrollmentCount < section.capacity, 409, 'Section is full')
+  return section
+}

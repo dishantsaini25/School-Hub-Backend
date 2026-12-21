@@ -1,0 +1,14 @@
+import { model } from '../utils/schema.util.js'
+import { user } from '../utils/modelRefs.util.js'
+
+export const Login = model(
+  'Login',
+  {
+    userId: user,
+    tokenHash: { type: String, select: false, unique: true },
+    expiresAt: Date,
+  },
+  [],
+  // TTL deletion is asynchronous. Authentication must reject expired sessions even before cleanup.
+  [[{ expiresAt: 1 }, { expireAfterSeconds: 0 }]],
+)
