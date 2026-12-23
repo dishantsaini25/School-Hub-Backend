@@ -1,4 +1,4 @@
-# Student 3 - parents & payment
+# Student 4 - parents & payment
 
 ## Responsibilities
 
@@ -9,7 +9,7 @@
 
 ## Database
 
-- Development: schoolhub_dev_s3
+- Development: schoolhub_dev_s4
 - Shared: schoolhub_demo
 
 ## Review Partner
