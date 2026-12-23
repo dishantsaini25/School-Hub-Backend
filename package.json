@@ -11,8 +11,6 @@
     "test": "node --test test/*.test.js",
     "seed": "node src/seeds/seed.js",
     "seed:reset": "node src/seeds/seed.js --reset",
-    "seed:demo": "node src/seeds/seed.js --demo",
-    "seed:demo:reset": "node src/seeds/seed.js --demo --reset",
     "lint": "eslint src test"
   },
   "dependencies": {

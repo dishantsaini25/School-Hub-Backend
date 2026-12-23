@@ -23,11 +23,6 @@ Four-week MERN Stack Development Internship.
 - Never commit credentials or environment secrets.
 - Use dummy data for development.
 
-## Synthetic dataset
-
-For private development and demo fixtures, see the [synthetic dataset and
-seed safety guide](docs/SEED_DATASET.md).
-
 ## Academic API
 
 All endpoints are mounted under `/api/v1` and require a bearer token.
