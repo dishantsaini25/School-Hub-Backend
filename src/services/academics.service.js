@@ -13,7 +13,7 @@ import { Subject } from '../models/subject.model.js'
 import { Timetable } from '../models/timetable.model.js'
 import { active, get, same } from '../utils/records.util.js'
 import { check } from '../utils/error.util.js'
-import { account } from './identity.service.js'
+import { guardActiveAccount } from './identity.service.js'
 import { allowed, seat } from './academicScope.service.js'
 import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
 import { runWrite } from './write.service.js'
@@ -61,7 +61,7 @@ const guardClassArchive = async (doc) =>
 const validateSection = async (doc, ctx) => {
   await get(AcademicSession, doc.sessionId)
   await get(Class, doc.classId)
-  check(await account(doc.classTeacherId, 'teacher'), 404, 'Teacher unavailable')
+  check(await guardActiveAccount(doc.classTeacherId, 'teacher'), 404, 'Teacher unavailable')
   if (ctx.key && ctx.body.capacity !== undefined) {
     const locked = await Section.findOneAndUpdate(
       { _id: doc._id, ...active },
@@ -146,7 +146,7 @@ const guardEnrollmentArchive = async (doc) => {
 }
 
 const validateAllocation = async (doc, ctx) => {
-  check(await account(doc.teacherId, 'teacher'), 404, 'Teacher unavailable')
+  check(await guardActiveAccount(doc.teacherId, 'teacher'), 404, 'Teacher unavailable')
   const section = await get(Section, doc.sectionId)
   const subject = await get(Subject, doc.subjectId)
   check(same(section.classId, subject.classId), 400, 'Subject class mismatch')

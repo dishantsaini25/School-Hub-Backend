@@ -26,13 +26,13 @@ export async function identify(token) {
     check(false, 401, 'Sign in again')
   }
 
-  // Check revocation and expiry even if the access token is still valid.
-  const session = await activeSession(payload.sub, payload.sid)
+  // Read the User first so an observed restore is followed by a fresh revocation check.
   const user = check(
-    session && (await User.findOne({ _id: payload.sub, ...active })),
+    await User.findOne({ _id: payload.sub, ...active }),
     401,
     'Session expired',
   )
+  check(await activeSession(payload.sub, payload.sid), 401, 'Session expired')
   return { id: user.id, role: user.role, name: user.name, sid: payload.sid }
 }
 

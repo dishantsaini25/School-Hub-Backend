@@ -8,6 +8,7 @@ import request from 'supertest'
 import { startReplica } from './replica.js'
 
 Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
   DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
@@ -180,8 +181,10 @@ function enroll(f, student, rollNo) {
 test('V4 academic models and shared workflow integration', { timeout: 120000 }, async (t) => {
   const uri = await startReplica(t)
   if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   env.MONGODB_URI = uri
   await connect()
+  assert.equal(User.db.name, 'schoolhub_test')
 
   await t.test('model contracts, periods, and model registration', async () => {
     assert.deepEqual(states, ['present', 'absent', 'late', 'leave'])
@@ -430,7 +433,123 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     await enroll(f, f.student, 'A-01').expect(409)
     assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 0)
     assert.equal((await Section.findById(f.section.id)).__v, sectionVersion)
+    assert.equal((await User.findById(f.student.user.id)).__v, f.student.user.__v)
   })
+
+  await t.test('seat can guard a new student inserted within the same transaction', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const enrollment = await transaction(async () => {
+      const student = await User.create({
+        name: 'New admission', email: 'new-admission@school.test',
+        role: 'student', passwordHash: 'test-password-hash',
+      })
+      const row = new Enrollment({
+        studentId: student.id, sessionId: f.session.id, sectionId: f.section.id, rollNo: 'AB1',
+      })
+      await seat(row)
+      return row.save()
+    })
+    assert.equal(await Enrollment.countDocuments({ _id: enrollment.id }), 1)
+    assert.equal((await User.findById(enrollment.studentId)).__v, 1)
+  })
+
+  const academicReferenceCases = [
+    {
+      name: 'enrollment creation',
+      Model: Enrollment,
+      key: 'studentId',
+      denied: 400,
+      target: (f) => f.sibling.user,
+      request: (f) => enroll(f, f.sibling, 'AB1'),
+    },
+    {
+      name: 'section creation',
+      Model: Section,
+      key: 'classTeacherId',
+      denied: 404,
+      target: (f) => f.otherTeacher.user,
+      request: (f) => api.post('/api/v1/admin/sections').auth(f.admin.token, { type: 'bearer' })
+        .send({ name: 'B', capacity: 8, sessionId: f.session.id, classId: f.classA.id, classTeacherId: f.otherTeacher.user.id }),
+    },
+    {
+      name: 'section reassignment',
+      Model: Section,
+      key: 'classTeacherId',
+      denied: 404,
+      target: (f) => f.otherTeacher.user,
+      existing: (f) => f.section,
+      request: (f) => api.patch('/api/v1/admin/sections/' + f.section.id).auth(f.admin.token, { type: 'bearer' })
+        .send({ classTeacherId: f.otherTeacher.user.id }),
+    },
+    {
+      name: 'allocation creation',
+      Model: Allocation,
+      key: 'teacherId',
+      denied: 404,
+      target: (f) => f.otherTeacher.user,
+      request: (f) => api.post('/api/v1/admin/allocations').auth(f.admin.token, { type: 'bearer' })
+        .send({ sectionId: f.section.id, subjectId: f.science.id, teacherId: f.otherTeacher.user.id }),
+    },
+    {
+      name: 'allocation reassignment',
+      Model: Allocation,
+      key: 'teacherId',
+      denied: 404,
+      target: (f) => f.otherTeacher.user,
+      existing: (f) => Allocation.findOne({ teacherId: f.mathTeacher.user.id, sectionId: f.section.id }),
+      request: (f, row) => api.patch('/api/v1/admin/allocations/' + row.id).auth(f.admin.token, { type: 'bearer' })
+        .send({ teacherId: f.otherTeacher.user.id }),
+    },
+  ]
+  for (const scenario of academicReferenceCases) {
+    for (const archiveFirst of [true, false]) {
+      await t.test(`${scenario.name} and archive serialize when ${archiveFirst ? 'archive' : 'reference'} commits first`, async (t) => {
+        await clearDatabase()
+        const f = await fixture()
+        const { Model, key } = scenario
+        const target = scenario.target(f)
+        const previous = await scenario.existing?.(f)
+        const reference = () => scenario.request(f, previous)
+        const archive = () => api.delete('/api/v1/admin/users/' + target.id)
+          .auth(f.admin.token, { type: 'bearer' }).send({ reason: 'Account reference race' })
+        const references = () => Model.countDocuments({ [key]: target.id, archived: false })
+        if (archiveFirst) {
+          const update = User.updateOne
+          let attempts = 0
+          t.mock.method(User, 'updateOne', async function (filter, ...args) {
+            if (String(filter._id) === target.id && ++attempts === 1) {
+              assert.ok(await User.exists(filter))
+              await archive().expect(200)
+            }
+            return update.call(this, filter, ...args)
+          })
+          await reference().expect(scenario.denied)
+          assert.equal(attempts, 2)
+          assert.equal(await references(), 0)
+          assert.equal((await User.findById(target.id)).archived, true)
+          if (previous) assert.equal(String((await Model.findById(previous.id))[key]), String(previous[key]))
+        } else {
+          const save = User.prototype.save
+          let written
+          t.mock.method(User.prototype, 'save', async function (...args) {
+            if (this.id === target.id && this.archived && !written) {
+              written = await reference().expect(previous ? 200 : 201)
+            }
+            return save.apply(this, args)
+          })
+          const result = await archive().expect(409)
+          assert.ok(written)
+          assert.equal(result.body.message, 'Remove active links first')
+          assert.equal(await references(), 1)
+          const stored = await User.findById(target.id)
+          assert.equal(stored.archived, false)
+          assert.equal(stored.__v, target.__v + 1)
+          assert.deepEqual(stored.updatedAt, target.updatedAt)
+        }
+      })
+    }
+  }
 
   await t.test('capacity cannot be lowered below active enrollments', async () => {
     await clearDatabase()

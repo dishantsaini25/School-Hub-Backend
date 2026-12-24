@@ -8,6 +8,7 @@ import {
   createUserSchema,
   updateUserSchema,
   archiveUserSchema,
+  restoreUserSchema,
   listStudentsSchema,
   getStudentSchema,
   createStudentSchema,
@@ -63,6 +64,13 @@ identityRouter.delete(
   authorize('admin'),
   validateRequest(archiveUserSchema),
   identityController.archiveUser,
+)
+
+identityRouter.post(
+  '/admin/users/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreUserSchema),
+  identityController.restoreUser,
 )
 
 identityRouter.get(

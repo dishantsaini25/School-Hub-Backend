@@ -1,0 +1,56 @@
+{
+  "queryExtensions": [
+    {
+      "operations": [
+        "GET /admin/users", "GET /admin/students", "GET /admin/teachers", "GET /admin/parents",
+        "GET /admin/users/:id", "GET /admin/students/:id", "GET /admin/teachers/:id", "GET /admin/parents/:id"
+      ],
+      "properties": {
+        "status": { "default": "active", "type": "string", "enum": ["active", "archived", "all"] }
+      }
+    },
+    {
+      "operations": ["GET /admin/users", "GET /admin/students", "GET /admin/teachers", "GET /admin/parents"],
+      "properties": {
+        "q": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "sort": { "default": "newest", "type": "string", "enum": ["newest", "oldest", "nameAsc", "nameDesc"] }
+      }
+    },
+    {
+      "operations": ["GET /admin/users"],
+      "properties": {
+        "role": { "type": "string", "enum": ["admin", "teacher", "student", "parent"] }
+      }
+    }
+  ],
+  "restore": {
+    "after": "DELETE /admin/users/:id",
+    "contract": {
+      "method": "POST",
+      "path": "/admin/users/:id/restore",
+      "access": "admin",
+      "status": 200,
+      "output": "User",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 180 } },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "identity",
+      "middleware": ["<anonymous>", "<anonymous>", "restoreUser"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  }
+}

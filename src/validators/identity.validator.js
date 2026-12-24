@@ -11,15 +11,24 @@ const profile = {
 }
 
 const accountFields = { ...profile, password }
+const status = z.enum(['active', 'archived', 'all']).default('active')
+const accountList = {
+  ...pages,
+  status,
+  q: z.string().trim().min(1).max(180).optional(),
+  sort: z.enum(['newest', 'oldest', 'nameAsc', 'nameDesc']).default('newest'),
+}
+const scopedListQuery = z.strictObject(accountList)
+const accountDetailQuery = z.strictObject({ status })
 
 export const listUsersSchema = {
   body: z.strictObject({}),
-  query: z.strictObject(pages),
+  query: z.strictObject({ ...accountList, role: role.optional() }),
 }
 
 export const getUserSchema = {
   body: z.strictObject({}),
-  query: z.strictObject({}),
+  query: accountDetailQuery,
 }
 
 export const createUserSchema = {
@@ -37,14 +46,16 @@ export const archiveUserSchema = {
   query: z.strictObject({}),
 }
 
+export const restoreUserSchema = archiveUserSchema
+
 export const listStudentsSchema = {
   body: z.strictObject({}),
-  query: z.strictObject(pages),
+  query: scopedListQuery,
 }
 
 export const getStudentSchema = {
   body: z.strictObject({}),
-  query: z.strictObject({}),
+  query: accountDetailQuery,
 }
 
 export const createStudentSchema = {
@@ -64,12 +75,12 @@ export const archiveStudentSchema = {
 
 export const listTeachersSchema = {
   body: z.strictObject({}),
-  query: z.strictObject(pages),
+  query: scopedListQuery,
 }
 
 export const getTeacherSchema = {
   body: z.strictObject({}),
-  query: z.strictObject({}),
+  query: accountDetailQuery,
 }
 
 export const createTeacherSchema = {
@@ -89,12 +100,12 @@ export const archiveTeacherSchema = {
 
 export const listParentsSchema = {
   body: z.strictObject({}),
-  query: z.strictObject(pages),
+  query: scopedListQuery,
 }
 
 export const getParentSchema = {
   body: z.strictObject({}),
-  query: z.strictObject({}),
+  query: accountDetailQuery,
 }
 
 export const createParentSchema = {
