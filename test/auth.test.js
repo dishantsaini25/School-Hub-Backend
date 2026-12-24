@@ -9,6 +9,7 @@ import { startReplica } from './replica.js'
 
 const secret = () => randomBytes(24).toString('hex')
 Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
   DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
@@ -19,6 +20,7 @@ Object.assign(process.env, {
 })
 const { app } = await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
+const { authRouter } = await import('../src/routers/auth.router.js')
 const { connect } = await import('../src/config/database.js')
 const { env } = await import('../src/config/env.js')
 const { User } = await import('../src/models/user.model.js')
@@ -64,12 +66,19 @@ test('health is registered once and all academic operations require admin', asyn
 test('session transactions', { timeout: 90000 }, async (t) => {
   const uri = await startReplica(t)
   if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   env.MONGODB_URI = uri
   await connect()
+  assert.equal(User.db.name, 'schoolhub_test')
   const password = secret()
   const replacement = secret()
   let user
   t.beforeEach(async () => {
+    for (const path of ['/auth/login', '/auth/refresh']) {
+      const layer = authRouter.stack.find(({ route }) => route?.path === path)
+      const { handle } = layer.route.stack.find(({ handle }) => typeof handle.resetKey === 'function')
+      for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) handle.resetKey(key)
+    }
     user = await User.create({
       email: secret() + '@school.test',
       name: 'Teacher',
@@ -283,4 +292,71 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       await profile(fresh.body.data.accessToken).expect(200)
     },
   )
+
+  await t.test('wrong current password preserves both sessions, and a valid change clears the cookie and audits the actor', async () => {
+    const first = await login().expect(200)
+    const second = await login().expect(200)
+    const token = first.body.data.accessToken
+    const denied = await change(token, secret()).expect(400)
+    assert.equal(denied.body.message, 'Current password incorrect')
+    assert.ok(!denied.headers['set-cookie'])
+    assert.equal(await active(), 2)
+    await profile(token).expect(200)
+    await profile(second.body.data.accessToken).expect(200)
+    assert.equal(await Audit.countDocuments({ actorId: user.id, action: 'PATCH /auth/password' }), 0)
+
+    const changed = await change(token, password).expect(200)
+    assert.deepEqual(changed.body, { success: true, message: 'OK', data: null })
+    assert.equal(cookieOf(changed), 'school=')
+    assert.match(changed.headers['set-cookie'][0], /Path=\/api\/v1\/auth/)
+    assert.match(changed.headers['set-cookie'][0], /SameSite=Strict/)
+    assert.equal(await active(), 0)
+    for (const previous of [first, second]) {
+      await profile(previous.body.data.accessToken).expect(401)
+      await refresh(cookieOf(previous)).expect(401)
+    }
+    await login().expect(401)
+    await login(replacement).expect(200)
+    const events = await Audit.find({ action: 'PATCH /auth/password', actorId: user.id })
+    assert.equal(events.length, 1)
+    assert.equal(events[0].target, user.id)
+    assert.equal(events[0].before, undefined)
+    for (const sensitive of [password, replacement, token])
+      assert.ok(!JSON.stringify(events[0]).includes(sensitive))
+  })
+
+  for (const changeFirst of [true, false]) {
+    await t.test(`self-change and refresh serialize when ${changeFirst ? 'change' : 'refresh'} commits first`, async (t) => {
+      const current = await login().expect(200)
+      const other = await login().expect(200)
+      const token = current.body.data.accessToken
+      let attempts = 0
+      if (changeFirst) {
+        const claim = Login.findOneAndUpdate
+        t.mock.method(Login, 'findOneAndUpdate', async function (...args) {
+          if (++attempts === 1) {
+            assert.equal(await active(), 2)
+            await change(token, password).expect(200)
+          }
+          return claim.apply(this, args)
+        })
+        const denied = await refresh(cookieOf(other)).expect(401)
+        assert.ok(!denied.headers['set-cookie'])
+      } else {
+        const revoke = Login.updateMany
+        let rotated
+        t.mock.method(Login, 'updateMany', async function (...args) {
+          if (++attempts === 1) rotated = await refresh(cookieOf(other)).expect(200)
+          return revoke.apply(this, args)
+        })
+        await change(token, password).expect(200)
+        await profile(rotated.body.data.accessToken).expect(401)
+        await refresh(cookieOf(rotated)).expect(401)
+      }
+      assert.equal(attempts, 2)
+      assert.equal(await active(), 0)
+      await profile(token).expect(401)
+      await refresh(cookieOf(other)).expect(401)
+    })
+  }
 })

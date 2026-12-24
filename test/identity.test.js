@@ -21,6 +21,7 @@ const { app } = await import('../src/app.js')
 const { connect } = await import('../src/config/database.js')
 const { env } = await import('../src/config/env.js')
 const { contract } = await import('../src/contracts/index.js')
+const { authRouter } = await import('../src/routers/auth.router.js')
 const { linked } = await import('../src/services/parentLink.service.js')
 const { makeUser } = await import('../src/services/identity.service.js')
 const { Audit } = await import('../src/models/audit.model.js')
@@ -54,6 +55,7 @@ const profile = () => ({
 const login = ({ email, password }) =>
   api.post(auth + '/login').send({ email, password })
 const restorePath = (id) => adminPath('users') + '/' + id + '/restore'
+const resetPath = (id) => adminPath('users') + '/' + id + '/password'
 const refresh = (cookie) => api.post(auth + '/refresh').set('X-Portal', '1').set('Cookie', cookie).send({})
 const cookieOf = (res) => res.headers['set-cookie'][0].split(';')[0]
 const tokenOf = (res) => res.body.data.accessToken
@@ -71,6 +73,12 @@ test('the restore operation requires admin authentication', async () => {
   const route = contract.find((r) => r.method === 'POST' && r.path === '/admin/users/:id/restore')
   assert.equal(route?.access, 'admin')
   await api.post(restorePath(absentId)).send({ reason: 'Review' }).expect(401)
+})
+
+test('the password reset operation requires admin authentication', async () => {
+  const route = contract.find((r) => r.method === 'PATCH' && r.path === '/admin/users/:id/password')
+  assert.equal(route?.access, 'admin')
+  await api.patch(resetPath(absentId)).send({ newPassword: secret(), reason: 'Review' }).expect(401)
 })
 
 test('all 20 account operations are registered once and require authentication', async () => {
@@ -737,5 +745,248 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
       assert.equal(unchanged.archived, false)
       assert.equal(unchanged.archiveReason, undefined)
     })
+  })
+})
+
+test('administrative credential resets on an isolated replica', { timeout: 90000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
+  env.MONGODB_URI = uri
+  await connect()
+  assert.equal(User.db.name, 'schoolhub_test')
+
+  const getLimiter = (path) => authRouter.stack.find(({ route }) => route?.path === path)
+    .route.stack.find(({ handle }) => typeof handle.resetKey === 'function').handle
+  t.beforeEach(() => {
+    for (const path of ['/auth/login', '/auth/refresh']) {
+      const limiter = getLimiter(path)
+      for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) limiter.resetKey(key)
+    }
+  })
+
+  async function fixture(role = 'student', options = {}) {
+    const { password, ...fields } = profile()
+    const user = await User.create({
+      ...fields, role, passwordHash: await bcrypt.hash(password, 4), ...options,
+    })
+    return { user, email: user.email, password }
+  }
+
+  const admin = await fixture('admin')
+  const adminSession = await login(admin).expect(200)
+  const adminToken = tokenOf(adminSession)
+  const newPassword = secret()
+  const resetBody = { newPassword, reason: '  Approved reset  ' }
+  const reset = (target, body = resetBody, token = adminToken) => send('patch', resetPath(target), token, body)
+  const profileFor = (session) => send('get', auth + '/me', tokenOf(session))
+  const archive = (target) => send('delete', adminPath('users') + '/' + target, adminToken, { reason: 'Archive race' })
+  const selfChange = (session, target, password) => send('patch', auth + '/password', tokenOf(session), {
+    currentPassword: target.password, newPassword: password,
+  })
+
+  async function assertRetired(session) {
+    await profileFor(session).expect(401)
+    await refresh(cookieOf(session)).expect(401)
+  }
+
+  function beforeUserSave(testContext, target, field, competingOperation) {
+    const save = User.prototype.save
+    let attempts = 0
+    testContext.mock.method(User.prototype, 'save', async function (...args) {
+      if (this.id === target && this.isModified(field) && ++attempts === 1) await competingOperation()
+      return save.apply(this, args)
+    })
+    return () => assert.ok(attempts > 0, 'The competing operation must run at the User write boundary')
+  }
+
+  for (const role of ['student', 'teacher', 'parent']) {
+    await t.test(`resets an active ${role} and retires only the target sessions`, async () => {
+      const target = await fixture(role)
+      const unrelated = await fixture('parent')
+      const unrelatedSession = await login(unrelated).expect(200)
+      const before = await login(target).expect(200)
+      const another = await login(target).expect(200)
+      const result = await reset(target.user.id).expect(200)
+      assert.deepEqual(result.body, { success: true, message: 'OK', data: null })
+      assert.ok(!result.headers['set-cookie'])
+      const stored = await User.findById(target.user.id)
+      for (const key of ['id', 'role', 'name', 'email', 'phone', 'archived', 'archiveReason'])
+        assert.equal(stored[key], target.user[key])
+      assert.equal(await activeLogins(target.user.id), 0)
+      await assertRetired(before)
+      await assertRetired(another)
+      await profileFor(adminSession).expect(200)
+      await profileFor(unrelatedSession).expect(200)
+      await login(target).expect(401)
+      await login({ ...target, password: newPassword }).expect(200)
+      const events = await Audit.find({ action: 'PATCH /admin/users/:id/password', target: target.user.id })
+      assert.equal(events.length, 1)
+      const [event] = events
+      assert.equal(String(event.actorId), admin.user.id)
+      assert.equal(event.reason, 'Approved reset')
+      assert.equal(event.before, undefined)
+      const record = JSON.stringify(event)
+      for (const material of [target.password, newPassword, tokenOf(before), cookieOf(before).split('=')[1]])
+        assert.ok(!record.includes(material))
+    })
+  }
+
+  await t.test('enforces authorization, target state and strict credentials and reason', async () => {
+    const target = await fixture()
+    const peer = await fixture('admin')
+    const archived = await fixture('student', { archived: true })
+    const studentSession = await login(target).expect(200)
+    await reset(target.user.id, resetBody, tokenOf(studentSession)).expect(403)
+    await reset(admin.user.id).expect(403)
+    await reset(peer.user.id).expect(403)
+    await reset(archived.user.id).expect(404)
+    await reset(absentId).expect(404)
+    await reset('malformed').expect(400)
+    for (const body of [
+      { newPassword },
+      { ...resetBody, reason: ' ' },
+      { ...resetBody, reason: false },
+      { ...resetBody, reason: 'x'.repeat(181) },
+      { ...resetBody, reason: 'Note: ' + newPassword },
+      { ...resetBody, newPassword: ' ' + newPassword + ' ', reason: newPassword },
+      { ...resetBody, newPassword: 'x'.repeat(11) },
+      { ...resetBody, newPassword: 'é'.repeat(37) },
+      { ...resetBody, confirmation: newPassword },
+    ]) await reset(target.user.id, body).expect(400)
+    await reset(target.user.id).query({ reason: 'unsupported' }).expect(400)
+    await profileFor(studentSession).expect(200)
+    assert.equal(await Audit.countDocuments({
+      action: 'PATCH /admin/users/:id/password',
+      target: { $in: [target.user.id, peer.user.id, archived.user.id, admin.user.id, absentId] },
+    }), 0)
+  })
+
+  await t.test('audit failure rolls back the credential and revocation together', async (t) => {
+    const target = await fixture()
+    const before = await login(target).expect(200)
+    const create = Audit.create
+    t.mock.method(Audit, 'create', async function (event) {
+      if (event.action === 'PATCH /admin/users/:id/password') {
+        assert.equal(await activeLogins(target.user.id), 0)
+        throw Object.assign(new Error('Audit unavailable'), { http: 409 })
+      }
+      return create.call(this, event)
+    })
+    await reset(target.user.id).expect(409)
+    await profileFor(before).expect(200)
+    await refresh(cookieOf(before)).expect(200)
+    await login(target).expect(200)
+    await login({ ...target, password: newPassword }).expect(401)
+    assert.equal(await Audit.countDocuments({ target: target.user.id, action: 'PATCH /admin/users/:id/password' }), 0)
+  })
+
+  for (const resetFirst of [true, false]) {
+    await t.test(`reset and login serialize when ${resetFirst ? 'reset' : 'login'} commits first`, async (t) => {
+      const target = await fixture()
+      if (resetFirst) {
+        const compare = bcrypt.compare
+        let resetCommitted = false
+        t.mock.method(bcrypt, 'compare', async (...args) => {
+          const valid = await compare(...args)
+          assert.equal(valid, true)
+          await reset(target.user.id).expect(200)
+          resetCommitted = true
+          return valid
+        }, { times: 1 })
+        const denied = await login(target).expect(401)
+        assert.ok(resetCommitted)
+        assert.ok(!denied.headers['set-cookie'])
+      } else {
+        let signedIn
+        const crossed = beforeUserSave(t, target.user.id, 'passwordHash', async () => {
+          signedIn = await login(target).expect(200)
+        })
+        await reset(target.user.id).expect(200)
+        crossed()
+        await assertRetired(signedIn)
+      }
+      assert.equal(await activeLogins(target.user.id), 0)
+      await login({ ...target, password: newPassword }).expect(200)
+    })
+
+    await t.test(`reset and refresh serialize when ${resetFirst ? 'reset' : 'refresh'} commits first`, async (t) => {
+      const target = await fixture()
+      const before = await login(target).expect(200)
+      let attempts = 0
+      if (resetFirst) {
+        const claim = Login.findOneAndUpdate
+        t.mock.method(Login, 'findOneAndUpdate', async function (...args) {
+          if (++attempts === 1) {
+            assert.equal(await activeLogins(target.user.id), 1)
+            await reset(target.user.id).expect(200)
+          }
+          return claim.apply(this, args)
+        })
+        const denied = await refresh(cookieOf(before)).expect(401)
+        assert.ok(!denied.headers['set-cookie'])
+      } else {
+        const revoke = Login.updateMany
+        let rotated
+        t.mock.method(Login, 'updateMany', async function (filter, ...args) {
+          if (String(filter.userId) === target.user.id && ++attempts === 1) {
+            rotated = await refresh(cookieOf(before)).expect(200)
+          }
+          return revoke.call(this, filter, ...args)
+        })
+        await reset(target.user.id).expect(200)
+        await assertRetired(rotated)
+      }
+      assert.equal(attempts, 2)
+      assert.equal(await activeLogins(target.user.id), 0)
+      await assertRetired(before)
+    })
+
+    await t.test(`self-change and reset serialize when ${resetFirst ? 'reset' : 'self-change'} commits first`, async (t) => {
+      const target = await fixture()
+      const before = await login(target).expect(200)
+      const selfPassword = secret()
+      const crossed = beforeUserSave(t, target.user.id, 'passwordHash', async () => {
+        if (resetFirst) await reset(target.user.id).expect(200)
+        else await selfChange(before, target, selfPassword).expect(200)
+      })
+      if (resetFirst) await selfChange(before, target, selfPassword).expect(401)
+      else await reset(target.user.id).expect(409)
+      crossed()
+      await assertRetired(before)
+      const accepted = resetFirst ? newPassword : selfPassword
+      const rejected = resetFirst ? selfPassword : newPassword
+      await login({ ...target, password: rejected }).expect(401)
+      await login({ ...target, password: accepted }).expect(200)
+    })
+
+    await t.test(`archive and reset serialize when ${resetFirst ? 'reset' : 'archive'} commits first`, async (t) => {
+      const target = await fixture()
+      const before = await login(target).expect(200)
+      const crossed = beforeUserSave(t, target.user.id, resetFirst ? 'archived' : 'passwordHash', async () => {
+        if (resetFirst) await reset(target.user.id).expect(200)
+        else await archive(target.user.id).expect(200)
+      })
+      if (resetFirst) await archive(target.user.id).expect(200)
+      else await reset(target.user.id).expect(404)
+      crossed()
+      const stored = await User.findById(target.user.id).select('+passwordHash')
+      assert.equal(stored.archived, true)
+      assert.equal(await bcrypt.compare(resetFirst ? newPassword : target.password, stored.passwordHash), true)
+      await assertRetired(before)
+    })
+  }
+
+  await t.test('a competing reset cannot overwrite the credential committed by another reset', async (t) => {
+    const target = await fixture()
+    const winner = secret()
+    const crossed = beforeUserSave(t, target.user.id, 'passwordHash', () =>
+      reset(target.user.id, { newPassword: winner, reason: 'Winning reset' }).expect(200))
+    await reset(target.user.id).expect(409)
+    crossed()
+    await login({ ...target, password: newPassword }).expect(401)
+    await login({ ...target, password: winner }).expect(200)
+    const events = await Audit.find({ target: target.user.id, action: 'PATCH /admin/users/:id/password' })
+    assert.deepEqual(events.map(({ reason }) => reason), ['Winning reset'])
   })
 })

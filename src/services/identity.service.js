@@ -8,6 +8,7 @@ import { check } from '../utils/error.util.js'
 import { page } from '../utils/pagination.util.js'
 import { archiveRecord, saveRecord } from './crud.service.js'
 import { audit } from './audit.service.js'
+import { replacePassword } from './auth.service.js'
 import { runWrite } from './write.service.js'
 import { User } from '../models/user.model.js'
 import { active, same } from '../utils/records.util.js'
@@ -154,6 +155,26 @@ export function restoreUser(input) {
     await revokeSessions(doc._id)
     await audit(actor, action, key, body.reason, JSON.stringify({ archived: true }))
     return doc
+  })
+}
+
+export function resetUserPassword(input) {
+  let expected
+  return runWrite(input, { action: 'PATCH /admin/users/:id/password' }, async ({ key, body }) => {
+    const user = check(
+      await User.findOne({ _id: key, ...active }).select('+passwordHash'),
+      404,
+      'Record unavailable',
+    )
+    check(['student', 'teacher', 'parent'].includes(user.role), 403, 'Password reset target denied')
+    const credential = body.newPassword.trim()
+    check(!credential || !body.reason.includes(credential), 400, 'Reset reason must not include the new password')
+    // Keep the original credential across retries. Login and profile writes can
+    // change the document version without changing the credential.
+    expected ??= { passwordHash: user.passwordHash }
+    check(user.passwordHash === expected.passwordHash, 409, 'Password changed during reset')
+    await replacePassword(user, body.newPassword)
+    return null
   })
 }
 

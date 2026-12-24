@@ -52,5 +52,38 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  "reset": {
+    "after": "POST /admin/users/:id/restore",
+    "contract": {
+      "method": "PATCH",
+      "path": "/admin/users/:id/password",
+      "access": "admin",
+      "status": 200,
+      "output": "null",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "newPassword": { "type": "string", "minLength": 12 },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 180 }
+        },
+        "required": ["newPassword", "reason"],
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "identity",
+      "middleware": ["<anonymous>", "<anonymous>", "resetUserPassword"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
   }
 }

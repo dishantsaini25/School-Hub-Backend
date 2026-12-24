@@ -40,6 +40,12 @@ export async function restoreUser(req, res) {
   return sendSuccess(res, 200, outcome.data)
 }
 
+export async function resetUserPassword(req, res) {
+  const outcome = await identityService.resetUserPassword(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
 export async function listStudents(req, res) {
   const input = requestContext(req, res)
   return sendList(res, 200, await identityService.listStudents(input))

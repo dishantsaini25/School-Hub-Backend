@@ -123,9 +123,15 @@ export function me({ actor }) {
   return get(User, actor.id)
 }
 
+export async function replacePassword(user, password) {
+  user.passwordHash = await bcrypt.hash(password, 12)
+  await user.save()
+  await Login.updateMany({ userId: user.id, ...active }, { archived: true })
+}
+
 // Recheck the session inside the transaction before changing credentials and revoking all logins.
 export function changePassword(input) {
-  return runWrite(input, { action: 'PATCH /auth/password' }, async ({ actor, body, defer }) => {
+  return runWrite({ ...input, key: input.actor.id }, { action: 'PATCH /auth/password' }, async ({ actor, body, defer }) => {
     // Authorization ran before the transaction and may predate a retry.
     check(await activeSession(actor.id, actor.sid), 401, 'Session expired')
     const user = check(
@@ -138,9 +144,7 @@ export function changePassword(input) {
       400,
       'Current password incorrect',
     )
-    user.passwordHash = await bcrypt.hash(body.newPassword, 12)
-    await user.save()
-    await Login.updateMany({ userId: actor.id }, { archived: true })
+    await replacePassword(user, body.newPassword)
     defer({ kind: 'clearCookie', name: 'school', options: cookie })
     return null
   })

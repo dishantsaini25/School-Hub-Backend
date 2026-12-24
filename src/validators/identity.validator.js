@@ -48,6 +48,11 @@ export const archiveUserSchema = {
 
 export const restoreUserSchema = archiveUserSchema
 
+export const resetUserPasswordSchema = {
+  body: z.strictObject({ newPassword: password, ...reason }),
+  query: z.strictObject({}),
+}
+
 export const listStudentsSchema = {
   body: z.strictObject({}),
   query: scopedListQuery,
