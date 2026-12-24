@@ -85,5 +85,50 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  "classTeacherSections": {
+    "after": "GET /teacher/classes",
+    "contract": {
+      "method": "GET",
+      "path": "/teacher/class-teacher-sections",
+      "access": "teacher",
+      "status": 200,
+      "output": "ClassTeacherSection[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "teacher",
+      "middleware": ["<anonymous>", "<anonymous>", "listClassTeacherSections"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  "attendance": {
+    "dailyRosterQuery": {
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "pattern": "^[a-f0-9]{24}$" },
+        "mode": { "type": "string", "const": "daily" }
+      },
+      "required": ["sectionId", "mode"],
+      "additionalProperties": false
+    },
+    "expectedRevision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "outputs": {
+      "GET /teacher/attendance": "AttendanceWithRevision[]",
+      "PATCH /teacher/attendance/:id": "AttendanceWithRevision"
+    }
   }
 }

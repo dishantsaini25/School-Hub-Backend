@@ -63,9 +63,17 @@ export const teacherDashboardCountsSchema = {
   query: z.strictObject({}),
 }
 
-export const listTeacherRosterSchema = {
+export const subjectRosterSchema = {
   body: z.strictObject({}),
   query: z.strictObject(rosterQueryFields),
+}
+
+export const listTeacherRosterSchema = {
+  body: subjectRosterSchema.body,
+  query: z.union([
+    subjectRosterSchema.query,
+    z.strictObject({ sectionId: id, mode: z.literal('daily') }),
+  ]),
 }
 
 export const listTeacherTimetableSchema = {
@@ -144,7 +152,7 @@ export const createAttendanceSchema = {
 }
 
 export const correctAttendanceSchema = {
-  body: z.strictObject({ status: attendanceStatus, ...reason }),
+  body: z.strictObject({ status: attendanceStatus, ...reason, expectedRevision: z.int().nonnegative().optional() }),
   query: z.strictObject({}),
 }
 

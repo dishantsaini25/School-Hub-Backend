@@ -31,6 +31,10 @@ export async function listTeacherClasses(req, res) {
   return sendSuccess(res, 200, await teacherService.listTeacherClasses(input))
 }
 
+export async function listClassTeacherSections(req, res) {
+  return sendSuccess(res, 200, await teacherService.listClassTeacherSections(requestContext(req, res)))
+}
+
 export async function teacherDashboardCounts(req, res) {
   const input = requestContext(req, res)
   return sendSuccess(res, 200, await teacherService.teacherDashboardCounts(input))

@@ -49,6 +49,14 @@ export const teacherContract = [
   }),
   entry({
     method: 'GET',
+    path: '/teacher/class-teacher-sections',
+    access: 'teacher',
+    status: 200,
+    output: 'ClassTeacherSection[]',
+    schema: listTeacherClassesSchema,
+  }),
+  entry({
+    method: 'GET',
     path: '/teacher/dashboard',
     access: 'teacher',
     status: 200,
@@ -174,7 +182,7 @@ export const teacherContract = [
     path: '/teacher/attendance',
     access: 'teacher',
     status: 200,
-    output: 'Attendance[]',
+    output: 'AttendanceWithRevision[]',
     schema: listAttendanceSchema,
   }),
   entry({
@@ -190,7 +198,7 @@ export const teacherContract = [
     path: '/teacher/attendance/:id',
     access: 'teacher',
     status: 200,
-    output: 'Attendance',
+    output: 'AttendanceWithRevision',
     schema: correctAttendanceSchema,
   }),
   entry({

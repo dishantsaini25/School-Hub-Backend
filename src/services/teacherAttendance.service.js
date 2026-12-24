@@ -5,8 +5,12 @@ import { active, get, same } from '../utils/records.util.js'
 import { current } from './academicScope.service.js'
 import { audit } from './audit.service.js'
 import { runWrite } from './write.service.js'
-import { teacherAcademicScope, allocationPairs, pairFilter, checkSectionStudents, allowedSection, checkStudentMembership } from './teacherScope.service.js'
+import { teacherAcademicScope, allocationPairs, pairFilter, checkSectionStudents, allowedSection, checkStudentMembership, sectionEnrollmentFilter } from './teacherScope.service.js'
 import { Attendance } from '../models/attendance.model.js'
+import { AcademicSession } from '../models/academicSession.model.js'
+import { Allocation } from '../models/allocation.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { Section } from '../models/section.model.js'
 
 // Period zero represents section attendance. Subject periods also need a subject for allocation checks.
 export function checkAttendancePeriod(period, subjectId) {
@@ -34,6 +38,36 @@ async function attendanceSection(teacherId, record) {
   return section
 }
 
+// Use the same documents written by academic changes so concurrent updates
+// conflict and the retried transaction rechecks authority and membership.
+async function guardAttendanceScope(section, { id: teacherId }, subjectId, enrollments) {
+  const increment = { $inc: { __v: 1 } }
+  const options = { timestamps: false }
+  const session = await AcademicSession.updateOne(
+    { _id: section.sessionId, isCurrent: true, ...active }, increment, options,
+  )
+  check(session.modifiedCount === 1, 409, 'Academic session changed')
+  const sectionWrite = await Section.updateOne(
+    { _id: section._id, sessionId: section.sessionId, ...active,
+      ...(subjectId === undefined ? { classTeacherId: teacherId } : {}) }, increment, options,
+  )
+  check(sectionWrite.modifiedCount === 1, 409, 'Attendance section changed')
+  if (subjectId !== undefined) {
+    const allocation = await Allocation.updateOne(
+      { teacherId, sectionId: section._id, subjectId, ...active }, increment, options,
+    )
+    check(allocation.modifiedCount === 1, 403, 'Subject allocation required')
+  }
+  const roster = await Enrollment.updateMany(
+    { ...sectionEnrollmentFilter(section), _id: { $in: enrollments.map(({ _id }) => _id) } },
+    increment, options,
+  )
+  check(roster.modifiedCount === enrollments.length, 409, 'Attendance roster changed')
+}
+
+const revisionOf = (record) => record.__v ?? 0
+const attendanceWithRevision = (record) => ({ ...record.toJSON(), revision: revisionOf(record) })
+
 export async function listAttendance({ actor }) {
   const { classTeacherSectionIds, validAllocationsBySection } = await teacherAcademicScope(actor.id)
   const pairs = allocationPairs(validAllocationsBySection).map((pair) => ({
@@ -47,15 +81,17 @@ export async function listAttendance({ actor }) {
       subjectId: { $exists: false },
     })
   }
-  return Attendance.find({ ...active, markedBy: actor.id, ...pairFilter(pairs) })
+  const rows = await Attendance.find({ ...active, markedBy: actor.id, ...pairFilter(pairs) })
     .sort({ date: -1, period: 1, _id: -1 })
+  return rows.map(attendanceWithRevision)
 }
 
 export function createAttendance(input) {
   return runWrite(input, { action: 'POST /teacher/attendance/bulk', auditMode: 'custom' }, async ({ actor, body }) => {
     const { entries, ...scope } = body
     const section = await attendanceSection(actor.id, scope)
-    await checkSectionStudents(section, entries.map((entry) => entry.studentId))
+    const enrollments = await checkSectionStudents(section, entries.map((entry) => entry.studentId))
+    await guardAttendanceScope(section, actor, scope.subjectId, enrollments)
     const rows = await Attendance.insertMany(entries.map((entry) => ({
       ...entry,
       ...scope,
@@ -71,11 +107,18 @@ export function correctAttendance(input) {
     const record = await get(Attendance, key)
     check(same(record.markedBy, actor.id), 403, 'Attendance ownership required')
     const section = await attendanceSection(actor.id, record)
-    await checkStudentMembership(section, record.studentId)
+    const enrollment = await checkStudentMembership(section, record.studentId)
+    if (body.expectedRevision !== undefined) {
+      check(body.expectedRevision === revisionOf(record), 409, 'Attendance revision changed')
+    }
+    await guardAttendanceScope(section, actor, record.subjectId, [enrollment])
     const before = JSON.stringify({ status: record.status })
-    record.status = body.status
-    await record.save()
+    const updated = check(await Attendance.findOneAndUpdate(
+      { _id: key, ...active, __v: record.__v ?? { $exists: false } },
+      { $set: { status: body.status }, $inc: { __v: 1 } },
+      { returnDocument: 'after', runValidators: true },
+    ), 409, 'Attendance revision changed')
     await audit(actor, 'PATCH /teacher/attendance/:id', key, body.reason, before)
-    return record
+    return attendanceWithRevision(updated)
   })
 }

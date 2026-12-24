@@ -132,7 +132,7 @@ export function loadRegression() {
   const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
     [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
   const additions = validateAdditions(baseline, inventories)
-  const { queryExtensions, restore, reset } = read('../fixtures/v51-contract-delta.json')
+  const { queryExtensions, restore, reset, classTeacherSections, attendance } = read('../fixtures/v51-contract-delta.json')
   const entries = new Map(baseline.contract.map((contract) => [operationKey(contract), contract]))
   for (const { operations, properties } of queryExtensions) {
     assertUnique(operations, 'V5.1 query extension')
@@ -147,7 +147,8 @@ export function loadRegression() {
   }
   assert.equal(operationKey(restore.contract), 'POST /admin/users/:id/restore')
   assert.equal(operationKey(reset.contract), 'PATCH /admin/users/:id/password')
-  for (const { contract, runtime, after } of [restore, reset]) {
+  assert.equal(operationKey(classTeacherSections.contract), 'GET /teacher/class-teacher-sections')
+  for (const { contract, runtime, after } of [restore, reset, classTeacherSections]) {
     const key = operationKey(contract)
     assert.ok(!entries.has(key))
     assert.ok(entries.has(after))
@@ -156,6 +157,20 @@ export function loadRegression() {
     checkMiddleware(runtime, key)
     entries.set(key, contract)
   }
+  const roster = entries.get('GET /teacher/classes/:id/students')
+  const { $schema, ...subjectQuery } = roster.query
+  checkSchema({ $schema, ...attendance.dailyRosterQuery }, 'Daily roster query')
+  roster.query = { $schema, anyOf: [subjectQuery, attendance.dailyRosterQuery] }
+  const revision = entries.get('PATCH /teacher/attendance/:id').body
+  assert.ok(!Object.hasOwn(revision.properties, 'expectedRevision'))
+  revision.properties.expectedRevision = attendance.expectedRevision
+  checkSchema(revision, 'Attendance correction')
+  exactFields(attendance.outputs, ['GET /teacher/attendance', 'PATCH /teacher/attendance/:id'],
+    'H1 response extensions')
+  for (const [key, output] of Object.entries(attendance.outputs)) entries.get(key).output = output
+  const teacherStart = additions.findIndex(({ runtime }) => runtime.group === 'teacher')
+  assert.ok(teacherStart >= 0)
+  additions.splice(teacherStart, 0, classTeacherSections)
   return { baseline, additions: [restore, reset, ...additions] }
 }
 

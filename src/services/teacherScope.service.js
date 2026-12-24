@@ -3,6 +3,7 @@ import { active, get, same } from '../utils/records.util.js'
 import { account } from './identity.service.js'
 import { allowed, current, enrolled } from './academicScope.service.js'
 import { Allocation } from '../models/allocation.model.js'
+import { AcademicSession } from '../models/academicSession.model.js'
 import { Class } from '../models/class.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
@@ -17,12 +18,24 @@ export function sectionEnrollmentFilter(section) {
 }
 
 export async function findTeacherRoster(section) {
-  const enrollments = await Enrollment.find(sectionEnrollmentFilter(section)).populate({
+  const enrollments = await Enrollment.find(sectionEnrollmentFilter(section)).sort({ _id: 1 }).populate({
     path: 'studentId',
     select: '_id name code',
     match: { ...active, role: 'student' },
   })
   return enrollments.filter((enrollment) => enrollment.studentId)
+}
+
+export async function classTeacherSections(teacherId) {
+  const session = await AcademicSession.findOne({ isCurrent: true, ...active }).select('_id')
+  if (!session) return []
+  const sections = await Section.find({ classTeacherId: teacherId, sessionId: session._id, ...active })
+    .select('name classId sessionId')
+    .sort({ name: 1, _id: 1 })
+    .populate({ path: 'classId', match: active, select: '_id name' })
+  return sections.filter(({ classId }) => classId).map(({ _id, name, classId, sessionId }) => ({
+    _id, name, classId: { _id: classId._id, name: classId.name }, sessionId,
+  }))
 }
 
 // Class leadership and subject allocation grant different access. Keep both relationships scoped to current sections.
@@ -119,6 +132,7 @@ export async function checkSectionStudents(section, studentIds) {
     enrollments.flatMap((row) => (row.studentId ? [String(row.studentId._id)] : [])),
   )
   check(keys.every((key) => enrolled.has(key)), 400, 'Student is unavailable in this section')
+  return enrollments
 }
 
 export async function allowedSection(teacherId, sectionId, subjectId) {
@@ -140,4 +154,5 @@ export async function checkStudentMembership(section, studentId) {
   const enrollment = await enrolled(studentId, section.sessionId)
   check(same(enrollment.sectionId, section._id), 400, 'Student is outside this section')
   check(await account(studentId, 'student'), 400, 'Student unavailable')
+  return enrollment
 }
