@@ -132,7 +132,7 @@ export function loadRegression() {
   const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
     [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
   const additions = validateAdditions(baseline, inventories)
-  const { queryExtensions, restore } = read('../fixtures/v51-contract-delta.json')
+  const { queryExtensions, restore, reset } = read('../fixtures/v51-contract-delta.json')
   const entries = new Map(baseline.contract.map((contract) => [operationKey(contract), contract]))
   for (const { operations, properties } of queryExtensions) {
     assertUnique(operations, 'V5.1 query extension')
@@ -146,12 +146,17 @@ export function loadRegression() {
     }
   }
   assert.equal(operationKey(restore.contract), 'POST /admin/users/:id/restore')
-  assert.ok(!entries.has(operationKey(restore.contract)))
-  assert.ok(entries.has(restore.after))
-  checkSchema(restore.contract.body, 'restore body')
-  checkSchema(restore.contract.query, 'restore query')
-  checkMiddleware(restore.runtime, 'restore runtime')
-  return { baseline, additions: [restore, ...additions] }
+  assert.equal(operationKey(reset.contract), 'PATCH /admin/users/:id/password')
+  for (const { contract, runtime, after } of [restore, reset]) {
+    const key = operationKey(contract)
+    assert.ok(!entries.has(key))
+    assert.ok(entries.has(after))
+    checkSchema(contract.body, key + ' body')
+    checkSchema(contract.query, key + ' query')
+    checkMiddleware(runtime, key)
+    entries.set(key, contract)
+  }
+  return { baseline, additions: [restore, reset, ...additions] }
 }
 
 export function assertContractParity(contract, baseline, additions) {

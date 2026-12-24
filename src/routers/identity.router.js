@@ -9,6 +9,7 @@ import {
   updateUserSchema,
   archiveUserSchema,
   restoreUserSchema,
+  resetUserPasswordSchema,
   listStudentsSchema,
   getStudentSchema,
   createStudentSchema,
@@ -71,6 +72,13 @@ identityRouter.post(
   authorize('admin'),
   validateRequest(restoreUserSchema),
   identityController.restoreUser,
+)
+
+identityRouter.patch(
+  '/admin/users/:id/password',
+  authorize('admin'),
+  validateRequest(resetUserPasswordSchema),
+  identityController.resetUserPassword,
 )
 
 identityRouter.get(

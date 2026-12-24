@@ -5,6 +5,7 @@ import {
   updateUserSchema,
   archiveUserSchema,
   restoreUserSchema,
+  resetUserPasswordSchema,
   listStudentsSchema,
   getStudentSchema,
   createStudentSchema,
@@ -75,6 +76,14 @@ export const identityContract = [
     status: 200,
     output: 'User',
     schema: restoreUserSchema,
+  }),
+  entry({
+    method: 'PATCH',
+    path: '/admin/users/:id/password',
+    access: 'admin',
+    status: 200,
+    output: 'null',
+    schema: resetUserPasswordSchema,
   }),
   entry({
     method: 'GET',
