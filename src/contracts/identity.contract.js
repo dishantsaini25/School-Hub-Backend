@@ -4,6 +4,7 @@ import {
   createUserSchema,
   updateUserSchema,
   archiveUserSchema,
+  restoreUserSchema,
   listStudentsSchema,
   getStudentSchema,
   createStudentSchema,
@@ -66,6 +67,14 @@ export const identityContract = [
     status: 200,
     output: 'User',
     schema: archiveUserSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/admin/users/:id/restore',
+    access: 'admin',
+    status: 200,
+    output: 'User',
+    schema: restoreUserSchema,
   }),
   entry({
     method: 'GET',

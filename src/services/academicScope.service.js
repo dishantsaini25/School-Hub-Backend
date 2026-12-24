@@ -6,7 +6,7 @@ import { Section } from '../models/section.model.js'
 import { Subject } from '../models/subject.model.js'
 import { active, get, same } from '../utils/records.util.js'
 import { check } from '../utils/error.util.js'
-import { account } from './identity.service.js'
+import { account, guardActiveAccount } from './identity.service.js'
 
 export async function current() {
   return check(
@@ -63,7 +63,7 @@ export async function allowed(teacherId, sectionId, subjectId = undefined) {
 
 export async function seat(doc) {
   check(doc, 400, 'Enrollment required')
-  check(await account(doc.studentId, 'student'), 400, 'Student unavailable')
+  check(await guardActiveAccount(doc.studentId, 'student'), 400, 'Student unavailable')
   const session = await get(AcademicSession, doc.sessionId)
   const section = await get(Section, doc.sectionId)
   check(same(section.sessionId, session._id), 400, 'Section session mismatch')

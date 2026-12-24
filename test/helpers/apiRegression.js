@@ -131,7 +131,27 @@ export function loadRegression() {
   const baseline = read('../fixtures/v4-baseline.json')
   const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
     [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
-  return { baseline, additions: validateAdditions(baseline, inventories) }
+  const additions = validateAdditions(baseline, inventories)
+  const { queryExtensions, restore } = read('../fixtures/v51-contract-delta.json')
+  const entries = new Map(baseline.contract.map((contract) => [operationKey(contract), contract]))
+  for (const { operations, properties } of queryExtensions) {
+    assertUnique(operations, 'V5.1 query extension')
+    for (const key of operations) {
+      const entry = entries.get(key)
+      assert.ok(entry, key + ' must be a frozen operation')
+      for (const name of Object.keys(properties))
+        assert.ok(!Object.hasOwn(entry.query.properties, name), key + ' must keep its existing ' + name)
+      Object.assign(entry.query.properties, properties)
+      checkSchema(entry.query, key + ' extended query')
+    }
+  }
+  assert.equal(operationKey(restore.contract), 'POST /admin/users/:id/restore')
+  assert.ok(!entries.has(operationKey(restore.contract)))
+  assert.ok(entries.has(restore.after))
+  checkSchema(restore.contract.body, 'restore body')
+  checkSchema(restore.contract.query, 'restore query')
+  checkMiddleware(restore.runtime, 'restore runtime')
+  return { baseline, additions: [restore, ...additions] }
 }
 
 export function assertContractParity(contract, baseline, additions) {
@@ -143,6 +163,13 @@ export function assertContractParity(contract, baseline, additions) {
     baseline.contract, 'Frozen contract and original relative order')
   assert.deepEqual(actual.filter((entry) => !legacyKeys.has(operationKey(entry))),
     additions.map((addition) => addition.contract), 'Approved additive contract and order')
+  for (const { contract: entry, after } of additions) {
+    if (after) {
+      const index = actual.findIndex((operation) => operationKey(operation) === after)
+      assert.ok(index >= 0, 'Approved placement anchor: ' + after)
+      assert.equal(operationKey(actual[index + 1]), operationKey(entry), 'Approved additive placement')
+    }
+  }
 }
 
 export function assertApiMount(app, router) {

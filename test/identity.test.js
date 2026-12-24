@@ -8,6 +8,7 @@ import { startReplica } from './replica.js'
 
 const secret = () => randomBytes(24).toString('hex')
 Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
   DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
@@ -23,6 +24,7 @@ const { contract } = await import('../src/contracts/index.js')
 const { linked } = await import('../src/services/parentLink.service.js')
 const { makeUser } = await import('../src/services/identity.service.js')
 const { Audit } = await import('../src/models/audit.model.js')
+const { Login } = await import('../src/models/login.model.js')
 const { ParentLink } = await import('../src/models/parentLink.model.js')
 const { User } = await import('../src/models/user.model.js')
 const { AcademicSession } = await import('../src/models/academicSession.model.js')
@@ -51,14 +53,25 @@ const profile = () => ({
 })
 const login = ({ email, password }) =>
   api.post(auth + '/login').send({ email, password })
+const restorePath = (id) => adminPath('users') + '/' + id + '/restore'
+const refresh = (cookie) => api.post(auth + '/refresh').set('X-Portal', '1').set('Cookie', cookie).send({})
+const cookieOf = (res) => res.headers['set-cookie'][0].split(';')[0]
+const tokenOf = (res) => res.body.data.accessToken
+const activeLogins = (userId) => Login.countDocuments({ userId, archived: false })
 const send = (method, path, token, body) => {
   const req = api[method](path).auth(token, { type: 'bearer' })
   return body === undefined ? req : req.send(body)
 }
 const assertPrivate = (account) => {
-  for (const field of ['password', 'passwordHash', 'tokenHash'])
+  for (const field of ['password', 'passwordHash', 'tokenHash', '__v'])
     assert.ok(!Object.hasOwn(account, field), field + ' must stay private')
 }
+
+test('the restore operation requires admin authentication', async () => {
+  const route = contract.find((r) => r.method === 'POST' && r.path === '/admin/users/:id/restore')
+  assert.equal(route?.access, 'admin')
+  await api.post(restorePath(absentId)).send({ reason: 'Review' }).expect(401)
+})
 
 test('all 20 account operations are registered once and require authentication', async () => {
   for (const group of Object.keys(groups)) {
@@ -102,14 +115,17 @@ test('exactly three ParentLink operations require admin authentication', async (
 test('account management with isolated transactions', { timeout: 90000 }, async (t) => {
   const uri = await startReplica(t)
   if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   env.MONGODB_URI = uri
   await connect()
+  assert.equal(User.db.name, 'schoolhub_test')
 
   const admin = profile()
   const actor = await makeUser({ ...admin, role: 'admin', passwordHash: 'override' })
   const token = (await login(admin).expect(200)).body.data.accessToken
   const call = (method, group, id, body) =>
     send(method, adminPath(group) + (id ? '/' + id : ''), token, body)
+  const restore = (id, body = { reason: 'Approved return' }) => send('post', restorePath(id), token, body)
   const users = {}
 
   await t.test('makeUser persists a User with a generated bcrypt cost-12 hash', async () => {
@@ -143,6 +159,61 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
         assertPrivate(row)
       }
     }
+  })
+
+  await t.test('lists and reads account states with literal search, role scope and stable pages', async () => {
+    const createdAt = new Date('2025-01-01T00:00:00Z')
+    const sample = (name, role, extra = {}) => User.create({
+      name, role, createdAt, email: secret() + '@school.test', passwordHash: 'test-only', ...extra,
+    })
+    const a = await sample('Pilot[1] Alpha', 'student', { code: 'AB-Exact' })
+    const b = await sample('Pilot[1] Bravo', 'student', { archived: true })
+    const c = await sample('Pilot[1] Alpha', 'teacher')
+    await sample('Prefix Pilot[1]', 'student')
+    await sample('Pilot1 wrong regex match', 'student')
+    const list = async (query, group = 'users') => {
+      const res = await call('get', group).query(query).expect(200)
+      res.body.data.forEach(assertPrivate)
+      return { ids: res.body.data.map((row) => row._id), pagination: res.body.pagination }
+    }
+    const q = '  pILOT[1]  '
+    const all = { q, status: 'all' }
+    assert.deepEqual(await list({ q }), {
+      ids: [c.id, a.id], pagination: { page: 1, limit: 25, total: 2, totalPages: 1 },
+    })
+    assert.deepEqual((await list(all)).ids, [c.id, b.id, a.id])
+    assert.deepEqual((await list({ ...all, sort: 'oldest' })).ids, [a.id, b.id, c.id])
+    assert.deepEqual((await list({ ...all, sort: 'nameAsc' })).ids, [a.id, c.id, b.id])
+    assert.deepEqual((await list({ ...all, sort: 'nameDesc' })).ids, [b.id, c.id, a.id])
+    assert.deepEqual(await list({ ...all, role: 'student', limit: 1, page: 2 }), {
+      ids: [a.id], pagination: { page: 2, limit: 1, total: 2, totalPages: 2 },
+    })
+    assert.deepEqual(await list({ ...all, limit: 2, page: 3 }), {
+      ids: [], pagination: { page: 3, limit: 2, total: 3, totalPages: 2 },
+    })
+    assert.deepEqual((await list({ q, status: 'archived' }, 'students')).ids, [b.id])
+    assert.deepEqual((await list(all, 'students')).ids, [b.id, a.id])
+    assert.deepEqual((await list({ q: ` ${a.email.toUpperCase()} ` })).ids, [a.id])
+    assert.deepEqual((await list({ q: ' AB-Exact ' })).ids, [a.id])
+    for (const missing of ['AB-exact', 'AB-Ex', a.email.slice(0, -1), '.*'])
+      assert.deepEqual(await list({ q: missing }), {
+        ids: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+      })
+
+    await call('get', 'students', b.id).expect(404)
+    await call('get', 'teachers', b.id).query({ status: 'all' }).expect(404)
+    await call('get', 'users', a.id).query({ status: 'archived' }).expect(404)
+    for (const status of ['archived', 'all']) {
+      const { body } = await call('get', 'students', b.id).query({ status }).expect(200)
+      assert.equal(body.data._id, b.id)
+      assertPrivate(body.data)
+    }
+    await call('get', 'users', b.id).query({ status: 'deleted' }).expect(400)
+    for (const invalid of [
+      { status: 'deleted' }, { role: 'principal' }, { sort: 'email' }, { q: ' ' },
+      { q: ['x', 'y'] }, 'q[$ne]=x', { q: 'x'.repeat(181) }, { page: 0 }, { limit: 101 },
+    ]) await call('get', 'users').query(invalid).expect(400)
+    await call('get', 'students').query({ role: 'teacher' }).expect(400)
   })
 
   await t.test('rejects another role on create and wrong-role IDs for every scoped group', async () => {
@@ -214,6 +285,7 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     const session = (await login(input).expect(200)).body.data.accessToken
     for (const group of Object.keys(groups))
       await send('get', adminPath(group), session).expect(403)
+    await send('post', restorePath(actor.id), session, { reason: 'Review' }).expect(403)
     await call('delete', 'users', actor.id, { reason: 'Self archive' }).expect(409)
     assert.equal((await User.findById(actor.id)).archived, false)
   })
@@ -283,7 +355,213 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     await api.post(auth + '/refresh').set('X-Portal', '1').set('Cookie', cookie)
       .send({}).expect(401)
     await call('post', 'parents', null, input).expect(409)
+    assert.equal(await Login.countDocuments({ userId: user.id, archived: false }), 0)
+    await restore(user.id).expect(200)
+    await send('get', auth + '/me', accessToken).expect(401)
+    await refresh(cookie).expect(401)
+    await login(input).expect(200)
+    await send('get', auth + '/me', token).expect(200)
   })
+
+  await t.test('a historical bearer cannot authorize across a concurrent restore', async (t) => {
+    const input = profile()
+    const user = await makeUser({ ...input, role: 'parent' })
+    const session = await login(input).expect(200)
+    await send('get', auth + '/me', tokenOf(session)).expect(200)
+    await User.updateOne({ _id: user.id }, { archived: true, archiveReason: 'Legacy archive' })
+    assert.equal(await Login.countDocuments({ userId: user.id, archived: false }), 1)
+    await send('get', auth + '/me', tokenOf(session)).expect(401)
+
+    const findOne = User.findOne
+    let restored = false
+    t.mock.method(User, 'findOne', function (filter, ...args) {
+      const query = findOne.call(this, filter, ...args)
+      if (restored || String(filter._id) !== user.id || filter.archived !== false) return query
+      restored = true
+      // Complete a real restore after authorization reaches its active-User read.
+      return restore(user.id).expect(200).then(() => query)
+    })
+    const result = await send('get', auth + '/me', tokenOf(session))
+    assert.ok(restored)
+    assert.equal(result.status, 401)
+    await refresh(cookieOf(session)).expect(401)
+  })
+
+  await t.test('restore retires a historical cookie before a competing refresh can rotate it', async (t) => {
+    const input = profile()
+    const user = await makeUser({ ...input, role: 'student' })
+    const session = await login(input).expect(200)
+    await User.updateOne({ _id: user.id }, { archived: true })
+    const claim = Login.findOneAndUpdate
+    let attempts = 0
+    t.mock.method(Login, 'findOneAndUpdate', async function (...args) {
+      if (++attempts === 1) {
+        assert.equal(await activeLogins(user.id), 1)
+        await restore(user.id).expect(200)
+      }
+      return claim.apply(this, args)
+    })
+    const denied = await refresh(cookieOf(session)).expect(401)
+    assert.ok(!denied.headers['set-cookie'])
+    assert.equal(attempts, 2)
+    assert.equal(await activeLogins(user.id), 0)
+    await send('get', auth + '/me', tokenOf(session)).expect(401)
+  })
+
+  await t.test('restores the same account with a safe audit and leaves related archives intact', async () => {
+    const input = { ...profile(), code: 'AB1-RESTORE' }
+    const user = await makeUser({ ...input, role: 'parent' })
+    const link = await ParentLink.create({
+      studentId: users.students._id, parentId: user.id, relation: 'guardian', archived: true,
+    })
+    await call('delete', 'parents', user.id, { reason: 'Prior decision' }).expect(200)
+    await call('post', 'students', null, input).expect(409)
+    await call('post', 'parents', null, { ...profile(), code: input.code }).expect(409)
+    await restore(absentId).expect(404)
+    await restore('invalid').expect(400)
+    await restore(user.id, {}).expect(400)
+    await restore(user.id, { reason: 'x'.repeat(181) }).expect(400)
+    await restore(user.id, { reason: ' ' }).expect(400)
+    const result = await restore(user.id, { reason: '  Review complete  ' }).expect(200)
+    assertPrivate(result.body.data)
+    assert.equal(result.body.data._id, user.id)
+    assert.equal(result.body.data.email, input.email)
+    assert.equal(result.body.data.role, 'parent')
+    assert.equal(result.body.data.code, input.code)
+    assert.equal(result.body.data.archived, false)
+    assert.ok(!Object.hasOwn(result.body.data, 'archiveReason'))
+    assert.ok(!result.headers['set-cookie'])
+    assert.equal((await ParentLink.findById(link.id)).archived, true)
+    assert.equal(await Login.countDocuments({ userId: user.id }), 0)
+    const events = await Audit.find({ target: user.id }).sort({ _id: 1 })
+    assert.deepEqual(events.map((event) => event.action), [
+      'DELETE /admin/parents/:id', 'POST /admin/users/:id/restore',
+    ])
+    assert.equal(events[0].reason, 'Prior decision')
+    assert.equal(String(events[1].actorId), actor.id)
+    assert.equal(events[1].reason, 'Review complete')
+    assert.deepEqual(JSON.parse(events[1].before), { archived: true })
+    await restore(user.id).expect(409)
+  })
+
+  await t.test('competing restores commit one lifecycle change and audit', async (t) => {
+    const user = await makeUser({ ...profile(), role: 'teacher', archived: true })
+    const save = User.prototype.save
+    let second
+    let attempts = 0
+    t.mock.method(User.prototype, 'save', async function (...args) {
+      if (this.id === user.id && !this.archived && this.isModified('archived') && ++attempts === 1) {
+        second = await restore(user.id, { reason: 'Second request' }).expect(200)
+      }
+      return save.apply(this, args)
+    })
+    await restore(user.id, { reason: 'First request' }).expect(409)
+    assert.equal(second.body.data.archived, false)
+    assert.equal(attempts, 2)
+    const events = await Audit.find({ target: user.id, action: 'POST /admin/users/:id/restore' })
+    assert.deepEqual(events.map((event) => event.reason), ['Second request'])
+  })
+
+  await t.test('archive and restore audit failures roll back session revocation', async (t) => {
+    const input = profile()
+    const user = await makeUser({ ...input, role: 'teacher' })
+    const session = await login(input).expect(200)
+    const createAudit = Audit.create
+    t.mock.method(Audit, 'create', async function (event) {
+      if (event.target === user.id) {
+        assert.equal(await activeLogins(user.id), 0)
+        throw Object.assign(new Error('Audit unavailable'), { http: 409 })
+      }
+      return createAudit.call(this, event)
+    })
+    await call('delete', 'users', user.id, { reason: 'Archive rollback' }).expect(409)
+    assert.equal((await User.findById(user.id)).archived, false)
+    assert.equal(await activeLogins(user.id), 1)
+    await send('get', auth + '/me', tokenOf(session)).expect(200)
+
+    await User.updateOne({ _id: user.id }, { archived: true, archiveReason: 'Legacy archive' })
+    await restore(user.id).expect(409)
+    const stored = await User.findById(user.id)
+    assert.equal(stored.archived, true)
+    assert.equal(stored.archiveReason, 'Legacy archive')
+    assert.equal(await activeLogins(user.id), 1)
+    assert.equal(await Audit.countDocuments({ target: user.id }), 0)
+  })
+
+  for (const archiveFirst of [true, false]) {
+    await t.test(`archive and login serialize when ${archiveFirst ? 'archive' : 'login'} commits first`, async (t) => {
+      const input = profile()
+      const user = await makeUser({ ...input, role: 'teacher' })
+      const archive = () => call('delete', 'teachers', user.id, { reason: 'Review' }).expect(200)
+      if (archiveFirst) {
+        const compare = bcrypt.compare
+        let archived = false
+        t.mock.method(bcrypt, 'compare', async (...args) => {
+          const valid = await compare(...args)
+          assert.equal(valid, true)
+          await archive()
+          archived = true
+          return valid
+        }, { times: 1 })
+        const denied = await login(input).expect(401)
+        assert.ok(archived)
+        assert.ok(!denied.headers['set-cookie'])
+      } else {
+        const save = User.prototype.save
+        let session
+        let attempts = 0
+        t.mock.method(User.prototype, 'save', async function (...args) {
+          if (this.id === user.id && this.archived && ++attempts === 1) {
+            session = await login(input).expect(200)
+          }
+          return save.apply(this, args)
+        })
+        await archive()
+        assert.equal(attempts, 2)
+        await restore(user.id).expect(200)
+        await send('get', auth + '/me', tokenOf(session)).expect(401)
+        await refresh(cookieOf(session)).expect(401)
+      }
+      assert.equal(await activeLogins(user.id), 0)
+    })
+
+    await t.test(`archive and rotation serialize when ${archiveFirst ? 'archive' : 'refresh'} commits first`, async (t) => {
+      const input = profile()
+      const user = await makeUser({ ...input, role: 'teacher' })
+      const session = await login(input).expect(200)
+      const archive = () => call('delete', 'teachers', user.id, { reason: 'Review' }).expect(200)
+      let rotated
+      let attempts = 0
+      if (archiveFirst) {
+        const claim = Login.findOneAndUpdate
+        t.mock.method(Login, 'findOneAndUpdate', async function (...args) {
+          if (++attempts === 1) {
+            assert.equal(await activeLogins(user.id), 1)
+            await archive()
+          }
+          return claim.apply(this, args)
+        })
+        const denied = await refresh(cookieOf(session)).expect(401)
+        assert.ok(!denied.headers['set-cookie'])
+      } else {
+        const revoke = Login.updateMany
+        t.mock.method(Login, 'updateMany', async function (filter, ...args) {
+          if (String(filter.userId) === user.id && ++attempts === 1) {
+            rotated = await refresh(cookieOf(session)).expect(200)
+          }
+          return revoke.call(this, filter, ...args)
+        })
+        await archive()
+      }
+      assert.equal(attempts, 2)
+      assert.equal(await activeLogins(user.id), 0)
+      await restore(user.id).expect(200)
+      for (const retired of [session, rotated].filter(Boolean)) {
+        await send('get', auth + '/me', tokenOf(retired)).expect(401)
+        await refresh(cookieOf(retired)).expect(401)
+      }
+    })
+  }
 
   await t.test('rolls back creation when the required audit write fails', async (t) => {
     const input = profile()
@@ -293,6 +571,54 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     await call('post', 'teachers', null, input).expect(409)
     assert.equal(await User.countDocuments({ email: input.email }), 0)
   })
+
+  for (const role of ['parent', 'student']) {
+    for (const archiveFirst of [true, false]) {
+      await t.test(`ParentLink and ${role} archive serialize when ${archiveFirst ? 'archive' : 'link'} commits first`, async (t) => {
+        const parent = await makeUser({ ...profile(), role: 'parent' })
+        const student = await makeUser({ ...profile(), role: 'student' })
+        const target = role === 'parent' ? parent : student
+        const pair = { parentId: parent.id, studentId: student.id }
+        const prior = await ParentLink.create({ ...pair, relation: 'guardian', archived: true })
+        const link = () => send('post', parentLinksPath, token, { ...pair, relation: 'guardian' })
+        const archive = () => call('delete', 'users', target.id, { reason: 'Archive reference race' })
+        if (archiveFirst) {
+          const update = User.updateOne
+          let attempts = 0
+          t.mock.method(User, 'updateOne', async function (filter, ...args) {
+            if (String(filter._id) === target.id && ++attempts === 1) {
+              // Establish the reference transaction's snapshot before the competing archive.
+              assert.ok(await User.exists(filter))
+              await archive().expect(200)
+            }
+            return update.call(this, filter, ...args)
+          })
+          await link().expect(400)
+          assert.equal(attempts, 2)
+          assert.equal(await ParentLink.countDocuments(pair), 1)
+          assert.equal((await User.findById(target.id)).archived, true)
+          const other = role === 'parent' ? student : parent
+          assert.equal((await User.findById(other.id)).__v, other.__v)
+        } else {
+          const save = User.prototype.save
+          let created
+          t.mock.method(User.prototype, 'save', async function (...args) {
+            if (this.id === target.id && this.archived && !created) {
+              created = await link().expect(201)
+            }
+            return save.apply(this, args)
+          })
+          await archive().expect(409)
+          assert.ok(created)
+          assert.notEqual(created.body.data._id, prior.id)
+          assert.equal(await ParentLink.countDocuments({ ...pair, archived: false }), 1)
+          assert.equal((await User.findById(target.id)).archived, false)
+          assert.deepEqual((await User.findById(target.id)).updatedAt, target.updatedAt)
+          assert.equal((await User.findById(target.id)).__v, target.__v + 1)
+        }
+      })
+    }
+  }
 
   await t.test('ParentLink operations with isolated transactions', async (t) => {
     const parentInput = profile()

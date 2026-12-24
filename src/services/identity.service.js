@@ -3,14 +3,28 @@ import { Allocation } from '../models/allocation.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
 import { ParentLink } from '../models/parentLink.model.js'
+import { Login } from '../models/login.model.js'
 import { check } from '../utils/error.util.js'
-import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
+import { page } from '../utils/pagination.util.js'
+import { archiveRecord, saveRecord } from './crud.service.js'
+import { audit } from './audit.service.js'
 import { runWrite } from './write.service.js'
 import { User } from '../models/user.model.js'
 import { active, same } from '../utils/records.util.js'
 
 export const account = (key, role) =>
   User.findOne({ _id: key, role, ...active })
+
+// Reference writers and account archive write the same User within their transactions.
+// Version increments leave the public profile and timestamps untouched.
+export async function guardActiveAccount(key, role) {
+  const result = await User.updateOne(
+    { _id: key, role, ...active },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  return result.modifiedCount === 1
+}
 
 export async function makeUser({ password, ...fields }) {
   return User.create({
@@ -41,6 +55,55 @@ function scopeForRole(role) {
   return () => (role ? { role } : {})
 }
 
+const accountSorts = {
+  oldest: { createdAt: 1, _id: 1 },
+  nameAsc: { name: 1, _id: 1 },
+  nameDesc: { name: -1, _id: -1 },
+}
+
+function accountVisibility(status = 'active', role) {
+  return {
+    ...(status === 'all' ? {} : { archived: status === 'archived' }),
+    ...(role ? { role } : {}),
+  }
+}
+
+function listAccounts({ query }, role = query.role) {
+  const filter = accountVisibility(query.status, role)
+  if (query.q !== undefined) {
+    const literal = query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('\0', '\\x00')
+    filter.$or = [
+      { name: { $regex: '^' + literal, $options: 'i' } },
+      { email: query.q.toLowerCase() },
+      { code: query.q },
+    ]
+  }
+  return page(User.find(filter), query, Object.hasOwn(accountSorts, query.sort)
+    ? accountSorts[query.sort] : undefined)
+}
+
+async function findAccount({ key, query }, role) {
+  return check(
+    await User.findOne({ _id: key, ...accountVisibility(query.status, role) }),
+    404,
+    'Record unavailable',
+  )
+}
+
+const revokeSessions = (userId) =>
+  Login.updateMany({ userId, ...active }, { archived: true })
+
+function archiveAccount(input, collection, role) {
+  return runWrite(input, { action: 'DELETE /admin/' + collection + '/:id' }, async (attempt) => {
+    const doc = await archiveRecord(User, attempt, {
+      scope: scopeForRole(role),
+      remove: guardAccountArchive,
+    })
+    await revokeSessions(doc._id)
+    return doc
+  })
+}
+
 function validateAccountCreate(fixedRole) {
   return async (doc, ctx) => {
     if (!ctx.key) {
@@ -51,11 +114,11 @@ function validateAccountCreate(fixedRole) {
 }
 
 export function listUsers(input) {
-  return scopedList(User, input, scopeForRole(null))
+  return listAccounts(input)
 }
 
 export function getUser(input) {
-  return scopedFind(User, input, scopeForRole(null))
+  return findAccount(input)
 }
 
 export function createUser(input) {
@@ -77,20 +140,29 @@ export function updateUser(input) {
 }
 
 export function archiveUser(input) {
-  return runWrite(input, { action: 'DELETE /admin/users/:id' }, (attempt) =>
-    archiveRecord(User, attempt, {
-      scope: scopeForRole(null),
-      remove: guardAccountArchive,
-    }),
-  )
+  return archiveAccount(input, 'users')
+}
+
+export function restoreUser(input) {
+  const action = 'POST /admin/users/:id/restore'
+  return runWrite(input, { action, auditMode: 'custom' }, async ({ actor, key, body }) => {
+    const doc = await findAccount({ key, query: { status: 'all' } })
+    check(doc.archived, 409, 'Account is already active')
+    doc.archived = false
+    doc.archiveReason = undefined
+    await doc.save()
+    await revokeSessions(doc._id)
+    await audit(actor, action, key, body.reason, JSON.stringify({ archived: true }))
+    return doc
+  })
 }
 
 export function listStudents(input) {
-  return scopedList(User, input, scopeForRole('student'))
+  return listAccounts(input, 'student')
 }
 
 export function getStudent(input) {
-  return scopedFind(User, input, scopeForRole('student'))
+  return findAccount(input, 'student')
 }
 
 export function createStudent(input) {
@@ -112,20 +184,15 @@ export function updateStudent(input) {
 }
 
 export function archiveStudent(input) {
-  return runWrite(input, { action: 'DELETE /admin/students/:id' }, (attempt) =>
-    archiveRecord(User, attempt, {
-      scope: scopeForRole('student'),
-      remove: guardAccountArchive,
-    }),
-  )
+  return archiveAccount(input, 'students', 'student')
 }
 
 export function listTeachers(input) {
-  return scopedList(User, input, scopeForRole('teacher'))
+  return listAccounts(input, 'teacher')
 }
 
 export function getTeacher(input) {
-  return scopedFind(User, input, scopeForRole('teacher'))
+  return findAccount(input, 'teacher')
 }
 
 export function createTeacher(input) {
@@ -147,20 +214,15 @@ export function updateTeacher(input) {
 }
 
 export function archiveTeacher(input) {
-  return runWrite(input, { action: 'DELETE /admin/teachers/:id' }, (attempt) =>
-    archiveRecord(User, attempt, {
-      scope: scopeForRole('teacher'),
-      remove: guardAccountArchive,
-    }),
-  )
+  return archiveAccount(input, 'teachers', 'teacher')
 }
 
 export function listParents(input) {
-  return scopedList(User, input, scopeForRole('parent'))
+  return listAccounts(input, 'parent')
 }
 
 export function getParent(input) {
-  return scopedFind(User, input, scopeForRole('parent'))
+  return findAccount(input, 'parent')
 }
 
 export function createParent(input) {
@@ -182,10 +244,5 @@ export function updateParent(input) {
 }
 
 export function archiveParent(input) {
-  return runWrite(input, { action: 'DELETE /admin/parents/:id' }, (attempt) =>
-    archiveRecord(User, attempt, {
-      scope: scopeForRole('parent'),
-      remove: guardAccountArchive,
-    }),
-  )
+  return archiveAccount(input, 'parents', 'parent')
 }

@@ -2,7 +2,7 @@ import { runWrite } from './write.service.js'
 import { ParentLink } from '../models/parentLink.model.js'
 import { check } from '../utils/error.util.js'
 import { active, get } from '../utils/records.util.js'
-import { account } from './identity.service.js'
+import { account, guardActiveAccount } from './identity.service.js'
 
 // An active link alone cannot grant access after the student account is archived or changes role.
 export async function linked(parentId, studentId) {
@@ -16,12 +16,13 @@ export async function linked(parentId, studentId) {
 
 export function createParentLink(input) {
   return runWrite(input, { action: 'POST /admin/parent-links' }, async ({ body }) => {
-    check(
-      (await account(body.parentId, 'parent')) &&
-        (await account(body.studentId, 'student')),
-      400,
-      'Check both roles',
-    )
+    const targets = [
+      { id: body.parentId, role: 'parent' },
+      { id: body.studentId, role: 'student' },
+    ].sort((a, b) => a.id.localeCompare(b.id))
+    for (const { id, role } of targets) {
+      check(await guardActiveAccount(id, role), 400, 'Check both roles')
+    }
     return ParentLink.create(body)
   })
 }
