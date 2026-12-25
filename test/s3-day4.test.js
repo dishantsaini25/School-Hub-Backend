@@ -32,8 +32,12 @@ test('S3 declares exactly the twelve approved additions', () => {
   assert.deepEqual(owned.map(({ contract }) => operationKey(contract)), expected)
   assert.deepEqual(registered, owned.map(({ contract }) => contract))
   const legacyKeys = new Set(baseline.contract.map(operationKey))
-  assert.equal(teacherContract.filter((entry) => !legacyKeys.has(operationKey(entry))).length, 12)
-  assert.equal(teacherContract.length, 36)
+  const laterAddition = 'GET /teacher/class-teacher-sections'
+  assert.deepEqual(
+    teacherContract.filter((entry) => !legacyKeys.has(operationKey(entry))).map(operationKey).sort(),
+    [...expected, laterAddition].sort(),
+  )
+  assert.equal(teacherContract.length, 37)
   assert.deepEqual(
     owned.filter(({ runtime }) => runtime.rateLimitPositions.length).map(({ contract, runtime }) =>
       [operationKey(contract), runtime.rateLimitPositions]),

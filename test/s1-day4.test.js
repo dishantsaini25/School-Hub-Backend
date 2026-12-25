@@ -699,8 +699,11 @@ test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 
       await readAdmin(path, '').expect(401)
       await readAdmin(path, teacher.token).expect(403)
       await readAdmin(path).send({ internal: true }).expect(400)
-      await readAdmin(path).query({ action: 'unapproved' }).expect(400)
     }
+    await readAdmin('dashboard').query({ action: 'unapproved' }).expect(400)
+    await readAdmin('audit-logs').query({ action: 'unapproved' }).expect(200, paged([], 1, 25, 0))
+    await readAdmin('audit-logs').query({ action: ' ' }).expect(400)
+    await readAdmin('audit-logs').query({ action: 'x'.repeat(181) }).expect(400)
     await readAdmin('dashboard').query({ page: 1 }).expect(400)
     for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }]) {
       await readAdmin('audit-logs').query(query).expect(400)
@@ -753,6 +756,13 @@ test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 
   }))
   const newest = [3, 1, 0, 5, 4, 2].map((index) => expectedRows[index])
   const recent = [5, 4, 3, 2, 1].map((index) => expectedRows[index])
+
+  await t.test('audit action filtering matches literally and preserves the projected page', async () => {
+    await readAdmin('audit-logs').query({ action: expectedRows[1].action, limit: 1 })
+      .expect(200, paged([expectedRows[1]], 1, 1, 1))
+    await readAdmin('audit-logs').query({ action: 'unapproved', limit: 1 })
+      .expect(200, paged([], 1, 1, 0))
+  })
 
   await t.test('audit list uses the six-field DTO, both sort keys and the approved eligibility', async () => {
     await readAdmin('audit-logs').expect(200, paged(newest, 1, 25, 6))
