@@ -1,5 +1,5 @@
 import { v2 as cloudinary } from 'cloudinary'
-import { Media } from '../models/media.model.js'
+import { Media, providerIdentityToken } from '../models/media.model.js'
 import { CMS_heroes } from '../models/cmsHero.model.js'
 import { CMS_gallery } from '../models/cmsGallery.model.js'
 import { check } from '../utils/error.util.js'
@@ -58,6 +58,17 @@ function logProviderFailure(details) {
   }
 }
 
+const isIdentityToken = (value) => typeof value === 'string' && providerIdentityToken.test(value)
+
+function trustedAccountScope() {
+  try {
+    return cloudinary.config()?.cloud_name
+  } catch {
+    // Account scope is optional and configuration details must stay private.
+    return undefined
+  }
+}
+
 async function confirmedMedia(file) {
   let result
   try {
@@ -67,8 +78,9 @@ async function confirmedMedia(file) {
     throw new Error('Media provider upload failed')
   }
 
+  let url, publicId
   try {
-    const { secure_url: url, public_id: publicId } = result
+    ({ secure_url: url, public_id: publicId } = result)
     if (typeof url !== 'string' || typeof publicId !== 'string' || !publicId.trim()) {
       throw new Error('Incomplete provider response')
     }
@@ -76,11 +88,26 @@ async function confirmedMedia(file) {
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
       throw new Error('Invalid provider URL')
     }
-    return { url, publicId }
   } catch {
     logProviderFailure({ stage: 'response-validation', category: 'invalid-response' })
     throw new Error('Media provider upload failed')
   }
+
+  const { asset_id: assetId, resource_type: resourceType, type: deliveryType } = result
+  if ((isIdentityToken(resourceType) && resourceType !== 'image') ||
+      (isIdentityToken(deliveryType) && deliveryType !== 'upload')) {
+    logProviderFailure({
+      stage: 'response-validation', category: 'unsupported-classification', outcome: 'potential-orphan',
+    })
+    throw new Error('Media provider upload failed')
+  }
+
+  if (resourceType === 'image' && deliveryType === 'upload' && isIdentityToken(assetId)) {
+    const accountScope = trustedAccountScope()
+    if (isIdentityToken(accountScope))
+      return { url, publicId, providerIdentity: { accountScope, assetId, resourceType, deliveryType } }
+  }
+  return { url, publicId }
 }
 
 export async function uploadMedia(input, file) {
