@@ -19,6 +19,8 @@ import {
   createSubjectSchema,
   updateSubjectSchema,
   archiveSubjectSchema,
+  restoreResourceSchema,
+  restoreSectionSchema,
   listEnrollmentsSchema,
   getEnrollmentSchema,
   createEnrollmentSchema,
@@ -86,6 +88,14 @@ export const academicsContract = [
     schema: archiveAcademicSessionSchema,
   }),
   entry({
+    method: 'POST',
+    path: '/admin/sessions/:id/restore',
+    access: 'admin',
+    status: 200,
+    output: 'AcademicSession',
+    schema: restoreResourceSchema,
+  }),
+  entry({
     method: 'GET',
     path: '/admin/classes',
     access: 'admin',
@@ -125,6 +135,14 @@ export const academicsContract = [
     status: 200,
     output: 'Class',
     schema: archiveClassSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/admin/classes/:id/restore',
+    access: 'admin',
+    status: 200,
+    output: 'Class',
+    schema: restoreResourceSchema,
   }),
   entry({
     method: 'GET',
@@ -168,6 +186,14 @@ export const academicsContract = [
     schema: archiveSectionSchema,
   }),
   entry({
+    method: 'POST',
+    path: '/admin/sections/:id/restore',
+    access: 'admin',
+    status: 200,
+    output: 'Section',
+    schema: restoreSectionSchema,
+  }),
+  entry({
     method: 'GET',
     path: '/admin/subjects',
     access: 'admin',
@@ -207,6 +233,14 @@ export const academicsContract = [
     status: 200,
     output: 'Subject',
     schema: archiveSubjectSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/admin/subjects/:id/restore',
+    access: 'admin',
+    status: 200,
+    output: 'Subject',
+    schema: restoreResourceSchema,
   }),
   entry({
     method: 'GET',

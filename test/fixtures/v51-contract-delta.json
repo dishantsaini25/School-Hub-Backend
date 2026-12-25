@@ -85,5 +85,1413 @@
       "middlewareCount": 3,
       "rateLimitPositions": []
     }
+  },
+  "classTeacherSections": {
+    "after": "GET /teacher/classes",
+    "contract": {
+      "method": "GET",
+      "path": "/teacher/class-teacher-sections",
+      "access": "teacher",
+      "status": 200,
+      "output": "ClassTeacherSection[]",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false
+    },
+    "runtime": {
+      "group": "teacher",
+      "middleware": ["<anonymous>", "<anonymous>", "listClassTeacherSections"],
+      "middlewareCount": 3,
+      "rateLimitPositions": []
+    }
+  },
+  "attendance": {
+    "dailyRosterQuery": {
+      "type": "object",
+      "properties": {
+        "sectionId": { "type": "string", "pattern": "^[a-f0-9]{24}$" },
+        "mode": { "type": "string", "const": "daily" }
+      },
+      "required": ["sectionId", "mode"],
+      "additionalProperties": false
+    },
+    "expectedRevision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "outputs": {
+      "GET /teacher/attendance": "AttendanceWithRevision[]",
+      "PATCH /teacher/attendance/:id": "AttendanceWithRevision"
+    }
+  },
+  "abe2": {
+    "queryExtensions": [
+      {
+        "operation": "GET /admin/sessions",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "isCurrent": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "nameAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/classes",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "nameAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/sections",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "classId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "classTeacherId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "nameAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/subjects",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "classId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "nameAsc",
+              "codeAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/enrollments",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sectionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "studentId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "rollNoAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/allocations",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sectionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "teacherId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "subjectId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/timetables",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sectionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "subjectId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "teacherId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "day": {
+            "type": "string",
+            "enum": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6"
+            ]
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6",
+              "7",
+              "8"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "slotAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/exams",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sectionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "subjectId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "published": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "dateFrom": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateTo": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "dateAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/pages",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/heroes",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/gallery",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/notices",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/events",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "dateFrom": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateTo": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc",
+              "dateAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/faqs",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/cms/settings",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "publication": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "titleAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/audit-logs",
+        "properties": {
+          "actorId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "dateFrom": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dateTo": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/fee-structures",
+        "properties": {
+          "status": {
+            "default": "active",
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "all"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "classId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "headAsc"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/applications",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "sessionId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "classId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "approved",
+              "rejected",
+              "enrolled"
+            ]
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest"
+            ]
+          }
+        }
+      },
+      {
+        "operation": "GET /admin/invoices",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "studentId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "applicationId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{24}$"
+          },
+          "paid": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "dueFrom": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "dueTo": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "sort": {
+            "default": "newest",
+            "type": "string",
+            "enum": [
+              "newest",
+              "oldest",
+              "dueAsc"
+            ]
+          }
+        }
+      }
+    ],
+    "additions": [
+      {
+        "after": "DELETE /admin/sessions/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/sessions/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "AcademicSession",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "academics",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreAcademicSession"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/classes/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/classes/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "Class",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "academics",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreClass"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/sections/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/sections/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "Section",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              },
+              "confirmedClassTeacherId": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "academics",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreSection"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/subjects/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/subjects/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "Subject",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "academics",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreSubject"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/pages/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/pages/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_pages",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsPage"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/heroes/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/heroes/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_heroes",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsHero"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/gallery/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/gallery/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_gallery",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsGalleryItem"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/notices/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/notices/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_notices",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsNotice"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/events/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/events/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_events",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsEvent"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "DELETE /admin/cms/faqs/:id",
+        "contract": {
+          "method": "POST",
+          "path": "/admin/cms/faqs/:id/restore",
+          "access": "admin",
+          "status": 200,
+          "output": "CMS_faqs",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 180
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "list": false
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "restoreCmsFaq"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "GET /admin/media",
+        "contract": {
+          "method": "GET",
+          "path": "/admin/media/catalog",
+          "access": "admin",
+          "status": 200,
+          "output": "MediaCatalogItem[]",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "page": {
+                "default": 1,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "limit": {
+                "default": 25,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "status": {
+                "default": "active",
+                "type": "string",
+                "enum": [
+                  "active",
+                  "archived",
+                  "all"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "sort": {
+                "default": "newest",
+                "type": "string",
+                "enum": [
+                  "newest",
+                  "oldest"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "list": true
+        },
+        "runtime": {
+          "group": "cms",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "listMediaCatalog"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      },
+      {
+        "after": "GET /admin/parent-links",
+        "contract": {
+          "method": "GET",
+          "path": "/admin/parent-links/browse",
+          "access": "admin",
+          "status": 200,
+          "output": "ParentLink[]",
+          "body": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "query": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "page": {
+                "default": 1,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "limit": {
+                "default": 25,
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "status": {
+                "default": "active",
+                "type": "string",
+                "enum": [
+                  "active",
+                  "archived",
+                  "all"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "parentId": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "studentId": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{24}$"
+              },
+              "sort": {
+                "default": "newest",
+                "type": "string",
+                "enum": [
+                  "newest",
+                  "oldest"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "list": true
+        },
+        "runtime": {
+          "group": "identity",
+          "middleware": [
+            "<anonymous>",
+            "<anonymous>",
+            "browseParentLinks"
+          ],
+          "middlewareCount": 3,
+          "rateLimitPositions": []
+        }
+      }
+    ]
   }
 }

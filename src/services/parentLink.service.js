@@ -2,6 +2,7 @@ import { runWrite } from './write.service.js'
 import { ParentLink } from '../models/parentLink.model.js'
 import { check } from '../utils/error.util.js'
 import { active, get } from '../utils/records.util.js'
+import { discover } from './resourceDiscovery.service.js'
 import { account, guardActiveAccount } from './identity.service.js'
 
 // An active link alone cannot grant access after the student account is archived or changes role.
@@ -29,6 +30,10 @@ export function createParentLink(input) {
 
 export function listParentLinks() {
   return ParentLink.find(active)
+}
+
+export function browseParentLinks({ query }) {
+  return discover(ParentLink, query, { fields: ['parentId', 'studentId'] })
 }
 
 export function archiveParentLink(input) {

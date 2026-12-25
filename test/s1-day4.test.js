@@ -29,6 +29,10 @@ const content = { title: 'School update', body: 'Public school content', status:
 const when = new Date('2026-01-02T00:00:00Z')
 const older = new Date('2026-01-01T00:00:00Z')
 const internal = { archiveReason: 'Internal note' }
+const providerIdentity = {
+  accountScope: 'synthetic-school', assetId: 'synthetic-stable-asset',
+  resourceType: 'image', deliveryType: 'upload',
+}
 
 function publicContent(row) {
   return {
@@ -59,6 +63,7 @@ function orderedRows(fields = {}) {
 test('public CMS reads on an isolated replica', { timeout: 90000 }, async (t) => {
   const uri = await startReplica(t)
   assert.ok(uri, 'The public CMS integration tests require a disposable replica')
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   env.MONGODB_URI = uri
   await connect()
 
@@ -113,7 +118,7 @@ test('public CMS reads on an isolated replica', { timeout: 90000 }, async (t) =>
 
   await t.test('gallery and home include only active linked images with URL projection', async () => {
     const [image, archived] = await Media.insertMany([
-      { url: 'https://media.school.test/public.png', publicId: 'private-id', ...internal },
+      { url: 'https://media.school.test/public.png', publicId: 'private-id', providerIdentity, ...internal },
       { url: 'https://media.school.test/archived.png', publicId: 'archived-id', archived: true },
     ])
     const [gallery, heroes] = await Promise.all(['gallery', 'heroes'].map(async (name) => {
@@ -135,7 +140,10 @@ test('public CMS reads on an isolated replica', { timeout: 90000 }, async (t) =>
 test('admin media management on an isolated replica', { timeout: 90000 }, async (t) => {
   env.MONGODB_URI = await startReplica(t)
   assert.ok(env.MONGODB_URI)
+  assert.match(env.MONGODB_URI, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   await connect()
+  const indexes = await Media.collection.indexes()
+  assert.deepEqual(indexes.map(({ key }) => key), [{ _id: 1 }, { archived: 1, createdAt: -1, _id: -1 }])
 
   const { v2: cloudinary } = await import('cloudinary')
   const { Writable } = await import('node:stream')
@@ -150,6 +158,13 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
 
   let providerResult = { secure_url: 'https://media.school.test/upload.png', public_id: 'synthetic-asset' }
   let providerError
+  let accountScope = providerIdentity.accountScope
+  t.mock.method(cloudinary, 'config', () => ({
+    cloud_name: accountScope, api_key: 'synthetic-config-key', api_secret: 'synthetic-config-secret',
+  }))
+  const providerMetadata = {
+    asset_id: providerIdentity.assetId, resource_type: providerIdentity.resourceType, type: providerIdentity.deliveryType,
+  }
   const uploads = t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) =>
     new Writable({
       write(chunk, encoding, done) {
@@ -214,7 +229,7 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     await attach(send('post'), 'file', Buffer.from('fake PNG')).expect(400)
     await attach(send('post').query({ extra: 'invalid' })).expect(400)
     assert.equal(uploads.callCount(), 0)
-    assert.equal(await Media.countDocuments(), 0)
+      assert.equal(await Media.countDocuments(), 0)
   })
 
   await t.test('enforces exactly ten requests per upload window', async () => {
@@ -288,6 +303,14 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
       }
     })
 
+    for (const [kind, classification] of [['resource', { resource_type: 'video' }], ['delivery', { type: 'authenticated' }]]) {
+      await failure.test('rejects unsupported provider ' + kind + ' classification without exposing identity', async (context) => {
+        await verifyFailure(context, {
+          stage: 'response-validation', category: 'unsupported-classification', outcome: 'potential-orphan',
+        }, { result: { ...valid, ...providerMetadata, asset_id: privateDetail, ...classification } })
+      })
+    }
+
     await failure.test('a throwing logger cannot replace the provider failure', (context) =>
       verifyFailure(context, { stage: 'upload', category: 'unknown-failure' }, {
         error: rejected({}),
@@ -311,6 +334,7 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
       }
       return create.call(this, doc)
     }).mock
+    providerResult = { ...providerResult, ...providerMetadata, cloud_name: 'untrusted-response-scope' }
     const { body } = await upload().expect(201)
     assert.equal(uploads.callCount() - before, 1)
     assert.deepEqual(providerDiagnostics(logs), [])
@@ -320,6 +344,8 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     assert.equal(media.url, providerResult.secure_url)
     assert.equal(media.publicId, providerResult.public_id)
     assert.deepEqual(body, { success: true, message: 'OK', data: JSON.parse(JSON.stringify(media)) })
+    const stored = await Media.findById(media.id).select('+providerIdentity').lean()
+    assert.deepEqual(stored.providerIdentity, providerIdentity)
     const audits = await Audit.find(uploadAudit)
     assert.equal(audits.length, 1)
     assert.equal(audits[0].target, media.id)
@@ -353,15 +379,62 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     }
   })
 
-  await t.test('lists active Media and uses audited soft archive even if CMS references it', async () => {
+  await t.test('keeps uploads compatible when provider identity cannot be established', async (compatibility) => {
+    const valid = providerResult
+    const trustedScope = accountScope
+    const { asset_id, resource_type, type, ...legacy } = valid
+    const cases = [
+      ['absent metadata', legacy, trustedScope],
+      ['partial metadata', { ...legacy, asset_id }, trustedScope],
+      ['malformed identifier and classifications', { ...legacy, asset_id: 123, resource_type: [], type: {} }, trustedScope],
+      ['malformed asset identifier alone', { ...valid, asset_id: ' bad value ' }, trustedScope],
+      ['missing trusted account scope', { ...legacy, asset_id, resource_type, type }, undefined],
+    ]
+    for (const [label, response, scope] of cases) {
+      await compatibility.test(label, async () => {
+        resetQuota()
+        providerResult = response
+        accountScope = scope
+        const prior = uploads.callCount()
+        try {
+          const { body } = await upload().expect(201)
+          const record = await Media.findById(body.data._id).select('+providerIdentity')
+          assert.equal(record.providerIdentity, undefined)
+          assert.deepEqual(body.data, JSON.parse(JSON.stringify(record)))
+          assert.equal(uploads.callCount(), prior + 1)
+          assert.equal(await Audit.countDocuments({ ...uploadAudit, target: record.id }), 1)
+          await record.deleteOne()
+        } finally {
+          providerResult = valid
+          accountScope = trustedScope
+        }
+      })
+    }
+  })
+
+  await t.test('validates internal identity without defaulting or coercing malformed values', async () => {
+    const requiredFields = { url: media.url, publicId: media.publicId }
+    for (const invalid of [null, {}, { assetId: 'partial' }, { ...providerIdentity, assetId: 123 }]) {
+      await assert.rejects(new Media({ ...requiredFields, providerIdentity: invalid }).validate(), { name: 'ValidationError' })
+    }
+  })
+
+  await t.test('lists active Media and audits database-only archive after references are resolved', async () => {
+    const beforeUploads = uploads.callCount()
     const previouslyArchived = await Media.create({
       url: 'https://media.school.test/old.png', publicId: 'old', archived: true,
     })
-    await cms('gallery').create({ ...content, imageId: media._id })
-    await cms('heroes').create({ ...content, imageId: media._id })
-    assert.equal((await read('gallery').expect(200)).body.data.length, 1)
-    assert.equal((await read('home').expect(200)).body.data.heroes.length, 1)
+    const gallery = await cms('gallery').create({ ...content, imageId: media._id })
+    const hero = await cms('heroes').create({ ...content, imageId: media._id })
+    const publicImage = (row) => ({ ...publicContent(row), imageId: { url: media.url } })
+    await expectData('gallery', [publicImage(gallery)])
+    await expectData('home', { heroes: [publicImage(hero)], notices: [], events: [] })
     await send('get').expect(200, { success: true, message: 'OK', data: [JSON.parse(JSON.stringify(media))] })
+    const { publicId, ...catalogRow } = JSON.parse(JSON.stringify(media))
+    assert.equal(publicId, media.publicId)
+    await send('get', mediaPath + '/catalog').query({ id: media.id }).expect(200, {
+      success: true, message: 'OK', data: [catalogRow], pagination: { page: 1, limit: 25, total: 1, totalPages: 1 },
+    })
     await send('get').query({ page: 1 }).expect(400)
     await send('get').send({ extra: true }).expect(400)
 
@@ -376,8 +449,17 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     await remove(new mongoose.Types.ObjectId()).send(reason).expect(404)
     await remove(previouslyArchived.id).send(reason).expect(404)
 
+    await remove(media.id).send(reason).expect(409)
+    await send('delete', '/api/v1/admin/cms/heroes/' + hero.id).send(reason).expect(200)
+    await remove(media.id).send(reason).expect(409)
+    await send('patch', '/api/v1/admin/cms/gallery/' + gallery.id).send({ status: 'draft' }).expect(200)
+    await remove(media.id).send(reason).expect(409)
+    await send('delete', '/api/v1/admin/cms/gallery/' + gallery.id).send(reason).expect(200)
+    assert.equal(await Audit.countDocuments({ action: 'DELETE /admin/media/:id' }), 0)
     const { body } = await remove(media.id).send(reason).expect(200)
     const archived = await Media.findById(media.id)
+    const storedArchive = await Media.findById(media.id).select('+providerIdentity').lean()
+    assert.deepEqual(storedArchive.providerIdentity, providerIdentity)
     assert.equal(archived.archived, true)
     assert.equal(archived.archiveReason, reason.reason)
     assert.deepEqual(body, { success: true, message: 'OK', data: JSON.parse(JSON.stringify(archived)) })
@@ -386,12 +468,25 @@ test('admin media management on an isolated replica', { timeout: 90000 }, async 
     assert.equal(audits[0].target, media.id)
     assert.equal(audits[0].reason, reason.reason)
     assert.equal(String(audits[0].actorId), admin.actor.id)
+    for (const [kind, entry] of [['heroes', hero], ['gallery', gallery]]) {
+      await send('post', '/api/v1/admin/cms/' + kind + '/' + entry.id + '/restore').send(reason).expect(409)
+      assert.equal((await cms(kind).findById(entry.id)).archived, true)
+    }
     await remove(media.id).send(reason).expect(404)
+    const legacy = await Media.create({ url: media.url, publicId: 'legacy-active' })
+    const legacyData = JSON.parse(JSON.stringify(legacy))
+    await send('get').expect(200, { success: true, message: 'OK', data: [legacyData] })
+    const { body: legacyArchive } = await remove(legacy.id).send(reason).expect(200)
+    assert.equal(legacyArchive.data._id, legacy.id)
+    assert.equal(legacyArchive.data.publicId, legacy.publicId)
+    assert.equal(legacyArchive.data.archived, true)
+    assert.equal(legacyArchive.data.providerIdentity, undefined)
     await send('get').expect(200, { success: true, message: 'OK', data: [] })
     await expectData('gallery', [])
     await expectData('home', { heroes: [], notices: [], events: [] })
     assert.equal(await cms('gallery').countDocuments(), 1)
     assert.equal(await cms('heroes').countDocuments(), 1)
+    assert.equal(uploads.callCount(), beforeUploads)
     assert.equal(deletes.callCount(), 0)
   })
 })
@@ -604,8 +699,11 @@ test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 
       await readAdmin(path, '').expect(401)
       await readAdmin(path, teacher.token).expect(403)
       await readAdmin(path).send({ internal: true }).expect(400)
-      await readAdmin(path).query({ action: 'unapproved' }).expect(400)
     }
+    await readAdmin('dashboard').query({ action: 'unapproved' }).expect(400)
+    await readAdmin('audit-logs').query({ action: 'unapproved' }).expect(200, paged([], 1, 25, 0))
+    await readAdmin('audit-logs').query({ action: ' ' }).expect(400)
+    await readAdmin('audit-logs').query({ action: 'x'.repeat(181) }).expect(400)
     await readAdmin('dashboard').query({ page: 1 }).expect(400)
     for (const query of [{ page: 0 }, { page: 10001 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }]) {
       await readAdmin('audit-logs').query(query).expect(400)
@@ -658,6 +756,13 @@ test('admin audit and dashboard reads on an isolated replica', { timeout: 90000 
   }))
   const newest = [3, 1, 0, 5, 4, 2].map((index) => expectedRows[index])
   const recent = [5, 4, 3, 2, 1].map((index) => expectedRows[index])
+
+  await t.test('audit action filtering matches literally and preserves the projected page', async () => {
+    await readAdmin('audit-logs').query({ action: expectedRows[1].action, limit: 1 })
+      .expect(200, paged([expectedRows[1]], 1, 1, 1))
+    await readAdmin('audit-logs').query({ action: 'unapproved', limit: 1 })
+      .expect(200, paged([], 1, 1, 0))
+  })
 
   await t.test('audit list uses the six-field DTO, both sort keys and the approved eligibility', async () => {
     await readAdmin('audit-logs').expect(200, paged(newest, 1, 25, 6))

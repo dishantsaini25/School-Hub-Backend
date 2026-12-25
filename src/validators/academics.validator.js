@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { date, id, pages, positive, reason, text } from './common.validator.js'
+import { date, id, positive, reason, text } from './common.validator.js'
+import { booleanFilter, dateRange, discoverySchema, exactId, prefix, restoreResourceSchema, visibility } from './resourceDiscovery.validator.js'
 
 const period = z.number().int().min(1).max(8)
 const day = z.number().int().min(1).max(6)
@@ -63,10 +64,10 @@ const examsFieldsPatch = {
   maxMarks: positive,
 }
 
-export const listAcademicSessionsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listAcademicSessionsSchema = discoverySchema(
+  { ...visibility, id: exactId, q: prefix, isCurrent: booleanFilter },
+  ['nameAsc'],
+)
 
 export const getAcademicSessionSchema = {
   body: z.strictObject({}),
@@ -88,10 +89,10 @@ export const archiveAcademicSessionSchema = {
   query: z.strictObject({}),
 }
 
-export const listClassesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listClassesSchema = discoverySchema(
+  { ...visibility, id: exactId, q: prefix },
+  ['nameAsc'],
+)
 
 export const getClassSchema = {
   body: z.strictObject({}),
@@ -113,10 +114,10 @@ export const archiveClassSchema = {
   query: z.strictObject({}),
 }
 
-export const listSectionsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listSectionsSchema = discoverySchema(
+  { ...visibility, id: exactId, sessionId: exactId, classId: exactId, classTeacherId: exactId, q: prefix },
+  ['nameAsc'],
+)
 
 export const getSectionSchema = {
   body: z.strictObject({}),
@@ -138,10 +139,10 @@ export const archiveSectionSchema = {
   query: z.strictObject({}),
 }
 
-export const listSubjectsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listSubjectsSchema = discoverySchema(
+  { ...visibility, id: exactId, classId: exactId, q: prefix },
+  ['nameAsc', 'codeAsc'],
+)
 
 export const getSubjectSchema = {
   body: z.strictObject({}),
@@ -163,10 +164,10 @@ export const archiveSubjectSchema = {
   query: z.strictObject({}),
 }
 
-export const listEnrollmentsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listEnrollmentsSchema = discoverySchema(
+  { ...visibility, id: exactId, sectionId: exactId, studentId: exactId, sessionId: exactId, q: prefix },
+  ['rollNoAsc'],
+)
 
 export const getEnrollmentSchema = {
   body: z.strictObject({}),
@@ -188,10 +189,9 @@ export const archiveEnrollmentSchema = {
   query: z.strictObject({}),
 }
 
-export const listAllocationsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listAllocationsSchema = discoverySchema(
+  { ...visibility, id: exactId, sectionId: exactId, teacherId: exactId, subjectId: exactId },
+)
 
 export const getAllocationSchema = {
   body: z.strictObject({}),
@@ -213,10 +213,11 @@ export const archiveAllocationSchema = {
   query: z.strictObject({}),
 }
 
-export const listTimetablesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listTimetablesSchema = discoverySchema({
+  ...visibility, id: exactId, sectionId: exactId, subjectId: exactId, sessionId: exactId, teacherId: exactId,
+  day: z.enum(['1', '2', '3', '4', '5', '6']).transform(Number).optional(),
+  period: z.enum(['1', '2', '3', '4', '5', '6', '7', '8']).transform(Number).optional(),
+}, ['slotAsc'])
 
 export const getTimetableSchema = {
   body: z.strictObject({}),
@@ -238,10 +239,10 @@ export const archiveTimetableSchema = {
   query: z.strictObject({}),
 }
 
-export const listExamsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listExamsSchema = dateRange(discoverySchema({
+  ...visibility, id: exactId, sectionId: exactId, subjectId: exactId, published: booleanFilter,
+  dateFrom: date.optional(), dateTo: date.optional(), q: prefix,
+}, ['dateAsc']))
 
 export const getExamSchema = {
   body: z.strictObject({}),
@@ -265,5 +266,11 @@ export const archiveExamSchema = {
 
 export const publishExamSchema = {
   body: z.strictObject({}),
+  query: z.strictObject({}),
+}
+
+export { restoreResourceSchema }
+export const restoreSectionSchema = {
+  body: z.strictObject({ ...reason, confirmedClassTeacherId: id.optional() }),
   query: z.strictObject({}),
 }

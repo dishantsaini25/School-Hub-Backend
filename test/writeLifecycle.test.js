@@ -132,7 +132,9 @@ test('legacy HTTP audit is the same five-argument service and returns the model 
   assert.deepEqual(Object.keys(await import('../src/middleware/rateLimit.middleware.js')).sort(), ['limiter'])
   assert.deepEqual(Object.keys(await import('../src/utils/pagination.util.js')).sort(), ['page'])
   assert.deepEqual(Object.keys(await import('../src/services/write.service.js')).sort(), ['runWrite'])
-  assert.deepEqual(Object.keys(await import('../src/services/crud.service.js')).sort(), ['archiveRecord', 'saveRecord', 'scopedFind', 'scopedList'])
+  assert.deepEqual(Object.keys(await import('../src/services/crud.service.js')).sort(), [
+    'archiveRecord', 'restoreRecord', 'saveRecord', 'scopedFind', 'scopedList',
+  ])
   assert.strictEqual(legacyAudit({ id: 'actor' }, action, 'target', 'reason', before), result)
   assert.deepEqual(create.mock.calls[0].arguments, [{ actorId: 'actor', action, target: 'target', reason: 'reason', before }])
   assert.strictEqual(create.mock.calls[0].arguments[0].before, before)

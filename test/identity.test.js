@@ -104,12 +104,13 @@ test('all 20 account operations are registered once and require authentication',
   }
 })
 
-test('exactly three ParentLink operations require admin authentication', async () => {
+test('all four ParentLink operations require admin authentication', async () => {
   const path = '/admin/parent-links'
   const routes = contract.filter((r) => r.path === path || r.path.startsWith(path + '/'))
   assert.deepEqual(routes.map((r) => r.method + ' ' + r.path).sort(), [
     'DELETE ' + path + '/:id',
     'GET ' + path,
+    'GET ' + path + '/browse',
     'POST ' + path,
   ])
   for (const route of routes) {
@@ -639,9 +640,10 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     const archive = (id, reason) =>
       send('delete', parentLinksPath + '/' + id, token, { reason })
 
-    await t.test('denies non-admin access to all three operations', async () => {
+    await t.test('denies non-admin access to all four operations', async () => {
       const nonAdmin = (await login(parentInput).expect(200)).body.data.accessToken
       await send('get', parentLinksPath, nonAdmin).expect(403)
+      await send('get', parentLinksPath + '/browse', nonAdmin).expect(403)
       await send('post', parentLinksPath, nonAdmin, body).expect(403)
       await send('delete', parentLinksPath + '/' + absentId, nonAdmin, {
         reason: 'Not allowed',
@@ -715,6 +717,17 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
       assert.equal(await ParentLink.countDocuments({ ...pair, archived: false }), 1)
       assert.equal(await ParentLink.countDocuments({ ...pair, archived: true }), 1)
       await linked(pair.parentId, pair.studentId)
+      const browse = (query) => send('get', parentLinksPath + '/browse', token).query(query)
+      const archivedPage = (await browse({ ...pair, id: created._id, status: 'archived' }).expect(200)).body
+      assert.deepEqual(archivedPage.data.map(({ _id }) => _id), [created._id])
+      assert.equal(archivedPage.pagination.total, 1)
+      const first = (await browse({ ...pair, status: 'all', sort: 'oldest', limit: 1 }).expect(200)).body
+      assert.deepEqual(first.data.map(({ _id }) => _id), [created._id])
+      assert.equal(first.pagination.totalPages, 2)
+      const second = (await browse({ ...pair, status: 'all', sort: 'oldest', limit: 1, page: 2 }).expect(200)).body
+      assert.deepEqual(second.data.map(({ _id }) => _id), [replacement._id])
+      assert.deepEqual((await browse({ id: absentId }).expect(200)).body.data, [])
+      await browse({ relation: 'guardian' }).expect(400)
     })
 
     await t.test('concurrent duplicate requests leave exactly one active link', async () => {

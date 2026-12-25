@@ -1,4 +1,6 @@
-import { get } from '../utils/records.util.js'
+import { active } from '../utils/records.util.js'
+import { check } from '../utils/error.util.js'
+import { discover, inclusiveDates } from './resourceDiscovery.service.js'
 import { Media } from '../models/media.model.js'
 import { CMS_pages } from '../models/cmsPage.model.js'
 import { CMS_heroes } from '../models/cmsHero.model.js'
@@ -7,16 +9,26 @@ import { CMS_notices } from '../models/cmsNotice.model.js'
 import { CMS_events } from '../models/cmsEvent.model.js'
 import { CMS_faqs } from '../models/cmsFaq.model.js'
 import { CMS_settings } from '../models/cmsSetting.model.js'
-import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
+import { archiveRecord, restoreRecord, saveRecord, scopedFind } from './crud.service.js'
 import { runWrite } from './write.service.js'
 
 // A syntactically valid image ID can still refer to missing or archived media.
-function validateMediaReference(doc) {
-  return get(Media, doc.imageId)
+async function validateMediaReference(doc, status = 404) {
+  const result = await Media.updateOne({ _id: doc.imageId, ...active }, { $inc: { __v: 1 } }, { timestamps: false })
+  check(result.modifiedCount === 1, status, 'Media unavailable')
 }
 
-export function listCmsPages(input) {
-  return scopedList(CMS_pages, input)
+function discoverEditorial(Model, query, { slug = false, events = false } = {}) {
+  const filter = query.publication ? { status: query.publication } : {}
+  if (events && (query.dateFrom || query.dateTo)) filter.date = inclusiveDates(query.dateFrom, query.dateTo)
+  return discover(Model, query, {
+    filter, prefixFields: slug ? ['title', 'slug'] : ['title'],
+    sorts: { titleAsc: { title: 1, _id: 1 }, ...(events && { dateAsc: { date: 1, _id: 1 } }) },
+  })
+}
+
+export function listCmsPages({ query }) {
+  return discoverEditorial(CMS_pages, query, { slug: true })
 }
 
 export function getCmsPage(input) {
@@ -41,8 +53,8 @@ export function archiveCmsPage(input) {
   )
 }
 
-export function listCmsHeroes(input) {
-  return scopedList(CMS_heroes, input)
+export function listCmsHeroes({ query }) {
+  return discoverEditorial(CMS_heroes, query)
 }
 
 export function getCmsHero(input) {
@@ -51,13 +63,13 @@ export function getCmsHero(input) {
 
 export function createCmsHero(input) {
   return runWrite(input, { action: 'POST /admin/cms/heroes' }, (attempt) =>
-    saveRecord(CMS_heroes, attempt, { validate: validateMediaReference }),
+    saveRecord(CMS_heroes, attempt, { validate: (doc) => validateMediaReference(doc) }),
   )
 }
 
 export function updateCmsHero(input) {
   return runWrite(input, { action: 'PATCH /admin/cms/heroes/:id' }, (attempt) =>
-    saveRecord(CMS_heroes, attempt, { validate: validateMediaReference }),
+    saveRecord(CMS_heroes, attempt, { validate: (doc) => validateMediaReference(doc) }),
   )
 }
 
@@ -67,8 +79,8 @@ export function archiveCmsHero(input) {
   )
 }
 
-export function listCmsGalleryItems(input) {
-  return scopedList(CMS_gallery, input)
+export function listCmsGalleryItems({ query }) {
+  return discoverEditorial(CMS_gallery, query)
 }
 
 export function getCmsGalleryItem(input) {
@@ -77,13 +89,13 @@ export function getCmsGalleryItem(input) {
 
 export function createCmsGalleryItem(input) {
   return runWrite(input, { action: 'POST /admin/cms/gallery' }, (attempt) =>
-    saveRecord(CMS_gallery, attempt, { validate: validateMediaReference }),
+    saveRecord(CMS_gallery, attempt, { validate: (doc) => validateMediaReference(doc) }),
   )
 }
 
 export function updateCmsGalleryItem(input) {
   return runWrite(input, { action: 'PATCH /admin/cms/gallery/:id' }, (attempt) =>
-    saveRecord(CMS_gallery, attempt, { validate: validateMediaReference }),
+    saveRecord(CMS_gallery, attempt, { validate: (doc) => validateMediaReference(doc) }),
   )
 }
 
@@ -93,8 +105,8 @@ export function archiveCmsGalleryItem(input) {
   )
 }
 
-export function listCmsNotices(input) {
-  return scopedList(CMS_notices, input)
+export function listCmsNotices({ query }) {
+  return discoverEditorial(CMS_notices, query)
 }
 
 export function getCmsNotice(input) {
@@ -119,8 +131,8 @@ export function archiveCmsNotice(input) {
   )
 }
 
-export function listCmsEvents(input) {
-  return scopedList(CMS_events, input)
+export function listCmsEvents({ query }) {
+  return discoverEditorial(CMS_events, query, { events: true })
 }
 
 export function getCmsEvent(input) {
@@ -145,8 +157,8 @@ export function archiveCmsEvent(input) {
   )
 }
 
-export function listCmsFaqs(input) {
-  return scopedList(CMS_faqs, input)
+export function listCmsFaqs({ query }) {
+  return discoverEditorial(CMS_faqs, query)
 }
 
 export function getCmsFaq(input) {
@@ -171,8 +183,8 @@ export function archiveCmsFaq(input) {
   )
 }
 
-export function listCmsSettings(input) {
-  return scopedList(CMS_settings, input)
+export function listCmsSettings({ query }) {
+  return discoverEditorial(CMS_settings, query)
 }
 
 export function getCmsSetting(input) {
@@ -195,4 +207,42 @@ export function archiveCmsSetting(input) {
   return runWrite(input, { action: 'DELETE /admin/cms/settings/:id' }, (attempt) =>
     archiveRecord(CMS_settings, attempt),
   )
+}
+
+export function restoreCmsPage(input) {
+  return restoreRecord(CMS_pages, input, 'POST /admin/cms/pages/:id/restore', (doc) => {
+    doc.status = 'draft'
+  })
+}
+
+export function restoreCmsHero(input) {
+  return restoreRecord(CMS_heroes, input, 'POST /admin/cms/heroes/:id/restore', async (doc) => {
+    await validateMediaReference(doc, 409)
+    doc.status = 'draft'
+  })
+}
+
+export function restoreCmsGalleryItem(input) {
+  return restoreRecord(CMS_gallery, input, 'POST /admin/cms/gallery/:id/restore', async (doc) => {
+    await validateMediaReference(doc, 409)
+    doc.status = 'draft'
+  })
+}
+
+export function restoreCmsNotice(input) {
+  return restoreRecord(CMS_notices, input, 'POST /admin/cms/notices/:id/restore', (doc) => {
+    doc.status = 'draft'
+  })
+}
+
+export function restoreCmsEvent(input) {
+  return restoreRecord(CMS_events, input, 'POST /admin/cms/events/:id/restore', (doc) => {
+    doc.status = 'draft'
+  })
+}
+
+export function restoreCmsFaq(input) {
+  return restoreRecord(CMS_faqs, input, 'POST /admin/cms/faqs/:id/restore', (doc) => {
+    doc.status = 'draft'
+  })
 }

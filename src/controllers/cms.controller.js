@@ -253,18 +253,23 @@ export async function readPublicPage(req, res) {
   return sendSuccess(res, 200, await publicContentService.readPublicPage({ slug }))
 }
 
+function legacyMediaResponse({ _id, url, publicId, archived, archiveReason, createdAt, updatedAt }) {
+  return { _id, url, publicId, archived, archiveReason, createdAt, updatedAt }
+}
+
 export async function uploadMedia(req, res) {
   const { data } = await mediaService.uploadMedia(requestContext(req, res), res.locals.mediaFile)
-  return sendSuccess(res, 201, data)
+  return sendSuccess(res, 201, legacyMediaResponse(data))
 }
 
 export async function listMedia(req, res) {
-  return sendSuccess(res, 200, await mediaService.listMedia())
+  const rows = await mediaService.listMedia()
+  return sendSuccess(res, 200, rows.map(legacyMediaResponse))
 }
 
 export async function archiveMedia(req, res) {
   const { data } = await mediaService.archiveMedia(requestContext(req, res))
-  return sendSuccess(res, 200, data)
+  return sendSuccess(res, 200, legacyMediaResponse(data))
 }
 
 export async function submitEnquiry(req, res) {
@@ -284,4 +289,38 @@ export async function listAuditLogs(req, res) {
 
 export async function readAdminDashboard(req, res) {
   return sendSuccess(res, 200, await adminReadService.readAdminDashboard())
+}
+
+export async function restoreCmsPage(req, res) {
+  const { data } = await cmsService.restoreCmsPage(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function restoreCmsHero(req, res) {
+  const { data } = await cmsService.restoreCmsHero(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function restoreCmsGalleryItem(req, res) {
+  const { data } = await cmsService.restoreCmsGalleryItem(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function restoreCmsNotice(req, res) {
+  const { data } = await cmsService.restoreCmsNotice(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function restoreCmsEvent(req, res) {
+  const { data } = await cmsService.restoreCmsEvent(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function restoreCmsFaq(req, res) {
+  const { data } = await cmsService.restoreCmsFaq(requestContext(req, res))
+  return sendSuccess(res, 200, data)
+}
+
+export async function listMediaCatalog(req, res) {
+  return sendList(res, 200, await mediaService.listMediaCatalog(requestContext(req, res)))
 }

@@ -1,28 +1,25 @@
 import { check } from '../utils/error.util.js'
-import { page } from '../utils/pagination.util.js'
 import { get, same } from '../utils/records.util.js'
-import { enrolled } from './academicScope.service.js'
+import { enrolled, guardAcademicParents } from './academicScope.service.js'
 import { runWrite } from './write.service.js'
-import { scopedList, scopedFind, saveRecord, archiveRecord } from './crud.service.js'
-import { AcademicSession } from '../models/academicSession.model.js'
-import { Class } from '../models/class.model.js'
+import { scopedFind, saveRecord, archiveRecord } from './crud.service.js'
+import { discover, inclusiveDates } from './resourceDiscovery.service.js'
 import { Section } from '../models/section.model.js'
 import { FeeStructure } from '../models/feeStructure.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { Payment } from '../models/payment.model.js'
 
-const validateFeeStructure = async (fee) => {
-  await get(Class, fee.classId)
-  await get(AcademicSession, fee.sessionId)
-}
+const validateFeeStructure = (fee) => guardAcademicParents(fee.sessionId, fee.classId)
 
 // Payment history belongs to the payer even when several guardians can view the same invoice.
 export function listParentPayments({ actor }) {
   return Payment.find({ payerId: actor.id })
 }
 
-export function listFeeStructures(input) {
-  return scopedList(FeeStructure, input)
+export function listFeeStructures({ query }) {
+  return discover(FeeStructure, query, {
+    fields: ['sessionId', 'classId'], prefixFields: ['head'], sorts: { headAsc: { head: 1, _id: 1 } },
+  })
 }
 
 export function getFeeStructure(input) {
@@ -48,7 +45,10 @@ export function archiveFeeStructure(input) {
 }
 
 export function listInvoices({ query }) {
-  return page(Invoice.find(), query)
+  const filter = query.dueFrom || query.dueTo ? { dueDate: inclusiveDates(query.dueFrom, query.dueTo) } : {}
+  return discover(Invoice, query, {
+    fields: ['studentId', 'applicationId', 'paid'], sorts: { dueAsc: { dueDate: 1, _id: 1 } }, filter,
+  })
 }
 
 // Use enrollment in the fee session to verify the class before copying the amount in paise.

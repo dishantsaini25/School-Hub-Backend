@@ -3,7 +3,8 @@ import mongoose from 'mongoose'
 
 // Mongoose binds operations inside the callback to the current session.
 mongoose.set('transactionAsyncLocalStorage', true)
-export const transaction = (fn) => mongoose.connection.transaction(fn)
+export const applicationConnection = mongoose.connection
+export const transaction = (fn) => applicationConnection.transaction(fn)
 
 export async function connect() {
   if (
@@ -18,7 +19,7 @@ export async function connect() {
 
   await mongoose.connect(env.MONGODB_URI)
   // A successful connection alone does not establish support for multi-document transactions.
-  const info = await mongoose.connection.db.admin().command({ hello: 1 })
+  const info = await applicationConnection.db.admin().command({ hello: 1 })
   if (!info.setName && info.msg !== 'isdbgrid')
     throw new Error('Transactions require a replica set')
 

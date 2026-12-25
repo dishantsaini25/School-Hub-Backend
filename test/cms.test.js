@@ -36,7 +36,7 @@ const send = (method, path, token, body) => {
   return body === undefined ? req : req.send(body)
 }
 
-test('CMS adds exactly 35 administrator routes', async () => {
+test('CMS retains its 35 administrator routes and adds six editorial restores', async () => {
   assert.ok(mongoose.models.Media)
   assert.ok(mongoose.models.Enquiry)
   const cms = contract.filter(({ path }) => path.startsWith(prefix))
@@ -49,6 +49,7 @@ test('CMS adds exactly 35 administrator routes', async () => {
       'GET ' + path + '/:id',
       'PATCH ' + path + '/:id',
       'DELETE ' + path + '/:id',
+      ...(group === 'settings' ? [] : ['POST ' + path + '/:id/restore']),
     ]
   })
   assert.deepEqual(cms.map(({ method, path }) => method + ' ' + path).sort(), expected.sort())
@@ -191,7 +192,102 @@ test('CMS management with isolated transactions', { timeout: 90000 }, async (t) 
     assert.equal(await Page.countDocuments({ slug: page.slug, archived: false }), 1)
     assert.equal(await Page.countDocuments({ slug: page.slug, archived: true }), 1)
     assert.equal((await Page.findById(created._id)).archiveReason, 'Replaced')
+    await call('post', pages + '/' + created._id + '/restore', { reason: 'Restore original' }).expect(409)
   })
+
+  await t.test('six editorial restorations preserve IDs and require separate publication', async () => {
+    const media = await Media.create({ url: 'https://media.example.test/fixture', publicId: 'editorial-fixture' })
+    for (const group of groups.filter((item) => item !== 'settings')) {
+      const collection = prefix + group
+      const body = { ...draft, title: 'Review.[fixture]', status: 'published' }
+      if (group === 'pages') body.slug = 'restoration-fixture'
+      if (group === 'heroes' || group === 'gallery') body.imageId = media.id
+      if (group === 'events') body.date = '2026-09-10'
+      const { data } = (await call('post', collection, body).expect(201)).body
+      const detail = collection + '/' + data._id
+      await call('delete', detail, { reason: 'Archive for review' }).expect(200)
+      const page = await call('get', collection).query({
+        status: 'archived', publication: 'published', q: 'review.[', id: data._id, sort: 'titleAsc',
+      }).expect(200)
+      assert.deepEqual(page.body.data.map(({ _id }) => _id), [data._id])
+      const restored = (await call('post', detail + '/restore', { reason: 'Reopen draft' }).expect(200)).body.data
+      assert.equal(restored._id, data._id)
+      assert.equal(restored.status, 'draft')
+      assert.equal(restored.archived, false)
+      assert.equal(restored.archiveReason, undefined)
+      await call('post', detail + '/restore', { reason: 'Duplicate' }).expect(409)
+      assert.equal(await Audit.countDocuments({ action: 'POST ' + collection + '/:id/restore', target: data._id }), 1)
+    }
+    await send('get', '/public/pages/restoration-fixture').expect(404)
+    const publicGallery = await send('get', '/public/gallery').expect(200)
+    assert.ok(!publicGallery.body.data.some(({ title }) => title === 'Review.[fixture]'))
+    await call('get', prefix + 'events').query({ dateFrom: '2026-10-01', dateTo: '2026-09-01' }).expect(400)
+  })
+
+  await t.test('Media catalog and audit discovery expose safe projections and retain the active Media array', async () => {
+    const media = await Media.create({ url: 'https://media.example.test/catalog', publicId: 'fixture-private-id' })
+    const archived = await Media.create({ url: 'https://media.example.test/old', publicId: 'old', archived: true })
+    const existing = (await call('get', '/admin/media').expect(200)).body
+    assert.ok(Array.isArray(existing.data))
+    assert.equal(existing.pagination, undefined)
+    assert.ok(existing.data.every((row) => !row.archived))
+    const catalog = (await call('get', '/admin/media/catalog').query({ status: 'all', id: archived.id }).expect(200)).body
+    assert.equal(catalog.pagination.total, 1)
+    assert.equal(catalog.data[0]._id, archived.id)
+    assert.equal(catalog.data[0].publicId, undefined)
+    await call('get', '/admin/media/catalog').query({ q: 'private' }).expect(400)
+    const action = 'GET /synthetic-audit'
+    await Audit.create({ actorId: admin.user.id, action, reason: 'private', before: 'private' })
+    const audit = (await call('get', '/admin/audit-logs').query({ actorId: admin.user.id, action, sort: 'oldest' }).expect(200)).body
+    assert.equal(audit.pagination.total, 1)
+    assert.equal(audit.data[0].actorLabel, admin.user.name)
+    assert.equal(audit.data[0].before, undefined)
+    assert.equal(audit.data[0].reason, undefined)
+    await call('get', '/admin/audit-logs').query({ dateFrom: '2026-02-01', dateTo: '2026-01-01' }).expect(400)
+    const hero = (await call('post', prefix + 'heroes', { ...draft, imageId: media.id }).expect(201)).body.data
+    await call('delete', '/admin/media/' + media.id, { reason: 'Blocked by draft' }).expect(409)
+    await call('patch', prefix + 'heroes/' + hero._id, { status: 'published' }).expect(200)
+    await call('delete', '/admin/media/' + media.id, { reason: 'Blocked by publication' }).expect(409)
+    const pupil = await signIn('student')
+    await send('get', '/admin/media/catalog', pupil.token).expect(403)
+    await send('get', '/admin/audit-logs', pupil.token).expect(403)
+  })
+
+  for (const group of ['heroes', 'gallery']) {
+    for (const mutation of ['create', 'edit', 'restore']) {
+      for (const archiveFirst of [true, false]) {
+        await t.test(`Media archive versus ${group} ${mutation}, ${archiveFirst ? 'archive' : 'editorial write'} first`, async (st) => {
+          const catalog = prefix + group
+          const media = await Media.create({ url: 'https://media.example.test/race', publicId: secret() })
+          const previous = await Media.create({ url: 'https://media.example.test/earlier', publicId: secret() })
+          const Model = mongoose.model('CMS_' + group)
+          const record = mutation !== 'create' && await Model.create({
+            ...draft, imageId: mutation === 'restore' ? media.id : previous.id, archived: mutation === 'restore',
+          })
+          const archive = () => call('delete', '/admin/media/' + media.id, { reason: 'Archive race' })
+          const write = () => mutation === 'create' ? call('post', catalog, { ...draft, imageId: media.id })
+            : mutation === 'edit' ? call('patch', catalog + '/' + record.id, { imageId: media.id })
+              : call('post', catalog + '/' + record.id + '/restore', { reason: 'Restore race' })
+          if (archiveFirst) {
+            const update = Media.updateOne
+            st.mock.method(Media, 'updateOne', async function (...args) {
+              await archive().expect(200)
+              return update.apply(this, args)
+            }, { times: 1 })
+            await write().expect(mutation === 'restore' ? 409 : 404)
+          } else {
+            const save = Media.prototype.save
+            st.mock.method(Media.prototype, 'save', async function (...args) {
+              await write().expect(mutation === 'create' ? 201 : 200)
+              return save.apply(this, args)
+            }, { times: 1 })
+            await archive().expect(409)
+          }
+          assert.equal(await Model.countDocuments({ imageId: media.id, archived: false }), archiveFirst ? 0 : 1)
+        })
+      }
+    }
+  }
 
   await t.test('heroes and gallery require active Media on creation and update', async () => {
     const media = await Media.create({ url: 'https://media.example.test/image', publicId: 'image' })
@@ -224,6 +320,7 @@ test('CMS management with isolated transactions', { timeout: 90000 }, async (t) 
   await t.test('audit failure rolls back creation and archival', async (t) => {
     const existing = (await call('post', notices, draft).expect(201)).body.data
     const title = 'Rolled back notice'
+    const archived = await Notice.create({ ...draft, status: 'published', archived: true })
     const audits = await Audit.countDocuments()
     t.mock.method(Audit, 'create', async () => {
       throw Object.assign(new Error('Audit unavailable'), { http: 409 })
@@ -232,6 +329,10 @@ test('CMS management with isolated transactions', { timeout: 90000 }, async (t) 
     assert.equal(await Notice.countDocuments({ title }), 0)
     await call('delete', notices + '/' + existing._id, { reason: 'Audit should fail' })
       .expect(409)
+    await call('post', notices + '/' + archived.id + '/restore', { reason: 'Restore audit should fail' }).expect(409)
+    const unrestored = await Notice.findById(archived.id)
+    assert.equal(unrestored.archived, true)
+    assert.equal(unrestored.status, 'published')
     const stored = await Notice.findById(existing._id)
     assert.equal(stored.archived, false)
     assert.equal(stored.archiveReason, undefined)

@@ -16,6 +16,24 @@ export async function current() {
   )
 }
 
+// Archive and reference mutations share this version write without changing
+// business fields or timestamps. Keep session-before-class ordering.
+export async function guardAcademicReference(Model, filter, status = 404) {
+  return check(
+    await Model.findOneAndUpdate({ ...filter, ...active }, { $inc: { __v: 1 } }, {
+      returnDocument: 'after', timestamps: false,
+    }),
+    status,
+    status === 404 ? 'Record unavailable' : 'Academic reference unavailable',
+  )
+}
+
+export async function guardAcademicParents(sessionId, classId, status) {
+  const session = await guardAcademicReference(AcademicSession, { _id: sessionId }, status)
+  await guardAcademicReference(Class, { _id: classId }, status)
+  return session
+}
+
 // An explicit session selects its own enrollment, allowing historical views after a student changes sections.
 export async function enrolled(studentId, sessionId) {
   const session = sessionId

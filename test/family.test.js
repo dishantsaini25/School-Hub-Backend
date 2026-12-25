@@ -302,6 +302,13 @@ test('normal app startup registers the complete family route contract', () => {
     limit: z.coerce.number().int().min(1).max(100).default(25),
   }
   const feeFields = { sessionId: id, classId: id, head: text, amountPaise: positive }
+  const sorts = (...fields) => z.enum(['newest', 'oldest', ...fields]).default('newest')
+  const feeBrowse = { ...listQuery, status: z.enum(['active', 'archived', 'all']).default('active'),
+    id: id.optional(), sessionId: id.optional(), classId: id.optional(), q: text.optional(), sort: sorts('headAsc') }
+  const invoiceBrowse = { ...listQuery, id: id.optional(), studentId: id.optional(), applicationId: id.optional(),
+    paid: z.enum(['true', 'false']).optional(), dueFrom: date.optional(), dueTo: date.optional(), sort: sorts('dueAsc') }
+  const applicationBrowse = { ...listQuery, id: id.optional(), sessionId: id.optional(), classId: id.optional(),
+    stage: z.enum(['submitted', 'approved', 'rejected', 'enrolled']).optional(), sort: sorts() }
   const expected = [
     ['GET', '/parent/children', 'parent', 200, 'ParentLink[] with student name'],
     ['GET', childPath + 'leaves', 'parent', 200, 'LeaveRequest[]'],
@@ -313,18 +320,18 @@ test('normal app startup registers the complete family route contract', () => {
     ),
     ['POST', childPath + 'leaves', 'parent', 201, 'LeaveRequest', { fromDate: date, toDate: date, reason: text }],
     ['GET', '/parent/payments', 'parent', 200, 'Payment[]'],
-    ['GET', '/admin/fee-structures', 'admin', 200, 'FeeStructure[]', {}, listQuery, true],
+    ['GET', '/admin/fee-structures', 'admin', 200, 'FeeStructure[]', {}, feeBrowse, true],
     ['POST', '/admin/fee-structures', 'admin', 201, 'FeeStructure', feeFields],
     ['GET', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure'],
     ['PATCH', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure', z.object(feeFields).partial().shape],
     ['DELETE', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure', { reason: text }],
-    ['GET', '/admin/invoices', 'admin', 200, 'Invoice[]', {}, listQuery, true],
+    ['GET', '/admin/invoices', 'admin', 200, 'Invoice[]', {}, invoiceBrowse, true],
     ['POST', '/admin/invoices', 'admin', 201, 'Invoice', { studentId: id, feeId: id, dueDate: date }],
     ['GET', '/public/classes', 'public', 200, 'Class[]'],
     ['POST', '/public/applications', 'public', 201, 'applicationId, statusToken',
       { studentName: text, guardianName: text, email, classId: id }, {}, false, 5],
     ['GET', '/public/applications/:id/status', 'applicant', 200, 'status, note, invoice, paymentId', {}, {}, false, 30],
-    ['GET', '/admin/applications', 'admin', 200, 'Application[]', {}, listQuery, true],
+    ['GET', '/admin/applications', 'admin', 200, 'Application[]', {}, applicationBrowse, true],
     ['PATCH', '/admin/applications/:id/status', 'admin', 200, 'Application',
       { status: z.enum(['approved', 'rejected']), note: text }],
     ['POST', '/admin/applications/:id/enroll', 'admin', 201, 'Enrollment',
@@ -1449,6 +1456,29 @@ async function billing(t, f, alternateSession) {
   })
   const feeBody = { sessionId: f.session.id, classId: f.classDoc.id, head: 'Billing Tuition', amountPaise: 36000 }
   const archivedFee = await FeeStructure.create({ ...feeBody, head: 'Billing Archived Fee', archived: true })
+  await scenario('workflow discovery is scoped, paginated and read-only', async () => {
+    const application = await Application.create({
+      classId: f.classDoc.id, sessionId: f.session.id, studentName: 'Synthetic Applicant',
+      guardianName: 'Synthetic Guardian', email: 'discovery@school.test', tokenHash: 'synthetic-digest', status: 'rejected',
+    })
+    const paid = await Invoice.create({
+      studentId: f.child.id, head: 'Discovery fee', amountPaise: 100, dueDate: '2027-02-07', paid: true,
+    })
+    const readOnly = await snapshot([FeeStructure, Application, Invoice, Audit])
+    const filtered = (await submit('get', fees + '?status=archived&id=' + archivedFee.id + '&q=billing%20archived', 200)).body
+    assert.deepEqual(filtered.data.map(({ _id }) => _id), [archivedFee.id])
+    assert.equal(filtered.pagination.total, 1)
+    const applications = (await submit('get', adminApplications + '?stage=rejected&id=' + application.id, 200)).body.data
+    assert.equal(applications[0]._id, application.id)
+    assert.ok(!Object.hasOwn(applications[0], 'tokenHash'))
+    const invoice = (await submit('get', invoices + '?paid=true&id=' + paid.id + '&dueFrom=2027-02-07&dueTo=2027-02-07', 200)).body
+    assert.deepEqual(invoice.data.map(({ _id }) => _id), [paid.id])
+    await submit('get', invoices + '?paid=unknown', 400)
+    await submit('get', invoices + '?dueFrom=2027-05-01&dueTo=2027-02-01', 400)
+    await submit('get', adminApplications + '?email=example', 400)
+    await send('get', fees + '?status=all', 403, { token: f.parentToken })
+    assert.deepEqual(await snapshot([FeeStructure, Application, Invoice, Audit]), readOnly)
+  })
   const invoiceFixture = { studentId: f.child.id, head: 'Billing fixture', amountPaise: 2500, dueDate: '2027-01-01', paid: false }
   const payments = []
   for (const [payerId, status, archived] of [

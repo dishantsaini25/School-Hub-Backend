@@ -2,6 +2,12 @@ import * as academicsService from '../services/academics.service.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
 
+export async function restoreAcademicSession(req, res) {
+  const outcome = await academicsService.restoreAcademicSession(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
 export async function listAcademicSessions(req, res) {
   const input = requestContext(req, res)
   return sendList(res, 200, await academicsService.listAcademicSessions(input))
@@ -29,6 +35,12 @@ export async function updateAcademicSession(req, res) {
 export async function archiveAcademicSession(req, res) {
   const input = requestContext(req, res)
   const outcome = await academicsService.archiveAcademicSession(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function restoreClass(req, res) {
+  const outcome = await academicsService.restoreClass(requestContext(req, res))
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
 }
@@ -64,6 +76,12 @@ export async function archiveClass(req, res) {
   return sendSuccess(res, 200, outcome.data)
 }
 
+export async function restoreSection(req, res) {
+  const outcome = await academicsService.restoreSection(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
 export async function listSections(req, res) {
   const input = requestContext(req, res)
   return sendList(res, 200, await academicsService.listSections(input))
@@ -91,6 +109,12 @@ export async function updateSection(req, res) {
 export async function archiveSection(req, res) {
   const input = requestContext(req, res)
   const outcome = await academicsService.archiveSection(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function restoreSubject(req, res) {
+  const outcome = await academicsService.restoreSubject(requestContext(req, res))
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
 }

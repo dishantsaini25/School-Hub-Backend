@@ -5,6 +5,8 @@ import { runWrite } from './write.service.js'
 import { teacherAcademicScope, allocationPairs, pairFilter, checkSectionStudents, allowedSubject, checkStudentMembership } from './teacherScope.service.js'
 import { Exam } from '../models/exam.model.js'
 import { Mark } from '../models/mark.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { guardAcademicReference } from './academicScope.service.js'
 
 export function checkExamScore(marks, absent, maxMarks) {
   check(Number.isSafeInteger(marks) && marks >= 0 && marks <= maxMarks, 400, 'Invalid exam marks')
@@ -45,9 +47,11 @@ export async function listMarks({ actor }) {
 export function createMarks(input) {
   return runWrite(input, { action: 'POST /teacher/marks/bulk', auditMode: 'custom' }, async ({ actor, body }) => {
     const { exam, section } = await unpublishedExam(actor.id, body.examId)
-    await checkSectionStudents(section, body.entries.map((entry) => entry.studentId))
+    const enrollments = await checkSectionStudents(section, body.entries.map((entry) => entry.studentId))
     for (const entry of body.entries) checkExamScore(entry.marksObtained, entry.isAbsent, exam.maxMarks)
     await lockExamForMarks(exam)
+    for (const enrollmentId of enrollments.map(({ id }) => id).sort())
+      await guardAcademicReference(Enrollment, { _id: enrollmentId }, 409)
     const rows = await Mark.insertMany(body.entries.map((entry) => ({
       ...entry,
       examId: exam._id,

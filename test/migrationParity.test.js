@@ -50,8 +50,30 @@ test('one API mount serves eight ordered native groups with V4 paths and limiter
   assertRuntimeParity(routes, contract, baseline, additions)
 })
 
-test('registry order, collections, schema options, validators and indexes match V4', () => {
+test('model fingerprints match V4 plus the approved D1 and F1 additions', () => {
+  const providerIdentity = mongoose.models.Media.schema.path('providerIdentity')
+  assert.equal(providerIdentity.options.required, false)
+  assert.equal(providerIdentity.options.select, false)
+  assert.equal(providerIdentity.schema.options._id, false)
+  assert.equal(providerIdentity.schema.options.strict, 'throw')
+  assert.deepEqual(Object.keys(providerIdentity.schema.paths).sort(), ['accountScope', 'assetId', 'deliveryType', 'resourceType'])
+  for (const field of Object.values(providerIdentity.schema.paths)) {
+    assert.equal(field.instance, 'String')
+    assert.equal(field.options.required, true)
+    assert.equal(field.options.cast, false)
+  }
+  assert.deepEqual(providerIdentity.schema.path('resourceType').enumValues, ['image'])
+  assert.deepEqual(providerIdentity.schema.path('deliveryType').enumValues, ['upload'])
+  for (const name of ['accountScope', 'assetId'])
+    assert.deepEqual(providerIdentity.schema.path(name).options.match, /^[a-zA-Z0-9_-]{1,128}$/)
+
   const actual = inspectModels(mongoose, baseline.fingerprints)
+  assert.deepEqual(actual.models.find(({ name }) => name === 'Login').indexes.pop(), {
+    keys: [['userId', 1]], options: { partialFilterExpression: { archived: false } },
+  })
+  assert.deepEqual(actual.models.find(({ name }) => name === 'Media').indexes.pop(), {
+    keys: [['archived', 1], ['createdAt', -1], ['_id', -1]], options: {},
+  })
   // Project Zod metadata to its public JSON form before encoding model values.
   actual.sharedValidatorDependencies = JSON.parse(JSON.stringify({
     date: z.toJSONSchema(date, { io: 'input' }),
@@ -251,7 +273,10 @@ function inspectModels(mongoose, baselineRegistry) {
       fail(s.options.strict==='throw' && s.options.timestamps===true &&
         s.options.optimisticConcurrency===true && typeof s.options.toJSON?.transform==='function',
         'Incomplete shared schema options or redaction: '+name)
-      const paths=Object.entries(s.paths).map(([field, path])=>({field,...fp(path,name+'.'+field)}))
+      const paths=Object.entries(s.paths)
+        // The approved embedded identity is verified separately before comparing the existing fields.
+        .filter(([field]) => name !== 'Media' || field !== 'providerIdentity')
+        .map(([field, path])=>({field,...fp(path,name+'.'+field)}))
       for (const required of ['_id','archived','archiveReason','updatedAt','createdAt','__v']) {
         fail(paths.some(x=>x.field===required),'Missing shared schema path '+name+'.'+required)
       }

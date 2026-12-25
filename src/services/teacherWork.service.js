@@ -7,6 +7,9 @@ import { findTeacherRoster, teacherWorkScope, allowedSubject } from './teacherSc
 import { Assignment } from '../models/assignment.model.js'
 import { Resource } from '../models/resource.model.js'
 import { Submission } from '../models/submission.model.js'
+import { Section } from '../models/section.model.js'
+import { Subject } from '../models/subject.model.js'
+import { guardAcademicReference } from './academicScope.service.js'
 
 export async function listTeacherResources(ctx) {
   const scope = await teacherWorkScope(ctx)
@@ -70,6 +73,8 @@ async function loadTeacherWorkForWrite({ actor, key }, Model) {
 export function createTeacherAssignment(input) {
   return runWrite(input, { action: 'POST /teacher/assignments' }, async ({ actor, body }) => {
     const section = await allowedSubject(actor.id, body.sectionId, body.subjectId)
+    await guardAcademicReference(Section, { _id: body.sectionId })
+    await guardAcademicReference(Subject, { _id: body.subjectId })
     const doc = await Assignment.create({ ...body, teacherId: actor.id })
     await notifyPublication(doc, section)
     return doc
@@ -101,6 +106,8 @@ export function archiveTeacherAssignment(input) {
 export function createTeacherResource(input) {
   return runWrite(input, { action: 'POST /teacher/resources' }, async ({ actor, body }) => {
     await allowedSubject(actor.id, body.sectionId, body.subjectId)
+    await guardAcademicReference(Section, { _id: body.sectionId })
+    await guardAcademicReference(Subject, { _id: body.subjectId })
     const doc = await Resource.create({ ...body, teacherId: actor.id })
     return doc
   })

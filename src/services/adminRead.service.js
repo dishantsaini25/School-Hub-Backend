@@ -2,7 +2,7 @@ import { Application } from '../models/application.model.js'
 import { Audit } from '../models/audit.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { User } from '../models/user.model.js'
-import { page } from '../utils/pagination.util.js'
+import { discover } from './resourceDiscovery.service.js'
 import { active } from '../utils/records.util.js'
 
 const auditFields = '_id actorId action target createdAt'
@@ -25,7 +25,17 @@ async function auditResponses(rows) {
 }
 
 export async function listAuditLogs({ query }) {
-  const { rows, pagination } = await page(Audit.find().select(auditFields).lean(), query)
+  const filter = {}
+  if (query.dateFrom || query.dateTo) {
+    const start = (value) => new Date(value + 'T00:00:00.000Z')
+    // The upper bound is exclusive at midnight following the selected UTC day.
+    filter.createdAt = {}
+    if (query.dateFrom) filter.createdAt.$gte = start(query.dateFrom)
+    if (query.dateTo) filter.createdAt.$lt = new Date(start(query.dateTo).getTime() + 86_400_000)
+  }
+  const { rows, pagination } = await discover(Audit, query, {
+    fields: ['actorId', 'action'], projection: auditFields, filter,
+  })
   return { rows: await auditResponses(rows), pagination }
 }
 

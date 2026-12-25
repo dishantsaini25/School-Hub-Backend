@@ -132,7 +132,7 @@ export function loadRegression() {
   const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
     [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
   const additions = validateAdditions(baseline, inventories)
-  const { queryExtensions, restore, reset } = read('../fixtures/v51-contract-delta.json')
+  const { queryExtensions, restore, reset, classTeacherSections, attendance, abe2 } = read('../fixtures/v51-contract-delta.json')
   const entries = new Map(baseline.contract.map((contract) => [operationKey(contract), contract]))
   for (const { operations, properties } of queryExtensions) {
     assertUnique(operations, 'V5.1 query extension')
@@ -147,7 +147,8 @@ export function loadRegression() {
   }
   assert.equal(operationKey(restore.contract), 'POST /admin/users/:id/restore')
   assert.equal(operationKey(reset.contract), 'PATCH /admin/users/:id/password')
-  for (const { contract, runtime, after } of [restore, reset]) {
+  assert.equal(operationKey(classTeacherSections.contract), 'GET /teacher/class-teacher-sections')
+  for (const { contract, runtime, after } of [restore, reset, classTeacherSections]) {
     const key = operationKey(contract)
     assert.ok(!entries.has(key))
     assert.ok(entries.has(after))
@@ -156,7 +157,54 @@ export function loadRegression() {
     checkMiddleware(runtime, key)
     entries.set(key, contract)
   }
-  return { baseline, additions: [restore, reset, ...additions] }
+  const roster = entries.get('GET /teacher/classes/:id/students')
+  const { $schema, ...subjectQuery } = roster.query
+  checkSchema({ $schema, ...attendance.dailyRosterQuery }, 'Daily roster query')
+  roster.query = { $schema, anyOf: [subjectQuery, attendance.dailyRosterQuery] }
+  const revision = entries.get('PATCH /teacher/attendance/:id').body
+  assert.ok(!Object.hasOwn(revision.properties, 'expectedRevision'))
+  revision.properties.expectedRevision = attendance.expectedRevision
+  checkSchema(revision, 'Attendance correction')
+  exactFields(attendance.outputs, ['GET /teacher/attendance', 'PATCH /teacher/attendance/:id'],
+    'H1 response extensions')
+  for (const [key, output] of Object.entries(attendance.outputs)) entries.get(key).output = output
+  const teacherStart = additions.findIndex(({ runtime }) => runtime.group === 'teacher')
+  assert.ok(teacherStart >= 0)
+  additions.splice(teacherStart, 0, classTeacherSections)
+  const ordered = []
+  let offset = 0
+  const accepted = [restore, reset, ...additions]
+  for (const [index, group] of routerGroups.entries()) {
+    const originals = baseline.contract.slice(offset, offset += originalGroupSizes[index])
+    ordered.push(...originals.map((contract) => ({ contract })))
+    for (const item of accepted.filter(({ runtime }) => runtime.group === group)) {
+      if (!item.after) ordered.push(item)
+      else {
+        const anchor = ordered.findIndex(({ contract }) => operationKey(contract) === item.after)
+        assert.ok(anchor >= 0, 'Existing V5.1 placement anchor')
+        ordered.splice(anchor + 1, 0, item)
+      }
+    }
+  }
+  for (const { operation, properties } of abe2.queryExtensions) {
+    const item = ordered.find(({ contract }) => operationKey(contract) === operation)
+    assert.ok(item, 'ABE2 query extension must target an existing operation')
+    for (const key of Object.keys(properties))
+      assert.ok(!Object.hasOwn(item.contract.query.properties, key), operation + ' must keep its existing ' + key)
+    Object.assign(item.contract.query.properties, properties)
+    checkSchema(item.contract.query, operation + ' extended query')
+  }
+  for (const item of abe2.additions) {
+    const key = operationKey(item.contract)
+    assert.ok(!ordered.some(({ contract }) => operationKey(contract) === key))
+    const anchor = ordered.findIndex(({ contract }) => operationKey(contract) === item.after)
+    assert.ok(anchor >= 0, key + ' ABE2 placement anchor')
+    checkSchema(item.contract.body, key + ' body')
+    checkSchema(item.contract.query, key + ' query')
+    checkMiddleware(item.runtime, key)
+    ordered.splice(anchor + 1, 0, item)
+  }
+  return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 
 export function assertContractParity(contract, baseline, additions) {

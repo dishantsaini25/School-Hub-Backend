@@ -1,4 +1,5 @@
-import { id, date, positive, password, reason, text, pages } from '../validators/common.validator.js'
+import { id, date, positive, password, reason, text } from '../validators/common.validator.js'
+import { booleanFilter, dateRange, discoverySchema, exactId, prefix, visibility } from './resourceDiscovery.validator.js'
 import { email } from '../validators/identity.validator.js'
 import { z } from 'zod'
 
@@ -69,10 +70,9 @@ export const listParentPaymentsSchema = {
   query: z.strictObject({}),
 }
 
-export const listFeeStructuresSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listFeeStructuresSchema = discoverySchema({
+  ...visibility, id: exactId, sessionId: exactId, classId: exactId, q: prefix,
+}, ['headAsc'])
 
 export const getFeeStructureSchema = {
   body: z.strictObject({}),
@@ -94,10 +94,10 @@ export const archiveFeeStructureSchema = {
   query: z.strictObject({}),
 }
 
-export const listInvoicesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listInvoicesSchema = dateRange(discoverySchema({
+  id: exactId, studentId: exactId, applicationId: exactId, paid: booleanFilter,
+  dueFrom: date.optional(), dueTo: date.optional(),
+}, ['dueAsc']), 'dueFrom', 'dueTo')
 
 // The fee reference determines the amount and head. Clients supply neither value.
 export const createInvoiceSchema = {
@@ -120,10 +120,10 @@ export const getApplicationStatusSchema = {
   query: z.strictObject({}),
 }
 
-export const listApplicationsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listApplicationsSchema = discoverySchema({
+  id: exactId, sessionId: exactId, classId: exactId,
+  stage: z.enum(['submitted', 'approved', 'rejected', 'enrolled']).optional(),
+})
 
 export const reviewApplicationSchema = {
   body: z.strictObject({ status: z.enum(['approved', 'rejected']), note: text }),

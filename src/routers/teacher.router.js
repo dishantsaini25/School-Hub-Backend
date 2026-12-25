@@ -7,6 +7,7 @@ import {
   listTeacherClassesSchema,
   teacherDashboardCountsSchema,
   listTeacherRosterSchema,
+  subjectRosterSchema,
   listTeacherTimetableSchema,
   listTeacherExamsSchema,
   listTeacherAssignmentsSchema,
@@ -43,12 +44,21 @@ import {
 } from '../validators/teacher.validator.js'
 
 export const teacherRouter = express.Router()
+const validateSubjectRoster = validateRequest(subjectRosterSchema)
+const validateRosterMode = validateRequest(listTeacherRosterSchema)
 
 teacherRouter.get(
   '/teacher/classes',
   authorize('teacher'),
   validateRequest(listTeacherClassesSchema),
   teacherController.listTeacherClasses,
+)
+
+teacherRouter.get(
+  '/teacher/class-teacher-sections',
+  authorize('teacher'),
+  validateRequest(listTeacherClassesSchema),
+  teacherController.listClassTeacherSections,
 )
 
 teacherRouter.get(
@@ -61,7 +71,7 @@ teacherRouter.get(
 teacherRouter.get(
   '/teacher/classes/:id/students',
   authorize('teacher'),
-  validateRequest(listTeacherRosterSchema),
+  (req, res, next) => (req.query.mode === undefined ? validateSubjectRoster : validateRosterMode)(req, res, next),
   teacherController.listTeacherRoster,
 )
 

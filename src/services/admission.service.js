@@ -1,9 +1,9 @@
 import { check } from '../utils/error.util.js'
 import { today } from '../utils/date.util.js'
-import { page } from '../utils/pagination.util.js'
+import { discover } from './resourceDiscovery.service.js'
 import { active, get, same, one } from '../utils/records.util.js'
 import { makeUser } from './identity.service.js'
-import { current, seat } from './academicScope.service.js'
+import { current, guardAcademicParents, seat } from './academicScope.service.js'
 import { runWrite } from './write.service.js'
 import { timingSafeEqual } from 'node:crypto'
 import { digest, secret } from '../utils/crypto.util.js'
@@ -43,11 +43,14 @@ export function createApplication(input) {
       409,
       'Use a fresh demo email',
     )
+    const currentSession = await current()
+    const session = await guardAcademicParents(currentSession._id, body.classId)
+    check(session.isCurrent, 409, 'Academic session changed')
     const statusToken = secret()
     const application = await Application.create({
       ...body,
       tokenHash: digest(statusToken),
-      sessionId: (await current()).id,
+      sessionId: session.id,
       status: 'submitted',
     })
     return { applicationId: application.id, statusToken }
@@ -68,7 +71,9 @@ export async function getApplicationStatus({ key, statusToken }) {
 }
 
 export function listApplications({ query }) {
-  return page(Application.find(), query)
+  return discover(Application, query, {
+    fields: ['sessionId', 'classId'], filter: query.stage ? { status: query.stage } : {},
+  })
 }
 
 export function reviewApplication(input) {

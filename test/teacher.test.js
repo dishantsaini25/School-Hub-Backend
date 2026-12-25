@@ -8,6 +8,7 @@ import request from 'supertest'
 import { startReplica } from './replica.js'
 
 Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
   DOTENV_PATH: devNull,
   NODE_ENV: 'test',
   MONGODB_URI: '',
@@ -46,6 +47,7 @@ const api = request(app)
 const covered = new Set()
 const expectedRoutes = [
   'GET /teacher/classes',
+  'GET /teacher/class-teacher-sections',
   'GET /teacher/dashboard',
   'GET /teacher/classes/:id/students',
   'GET /teacher/timetable',
@@ -562,6 +564,51 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await call('DELETE', path + '/' + linked._id, f.teacher, { reason: 'Revoked' }).expect(403)
   })
 
+  await scenario('class-teacher discovery and daily rosters enforce independent current authority', async (f) => {
+    const discovery = '/teacher/class-teacher-sections'
+    const roster = '/teacher/classes/' + f.schoolClass.id + '/students'
+    const daily = { mode: 'daily', sectionId: f.section.id }
+    const none = await account('teacher')
+    const inactiveClass = await Class.create({ name: 'Inactive grade', archived: true })
+    await Section.create([
+      { name: 'Archived', classId: f.schoolClass.id, sessionId: f.session.id, classTeacherId: f.lead.user.id, capacity: 10, archived: true },
+      { name: 'Inactive class', classId: inactiveClass.id, sessionId: f.session.id, classTeacherId: f.lead.user.id, capacity: 10 },
+    ])
+    await call('GET', discovery).expect(401)
+    await call('GET', discovery, f.admin).expect(403)
+    await call('GET', discovery, f.lead, undefined, { teacherId: f.teacher.user.id }).expect(400)
+    const sections = (await ok('GET', discovery, f.lead, 'array')).data
+    assert.deepEqual(sections, [{
+      _id: f.section.id, name: f.section.name, sessionId: f.session.id,
+      classId: { _id: f.schoolClass.id, name: f.schoolClass.name },
+    }])
+    assert.deepEqual((await ok('GET', discovery, f.teacher, 'array')).data, [])
+    assert.deepEqual((await ok('GET', discovery, none, 'array')).data, [])
+    assert.deepEqual((await ok('GET', discovery, f.other, 'array')).data.map(({ _id }) => _id),
+      [f.otherSection.id, f.emptySection.id])
+    const { data } = await ok('GET', roster, f.lead, 'array', { query: daily })
+    assert.deepEqual(data.map(({ studentId }) => studentId._id), [f.student.user.id, f.peer.user.id])
+    assert.ok(data.every(({ studentId }) => !Object.hasOwn(studentId, 'phone')))
+    await call('GET', roster, f.teacher, undefined, daily).expect(403)
+    await call('GET', roster, none, undefined, daily).expect(403)
+    await call('GET', roster, f.lead, undefined, { ...daily, sectionId: f.oldSection.id }).expect(409)
+    await call('GET', roster, f.lead, undefined, { ...daily, subjectId: f.subject.id }).expect(400)
+    await call('GET', roster, f.lead, undefined, { ...daily, mode: 'weekly' }).expect(400)
+    const missingSubject = await call('GET', roster, f.lead, undefined, { sectionId: f.section.id }).expect(400)
+    assert.equal(typeof missingSubject.body.fieldErrors.subjectId, 'string')
+    await call('GET', '/teacher/classes/' + f.anotherClass.id + '/students', f.lead, undefined, daily).expect(400)
+    const otherQuery = { sectionId: f.otherSection.id }
+    await call('GET', roster, f.other, undefined, { ...otherQuery, mode: 'daily' }).expect(200)
+    await call('GET', roster, f.other, undefined, { ...otherQuery, subjectId: f.otherSubject.id }).expect(200)
+
+    await call('PATCH', '/admin/sections/' + f.section.id, f.admin, { classTeacherId: f.teacher.user.id }).expect(200)
+    await call('GET', roster, f.lead, undefined, daily).expect(403)
+    await call('GET', roster, f.teacher, undefined, daily).expect(200)
+    assert.deepEqual(ids((await ok('GET', discovery, f.teacher, 'array')).data), [f.section.id])
+    await call('PATCH', '/admin/sessions/' + f.session.id, f.admin, { isCurrent: false }).expect(200)
+    assert.deepEqual((await ok('GET', discovery, f.teacher, 'array')).data, [])
+  })
+
   await scenario('attendance validates the full roster and preserves correction history', async (f) => {
     const path = '/teacher/attendance'
     const bulk = path + '/bulk'
@@ -597,6 +644,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     const dayRows = await ok('POST', bulk, f.lead, 'array', { body: daily })
     assert.equal(dayRows.data.length, 1)
     assert.equal(dayRows.data[0].period, 0)
+    assert.ok(!Object.hasOwn(dayRows.data[0], 'revision'))
     assert.equal(dayRows.data[0].markedBy, f.lead.user.id)
     assert.ok(!('subjectId' in dayRows.data[0]))
     const subjectRows = await ok('POST', bulk, f.teacher, 'array', { body: subject })
@@ -617,6 +665,7 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await call('PATCH', key, f.lead, { status: 'late', reason }).expect(403)
     const correction = await ok('PATCH', key, f.teacher, 'document', { body: { status: 'late', reason } })
     assert.equal(correction.data.status, 'late')
+    assert.equal(correction.data.revision, 1)
     assert.equal((await Attendance.findById(row._id)).status, 'late')
     const audit = await Audit.find({ target: row._id, action: 'PATCH /teacher/attendance/:id' })
     assert.equal(audit.length, 1)
@@ -626,6 +675,162 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
     await call('PATCH', key, f.teacher, { status: 'absent', reason }).expect(403)
     assert.deepEqual((await ok('GET', path, f.teacher, 'array')).data, [])
+  })
+
+  const bulkPath = '/teacher/attendance/bulk'
+  const dailyBody = (f, status = 'present') => ({
+    sectionId: f.section.id, date: f.day, period: 0,
+    entries: [{ studentId: f.student.user.id, status }],
+  })
+
+  function beforeScopeWrite(subtest, between) {
+    const update = AcademicSession.updateOne
+    subtest.mock.method(AcademicSession, 'updateOne', async function (...args) {
+      await between()
+      return update.apply(this, args)
+    }, { times: 1 })
+  }
+
+  await scenario('competing corrections share a revision and only the winner is audited', async (f, subtest) => {
+    await ok('POST', bulkPath, f.lead, 'array', { body: dailyBody(f, 'absent') })
+    const [row] = (await ok('GET', '/teacher/attendance', f.lead, 'array')).data
+    assert.equal(row.revision, 0)
+    const path = '/teacher/attendance/' + row._id
+    const change = (status, reason, expectedRevision = row.revision, actor = f.lead) =>
+      call('PATCH', path, actor, { status, reason, expectedRevision })
+    await change('late', ' ', 0).expect(400)
+    await change('late', 'Review', -1).expect(400)
+    let winner
+    beforeScopeWrite(subtest, async () => {
+      winner = await change('late', 'Winning correction').expect(200)
+    })
+    await change('leave', 'Competing correction').expect(409)
+    assert.equal(winner.body.data.revision, 1)
+    assert.equal((await Attendance.findById(row._id)).status, 'late')
+    const audits = () => Audit.find({ target: row._id }).sort({ _id: 1 })
+    assert.deepEqual((await audits()).map(({ reason }) => reason), ['Winning correction'])
+
+    const reviewed = await change('late', 'Reviewed again', 1).expect(200)
+    assert.equal(reviewed.body.data.revision, 2)
+    assert.deepEqual((await audits()).map(({ before }) => JSON.parse(before)), [{ status: 'absent' }, { status: 'late' }])
+    const own = await call('GET', '/student/attendance', f.student).expect(200)
+    const parent = await call('GET', '/parent/children/' + f.student.user.id + '/attendance', f.parent).expect(200)
+    for (const { body: { data } } of [own, parent]) {
+      assert.equal(data.days, 1)
+      assert.equal(data.percentage, 100)
+      assert.equal(data.records[0].status, 'late')
+      assert.ok(!Object.hasOwn(data.records[0], 'revision'))
+    }
+    await call('GET', '/parent/children/' + f.peer.user.id + '/attendance', f.parent).expect(403)
+    await call('GET', '/student/attendance', f.peer, undefined, { studentId: f.student.user.id }).expect(400)
+
+    await call('PATCH', '/admin/sections/' + f.section.id, f.admin, { classTeacherId: f.other.user.id }).expect(200)
+    await change('present', 'Successor attempt', 2, f.other).expect(403)
+    await change('present', 'Former marker attempt', 2).expect(403)
+  })
+
+  for (const change of ['class-teacher reassignment', 'subject allocation removal', 'enrollment archive', 'session rollover']) {
+    await scenario(`attendance revalidates after concurrent ${change}`, async (f, subtest) => {
+      const daily = dailyBody(f)
+      const target = await Enrollment.findOne({ studentId: f.student.user.id, sectionId: f.section.id })
+      let changed = false
+      beforeScopeWrite(subtest, async () => {
+        if (change === 'class-teacher reassignment') {
+          await call('PATCH', '/admin/sections/' + f.section.id, f.admin, { classTeacherId: f.other.user.id }).expect(200)
+        } else if (change === 'subject allocation removal') {
+          await call('DELETE', '/admin/allocations/' + f.allocation.id, f.admin, { reason: 'Allocation ended' }).expect(200)
+        } else if (change === 'enrollment archive') {
+          await call('DELETE', '/admin/enrollments/' + target.id, f.admin, { reason: 'Left section' }).expect(200)
+        } else {
+          await call('PATCH', '/admin/sessions/' + f.session.id, f.admin, { isCurrent: false }).expect(200)
+        }
+        changed = true
+      })
+      const subject = change === 'subject allocation removal'
+      await call('POST', bulkPath, subject ? f.teacher : f.lead,
+        subject ? { ...daily, period: 1, subjectId: f.subject.id } : daily)
+        .expect(change === 'enrollment archive' ? 400 : change === 'session rollover' ? 404 : 403)
+      assert.ok(changed)
+      assert.equal(await Attendance.countDocuments(), 0)
+      assert.equal(await Audit.countDocuments({ action: 'POST /teacher/attendance/bulk' }), 0)
+    })
+  }
+
+  for (const subject of [false, true]) {
+    await scenario(`attendance can commit before a concurrent ${subject ? 'allocation removal' : 'class-teacher reassignment'}`, async (f, subtest) => {
+      const actor = subject ? f.teacher : f.lead
+      const shape = subject ? { ...dailyBody(f), period: 1, subjectId: f.subject.id } : dailyBody(f)
+      const target = subject ? f.allocation : f.section
+      const model = subject ? Allocation : Section
+      const save = model.prototype.save
+      let winner
+      subtest.mock.method(model.prototype, 'save', async function (...args) {
+        if (this.id === target.id && !winner) winner = await call('POST', bulkPath, actor, shape).expect(201)
+        return save.apply(this, args)
+      })
+      if (subject) await call('DELETE', '/admin/allocations/' + target.id, f.admin, { reason: 'Allocation ended' }).expect(200)
+      else await call('PATCH', '/admin/sections/' + target.id, f.admin, { classTeacherId: f.other.user.id }).expect(200)
+      const [row] = winner.body.data
+      assert.equal(await Attendance.countDocuments({ _id: row._id }), 1)
+      await call('PATCH', '/teacher/attendance/' + row._id, actor,
+        { status: 'late', reason: 'Lost authority', expectedRevision: 0 }).expect(403)
+    })
+  }
+
+  await scenario('a committed attendance write blocks an enrollment archive using an older snapshot', async (f, subtest) => {
+    const enrollment = await Enrollment.findOne({ studentId: f.student.user.id, sectionId: f.section.id })
+    const save = Enrollment.prototype.save
+    let first = true
+    subtest.mock.method(Enrollment.prototype, 'save', async function (...args) {
+      if (first && this.id === enrollment.id && this.archived) {
+        first = false
+        await call('POST', bulkPath, f.lead, dailyBody(f)).expect(201)
+      }
+      return save.apply(this, args)
+    })
+    const denied = await call('DELETE', '/admin/enrollments/' + enrollment.id, f.admin, { reason: 'Left section' }).expect(409)
+    assert.ok(!first)
+    assert.match(denied.body.message, /active attendance/)
+    assert.equal((await Enrollment.findById(enrollment.id)).archived, false)
+    assert.equal(await Attendance.countDocuments(), 1)
+  })
+
+  await scenario('concurrent duplicate attendance has one committed batch and one audit', async (f, subtest) => {
+    let winner
+    beforeScopeWrite(subtest, async () => {
+      winner = await call('POST', bulkPath, f.lead, dailyBody(f, 'late')).expect(201)
+    })
+    await call('POST', bulkPath, f.lead, dailyBody(f)).expect(409)
+    assert.equal(winner.body.data[0].status, 'late')
+    assert.equal(await Attendance.countDocuments(), 1)
+    assert.equal(await Audit.countDocuments({ action: 'POST /teacher/attendance/bulk' }), 1)
+  })
+
+  await scenario('failed attendance audit rolls back the status, revision, and guard writes', async (f, subtest) => {
+    const audit = Audit.create
+    const versions = async () => [
+      (await AcademicSession.findById(f.session.id)).__v, (await Section.findById(f.section.id)).__v,
+      (await Enrollment.findOne({ studentId: f.student.user.id, sectionId: f.section.id })).__v,
+    ]
+    const initial = await versions()
+    let failingAction = 'POST /teacher/attendance/bulk'
+    subtest.mock.method(Audit, 'create', async function (entry, ...args) {
+      if (entry.action === failingAction) throw new Error('Injected attendance audit failure')
+      return audit.call(this, entry, ...args)
+    })
+    await call('POST', bulkPath, f.lead, dailyBody(f)).expect(500)
+    assert.equal(await Attendance.countDocuments(), 0)
+    assert.deepEqual(await versions(), initial)
+    failingAction = 'PATCH /teacher/attendance/:id'
+    const [row] = (await call('POST', bulkPath, f.lead, dailyBody(f)).expect(201)).body.data
+    const marked = await versions()
+    await call('PATCH', '/teacher/attendance/' + row._id, f.lead,
+      { status: 'late', reason: 'Audit failure', expectedRevision: 0 }).expect(500)
+    const stored = await Attendance.findById(row._id)
+    assert.equal(stored.status, 'present')
+    assert.equal(stored.__v, 0)
+    assert.deepEqual(await versions(), marked)
+    assert.equal(await Audit.countDocuments({ action: failingAction }), 0)
   })
 
   await scenario('marks validate bounds and ownership and use the persisted exam version', async (f) => {

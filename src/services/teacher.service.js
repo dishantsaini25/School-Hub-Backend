@@ -1,5 +1,5 @@
 import { active } from '../utils/records.util.js'
-import { checkRosterClass, findTeacherRoster, teacherAcademicScope, allocationPairs, pairFilter, allowedSubject } from './teacherScope.service.js'
+import { checkRosterClass, findTeacherRoster, teacherAcademicScope, classTeacherSections, allocationPairs, pairFilter, allowedSection, allowedSubject } from './teacherScope.service.js'
 import { getOwnedAssignment, findAssignmentSubmissions } from './teacherWork.service.js'
 import { classTeacherLeaveScope } from './teacherLeave.service.js'
 import { Exam } from '../models/exam.model.js'
@@ -38,7 +38,9 @@ export async function teacherDashboardCounts({ actor }) {
 }
 
 async function listRoster({ actor, key, query }) {
-  const section = await allowedSubject(actor.id, query.sectionId, query.subjectId)
+  const section = query.mode === 'daily'
+    ? await allowedSection(actor.id, query.sectionId)
+    : await allowedSubject(actor.id, query.sectionId, query.subjectId)
   checkRosterClass(key, section)
   return findTeacherRoster(section)
 }
@@ -69,6 +71,10 @@ async function listSubmissions(ctx) {
 
 export function listTeacherClasses(input) {
   return assignedClasses(input)
+}
+
+export function listClassTeacherSections({ actor }) {
+  return classTeacherSections(actor.id)
 }
 
 export function listTeacherRoster(input) {
