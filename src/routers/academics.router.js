@@ -23,6 +23,8 @@ import {
   createSubjectSchema,
   updateSubjectSchema,
   archiveSubjectSchema,
+  restoreResourceSchema,
+  restoreSectionSchema,
   listEnrollmentsSchema,
   getEnrollmentSchema,
   createEnrollmentSchema,
@@ -83,6 +85,13 @@ academicsRouter.delete(
   academicsController.archiveAcademicSession,
 )
 
+academicsRouter.post(
+  '/admin/sessions/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  academicsController.restoreAcademicSession,
+)
+
 academicsRouter.get(
   '/admin/classes',
   authorize('admin'),
@@ -116,6 +125,13 @@ academicsRouter.delete(
   authorize('admin'),
   validateRequest(archiveClassSchema),
   academicsController.archiveClass,
+)
+
+academicsRouter.post(
+  '/admin/classes/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  academicsController.restoreClass,
 )
 
 academicsRouter.get(
@@ -153,6 +169,13 @@ academicsRouter.delete(
   academicsController.archiveSection,
 )
 
+academicsRouter.post(
+  '/admin/sections/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreSectionSchema),
+  academicsController.restoreSection,
+)
+
 academicsRouter.get(
   '/admin/subjects',
   authorize('admin'),
@@ -186,6 +209,13 @@ academicsRouter.delete(
   authorize('admin'),
   validateRequest(archiveSubjectSchema),
   academicsController.archiveSubject,
+)
+
+academicsRouter.post(
+  '/admin/subjects/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  academicsController.restoreSubject,
 )
 
 academicsRouter.get(

@@ -132,7 +132,7 @@ export function loadRegression() {
   const inventories = Object.fromEntries(Object.keys(ownership).map((owner) =>
     [owner, read('../fixtures/day4-additions/' + owner + '.json')]))
   const additions = validateAdditions(baseline, inventories)
-  const { queryExtensions, restore, reset, classTeacherSections, attendance } = read('../fixtures/v51-contract-delta.json')
+  const { queryExtensions, restore, reset, classTeacherSections, attendance, abe2 } = read('../fixtures/v51-contract-delta.json')
   const entries = new Map(baseline.contract.map((contract) => [operationKey(contract), contract]))
   for (const { operations, properties } of queryExtensions) {
     assertUnique(operations, 'V5.1 query extension')
@@ -171,7 +171,40 @@ export function loadRegression() {
   const teacherStart = additions.findIndex(({ runtime }) => runtime.group === 'teacher')
   assert.ok(teacherStart >= 0)
   additions.splice(teacherStart, 0, classTeacherSections)
-  return { baseline, additions: [restore, reset, ...additions] }
+  const ordered = []
+  let offset = 0
+  const accepted = [restore, reset, ...additions]
+  for (const [index, group] of routerGroups.entries()) {
+    const originals = baseline.contract.slice(offset, offset += originalGroupSizes[index])
+    ordered.push(...originals.map((contract) => ({ contract })))
+    for (const item of accepted.filter(({ runtime }) => runtime.group === group)) {
+      if (!item.after) ordered.push(item)
+      else {
+        const anchor = ordered.findIndex(({ contract }) => operationKey(contract) === item.after)
+        assert.ok(anchor >= 0, 'Existing V5.1 placement anchor')
+        ordered.splice(anchor + 1, 0, item)
+      }
+    }
+  }
+  for (const { operation, properties } of abe2.queryExtensions) {
+    const item = ordered.find(({ contract }) => operationKey(contract) === operation)
+    assert.ok(item, 'ABE2 query extension must target an existing operation')
+    for (const key of Object.keys(properties))
+      assert.ok(!Object.hasOwn(item.contract.query.properties, key), operation + ' must keep its existing ' + key)
+    Object.assign(item.contract.query.properties, properties)
+    checkSchema(item.contract.query, operation + ' extended query')
+  }
+  for (const item of abe2.additions) {
+    const key = operationKey(item.contract)
+    assert.ok(!ordered.some(({ contract }) => operationKey(contract) === key))
+    const anchor = ordered.findIndex(({ contract }) => operationKey(contract) === item.after)
+    assert.ok(anchor >= 0, key + ' ABE2 placement anchor')
+    checkSchema(item.contract.body, key + ' body')
+    checkSchema(item.contract.query, key + ' query')
+    checkMiddleware(item.runtime, key)
+    ordered.splice(anchor + 1, 0, item)
+  }
+  return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 
 export function assertContractParity(contract, baseline, additions) {

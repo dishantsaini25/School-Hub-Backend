@@ -1,17 +1,17 @@
+import { dateRange, discoverySchema, exactId, prefix, visibility } from './resourceDiscovery.validator.js'
+export { restoreResourceSchema } from './resourceDiscovery.validator.js'
 import { z } from 'zod'
 import { date, id, long, pages, reason, text } from './common.validator.js'
 import { email } from './identity.validator.js'
 
+const editorialFilters = { ...visibility, id: exactId, q: prefix, publication: z.enum(['draft', 'published']).optional() }
 const content = { title: text, body: long, status: z.enum(['draft', 'published']) }
 export const publicPageSlug = z.string().regex(/^[a-z0-9-]{1,60}$/)
 const pageFields = { ...content, slug: publicPageSlug }
 const imageFields = { ...content, imageId: id }
 const eventFields = { ...content, date }
 
-export const listCmsPagesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsPagesSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsPageSchema = {
   body: z.strictObject({}),
@@ -33,10 +33,7 @@ export const archiveCmsPageSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsHeroesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsHeroesSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsHeroSchema = {
   body: z.strictObject({}),
@@ -58,10 +55,7 @@ export const archiveCmsHeroSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsGalleryItemsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsGalleryItemsSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsGalleryItemSchema = {
   body: z.strictObject({}),
@@ -83,10 +77,7 @@ export const archiveCmsGalleryItemSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsNoticesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsNoticesSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsNoticeSchema = {
   body: z.strictObject({}),
@@ -108,10 +99,7 @@ export const archiveCmsNoticeSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsEventsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsEventsSchema = dateRange(discoverySchema({ ...editorialFilters, dateFrom: date.optional(), dateTo: date.optional() }, ['titleAsc', 'dateAsc']))
 
 export const getCmsEventSchema = {
   body: z.strictObject({}),
@@ -133,10 +121,7 @@ export const archiveCmsEventSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsFaqsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsFaqsSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsFaqSchema = {
   body: z.strictObject({}),
@@ -158,10 +143,7 @@ export const archiveCmsFaqSchema = {
   query: z.strictObject({}),
 }
 
-export const listCmsSettingsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listCmsSettingsSchema = discoverySchema(editorialFilters, ['titleAsc'])
 
 export const getCmsSettingSchema = {
   body: z.strictObject({}),
@@ -198,6 +180,7 @@ export const readPublicPageSchema = publicReadSchema()
 
 export const uploadMediaSchema = publicReadSchema()
 export const listMediaSchema = publicReadSchema()
+export const mediaCatalogSchema = discoverySchema({ ...visibility, id: exactId })
 
 export const archiveMediaSchema = {
   body: z.strictObject(reason),
@@ -214,9 +197,8 @@ export const listEnquiriesSchema = {
   query: z.strictObject(pages),
 }
 
-export const listAuditLogsSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject(pages),
-}
+export const listAuditLogsSchema = dateRange(discoverySchema({
+  actorId: exactId, action: prefix, dateFrom: date.optional(), dateTo: date.optional(),
+}))
 
 export const readAdminDashboardSchema = publicReadSchema()

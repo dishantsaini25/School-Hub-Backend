@@ -1,9 +1,13 @@
 import { v2 as cloudinary } from 'cloudinary'
 import { Media } from '../models/media.model.js'
+import { CMS_heroes } from '../models/cmsHero.model.js'
+import { CMS_gallery } from '../models/cmsGallery.model.js'
+import { check } from '../utils/error.util.js'
 import { active } from '../utils/records.util.js'
 import { digest } from '../utils/crypto.util.js'
 import { archiveRecord, saveRecord } from './crud.service.js'
 import { runWrite } from './write.service.js'
+import { discover } from './resourceDiscovery.service.js'
 
 function uploadImage({ buffer }) {
   return new Promise((resolve, reject) => {
@@ -96,8 +100,16 @@ export function listMedia() {
   return Media.find(active).exec()
 }
 
+export function listMediaCatalog({ query }) {
+  return discover(Media, query, { projection: '_id url archived archiveReason createdAt updatedAt' })
+}
+
 export function archiveMedia(input) {
   return runWrite(input, { action: 'DELETE /admin/media/:id' }, (attempt) =>
-    archiveRecord(Media, attempt),
+    archiveRecord(Media, attempt, { remove: async ({ _id }) => {
+      const reference = { imageId: _id, ...active }
+      check(!(await CMS_heroes.exists(reference)) && !(await CMS_gallery.exists(reference)),
+        409, 'Media is used by active editorial content')
+    } }),
   )
 }

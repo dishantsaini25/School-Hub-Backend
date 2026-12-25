@@ -49,6 +49,8 @@ import {
   readPublicPageSchema,
   uploadMediaSchema,
   listMediaSchema,
+  mediaCatalogSchema,
+  restoreResourceSchema,
   archiveMediaSchema,
   submitEnquirySchema,
   listEnquiriesSchema,
@@ -93,6 +95,13 @@ cmsRouter.delete(
   cmsController.archiveCmsPage,
 )
 
+cmsRouter.post(
+  '/admin/cms/pages/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsPage,
+)
+
 cmsRouter.get(
   '/admin/cms/heroes',
   authorize('admin'),
@@ -126,6 +135,13 @@ cmsRouter.delete(
   authorize('admin'),
   validateRequest(archiveCmsHeroSchema),
   cmsController.archiveCmsHero,
+)
+
+cmsRouter.post(
+  '/admin/cms/heroes/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsHero,
 )
 
 cmsRouter.get(
@@ -163,6 +179,13 @@ cmsRouter.delete(
   cmsController.archiveCmsGalleryItem,
 )
 
+cmsRouter.post(
+  '/admin/cms/gallery/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsGalleryItem,
+)
+
 cmsRouter.get(
   '/admin/cms/notices',
   authorize('admin'),
@@ -196,6 +219,13 @@ cmsRouter.delete(
   authorize('admin'),
   validateRequest(archiveCmsNoticeSchema),
   cmsController.archiveCmsNotice,
+)
+
+cmsRouter.post(
+  '/admin/cms/notices/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsNotice,
 )
 
 cmsRouter.get(
@@ -233,6 +263,13 @@ cmsRouter.delete(
   cmsController.archiveCmsEvent,
 )
 
+cmsRouter.post(
+  '/admin/cms/events/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsEvent,
+)
+
 cmsRouter.get(
   '/admin/cms/faqs',
   authorize('admin'),
@@ -266,6 +303,13 @@ cmsRouter.delete(
   authorize('admin'),
   validateRequest(archiveCmsFaqSchema),
   cmsController.archiveCmsFaq,
+)
+
+cmsRouter.post(
+  '/admin/cms/faqs/:id/restore',
+  authorize('admin'),
+  validateRequest(restoreResourceSchema),
+  cmsController.restoreCmsFaq,
 )
 
 cmsRouter.get(
@@ -366,6 +410,13 @@ cmsRouter.get(
   authorize('admin'),
   validateRequest(listMediaSchema),
   cmsController.listMedia,
+)
+
+cmsRouter.get(
+  '/admin/media/catalog',
+  authorize('admin'),
+  validateRequest(mediaCatalogSchema),
+  cmsController.listMediaCatalog,
 )
 
 cmsRouter.delete(

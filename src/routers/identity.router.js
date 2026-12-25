@@ -27,6 +27,7 @@ import {
   archiveParentSchema,
   createParentLinkSchema,
   listParentLinksSchema,
+  browseParentLinksSchema,
   archiveParentLinkSchema,
 } from '../validators/identity.validator.js'
 
@@ -198,6 +199,13 @@ identityRouter.get(
   authorize('admin'),
   validateRequest(listParentLinksSchema),
   identityController.listParentLinks,
+)
+
+identityRouter.get(
+  '/admin/parent-links/browse',
+  authorize('admin'),
+  validateRequest(browseParentLinksSchema),
+  identityController.browseParentLinks,
 )
 
 identityRouter.delete(

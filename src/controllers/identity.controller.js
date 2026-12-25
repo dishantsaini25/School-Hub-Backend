@@ -151,6 +151,10 @@ export async function listParentLinks(req, res) {
   return sendSuccess(res, 200, await parentLinkService.listParentLinks(input))
 }
 
+export async function browseParentLinks(req, res) {
+  return sendList(res, 200, await parentLinkService.browseParentLinks(requestContext(req, res)))
+}
+
 export async function archiveParentLink(req, res) {
   const input = requestContext(req, res)
   const outcome = await parentLinkService.archiveParentLink(input)

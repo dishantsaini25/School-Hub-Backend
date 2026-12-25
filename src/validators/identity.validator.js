@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { id, pages, password, reason, role, text } from './common.validator.js'
+import { discoverySchema, exactId, visibility } from './resourceDiscovery.validator.js'
 
 export const email = z.email().max(160).toLowerCase()
 
@@ -137,6 +138,10 @@ export const listParentLinksSchema = {
   body: z.strictObject({}),
   query: z.strictObject({}),
 }
+
+export const browseParentLinksSchema = discoverySchema({
+  ...visibility, id: exactId, parentId: exactId, studentId: exactId,
+})
 
 export const archiveParentLinkSchema = {
   body: z.strictObject(reason),

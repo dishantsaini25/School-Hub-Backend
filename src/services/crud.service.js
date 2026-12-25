@@ -1,6 +1,8 @@
 import { check } from '../utils/error.util.js'
 import { page } from '../utils/pagination.util.js'
 import { active, one } from '../utils/records.util.js'
+import { audit } from './audit.service.js'
+import { runWrite } from './write.service.js'
 
 const defaultScope = () => ({})
 
@@ -40,4 +42,19 @@ export async function archiveRecord(
   doc.archived = true
   doc.archiveReason = input.body.reason
   return doc.save()
+}
+
+export function restoreRecord(Model, input, action, prepare = () => {}) {
+  return runWrite(input, { action, auditMode: 'custom' }, async (attempt) => {
+    const { actor, key, body } = attempt
+    const doc = check(await Model.findById(key), 404, 'Record unavailable')
+    check(doc.archived, 409, 'Record is already active')
+    const before = JSON.stringify({ archived: true, archiveReason: doc.archiveReason, status: doc.status })
+    await prepare(doc, attempt)
+    doc.archived = false
+    doc.archiveReason = undefined
+    await doc.save()
+    await audit(actor, action, key, body.reason, before)
+    return doc
+  })
 }

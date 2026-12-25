@@ -11,11 +11,14 @@ import { Mark } from '../models/mark.model.js'
 import { Section } from '../models/section.model.js'
 import { Subject } from '../models/subject.model.js'
 import { Timetable } from '../models/timetable.model.js'
+import { Application } from '../models/application.model.js'
+import { FeeStructure } from '../models/feeStructure.model.js'
 import { active, get, same } from '../utils/records.util.js'
 import { check } from '../utils/error.util.js'
 import { guardActiveAccount } from './identity.service.js'
-import { allowed, seat } from './academicScope.service.js'
-import { archiveRecord, saveRecord, scopedFind, scopedList } from './crud.service.js'
+import { allowed, guardAcademicParents, guardAcademicReference, seat } from './academicScope.service.js'
+import { archiveRecord, restoreRecord, saveRecord, scopedFind } from './crud.service.js'
+import { discover, inclusiveDates } from './resourceDiscovery.service.js'
 import { runWrite } from './write.service.js'
 import { findTeacherRoster } from './teacherScope.service.js'
 import { notify } from './notification.service.js'
@@ -41,6 +44,15 @@ const validateAcademicSession = async (doc, ctx) => {
     )
 }
 
+async function checkFinancialReferences(filter) {
+  check(
+    !(await FeeStructure.exists({ ...filter, ...active })) &&
+      !(await Application.exists({ ...filter, ...active, status: { $in: ['submitted', 'approved'] } })),
+    409,
+    'Record has active fee structures or open applications',
+  )
+}
+
 const guardAcademicSessionArchive = async (doc) => {
   check(!doc.isCurrent, 409, 'Cannot archive the current session')
   check(
@@ -48,19 +60,26 @@ const guardAcademicSessionArchive = async (doc) => {
     409,
     'Session has active sections',
   )
+  await checkFinancialReferences({ sessionId: doc._id })
 }
 
-const guardClassArchive = async (doc) =>
+const guardClassArchive = async (doc) => {
   check(
     !(await Section.exists({ classId: doc._id, ...active })) &&
       !(await Subject.exists({ classId: doc._id, ...active })),
     409,
     'Class has active sections or subjects',
   )
+  await checkFinancialReferences({ classId: doc._id })
+}
 
 const validateSection = async (doc, ctx) => {
-  await get(AcademicSession, doc.sessionId)
-  await get(Class, doc.classId)
+  if (ctx.key) {
+    await get(AcademicSession, doc.sessionId)
+    await get(Class, doc.classId)
+  } else {
+    await guardAcademicParents(doc.sessionId, doc.classId)
+  }
   check(await guardActiveAccount(doc.classTeacherId, 'teacher'), 404, 'Teacher unavailable')
   if (ctx.key && ctx.body.capacity !== undefined) {
     const locked = await Section.findOneAndUpdate(
@@ -96,7 +115,9 @@ const guardSectionArchive = async (doc) =>
     'Section has active academic or communication records',
   )
 
-const validateSubject = (doc) => get(Class, doc.classId)
+const validateSubject = (doc, { key }) => key
+  ? get(Class, doc.classId)
+  : guardAcademicReference(Class, { _id: doc.classId })
 
 const guardSubjectArchive = async (doc) =>
   check(
@@ -147,8 +168,8 @@ const guardEnrollmentArchive = async (doc) => {
 
 const validateAllocation = async (doc, ctx) => {
   check(await guardActiveAccount(doc.teacherId, 'teacher'), 404, 'Teacher unavailable')
-  const section = await get(Section, doc.sectionId)
-  const subject = await get(Subject, doc.subjectId)
+  const section = await guardAcademicReference(Section, { _id: doc.sectionId })
+  const subject = await guardAcademicReference(Subject, { _id: doc.subjectId })
   check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
   if (ctx.key)
     check(
@@ -175,14 +196,17 @@ const guardAllocationArchive = async (doc) =>
   )
 
 const validateTimetable = async (doc) => {
-  const section = await get(Section, doc.sectionId)
-  const subject = await get(Subject, doc.subjectId)
+  const section = await guardAcademicReference(Section, { _id: doc.sectionId })
+  const subject = await guardAcademicReference(Subject, { _id: doc.subjectId })
   check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
   const authorizedSection = await allowed(
     doc.teacherId,
     doc.sectionId,
     doc.subjectId,
   )
+  await guardAcademicReference(Allocation, {
+    teacherId: doc.teacherId, sectionId: doc.sectionId, subjectId: doc.subjectId,
+  }, 409)
   doc.sessionId = authorizedSection.sessionId
 }
 
@@ -196,9 +220,9 @@ const validateExam = async (doc, ctx) => {
       'Exams with active marks cannot be modified',
     )
   }
-  const section = await get(Section, doc.sectionId)
+  const section = await guardAcademicReference(Section, { _id: doc.sectionId })
   const session = await get(AcademicSession, section.sessionId)
-  const subject = await get(Subject, doc.subjectId)
+  const subject = await guardAcademicReference(Subject, { _id: doc.subjectId })
   check(same(section.classId, subject.classId), 400, 'Subject class mismatch')
   check(
     doc.date >= session.startDate && doc.date <= session.endDate,
@@ -217,8 +241,10 @@ const guardExamArchive = async (doc) => {
   )
 }
 
-export function listAcademicSessions(input) {
-  return scopedList(AcademicSession, input)
+const byName = { nameAsc: { name: 1, _id: 1 } }
+
+export function listAcademicSessions({ query }) {
+  return discover(AcademicSession, query, { fields: ['isCurrent'], prefixFields: ['name'], sorts: byName })
 }
 
 export function getAcademicSession(input) {
@@ -243,8 +269,15 @@ export function archiveAcademicSession(input) {
   )
 }
 
-export function listClasses(input) {
-  return scopedList(Class, input)
+export function restoreAcademicSession(input) {
+  return restoreRecord(AcademicSession, input, 'POST /admin/sessions/:id/restore', async (doc) => {
+    await validateAcademicSession(doc, input)
+    doc.isCurrent = false
+  })
+}
+
+export function listClasses({ query }) {
+  return discover(Class, query, { prefixFields: ['name'], sorts: byName })
 }
 
 export function getClass(input) {
@@ -269,8 +302,14 @@ export function archiveClass(input) {
   )
 }
 
-export function listSections(input) {
-  return scopedList(Section, input)
+export function restoreClass(input) {
+  return restoreRecord(Class, input, 'POST /admin/classes/:id/restore')
+}
+
+export function listSections({ query }) {
+  return discover(Section, query, {
+    fields: ['sessionId', 'classId', 'classTeacherId'], prefixFields: ['name'], sorts: byName,
+  })
 }
 
 export function getSection(input) {
@@ -295,8 +334,23 @@ export function archiveSection(input) {
   )
 }
 
-export function listSubjects(input) {
-  return scopedList(Subject, input)
+export function restoreSection(input) {
+  return restoreRecord(Section, input, 'POST /admin/sections/:id/restore', async (doc, { body }) => {
+    const session = await guardAcademicParents(doc.sessionId, doc.classId, 409)
+    const confirmed = body.confirmedClassTeacherId
+    check(!session.isCurrent || confirmed !== undefined, 400, 'Confirm the stored class teacher')
+    check(confirmed === undefined || same(confirmed, doc.classTeacherId), 409, 'Class teacher changed')
+    check(await guardActiveAccount(doc.classTeacherId, 'teacher'), 409, 'Teacher unavailable')
+    check(Number.isSafeInteger(doc.capacity) && doc.capacity >= 1 && doc.capacity <= 100_000_000,
+      409, 'Section capacity is invalid')
+    await guardSectionArchive(doc)
+  })
+}
+
+export function listSubjects({ query }) {
+  return discover(Subject, query, {
+    fields: ['classId'], prefixFields: ['name', 'code'], sorts: { ...byName, codeAsc: { code: 1, _id: 1 } },
+  })
 }
 
 export function getSubject(input) {
@@ -321,8 +375,16 @@ export function archiveSubject(input) {
   )
 }
 
-export function listEnrollments(input) {
-  return scopedList(Enrollment, input)
+export function restoreSubject(input) {
+  return restoreRecord(Subject, input, 'POST /admin/subjects/:id/restore',
+    (doc) => guardAcademicReference(Class, { _id: doc.classId }, 409))
+}
+
+export function listEnrollments({ query }) {
+  return discover(Enrollment, query, {
+    fields: ['sectionId', 'studentId', 'sessionId'], prefixFields: ['rollNo'],
+    sorts: { rollNoAsc: { rollNo: 1, _id: 1 } },
+  })
 }
 
 export function getEnrollment(input) {
@@ -347,8 +409,8 @@ export function archiveEnrollment(input) {
   )
 }
 
-export function listAllocations(input) {
-  return scopedList(Allocation, input)
+export function listAllocations({ query }) {
+  return discover(Allocation, query, { fields: ['sectionId', 'teacherId', 'subjectId'] })
 }
 
 export function getAllocation(input) {
@@ -373,8 +435,11 @@ export function archiveAllocation(input) {
   )
 }
 
-export function listTimetables(input) {
-  return scopedList(Timetable, input)
+export function listTimetables({ query }) {
+  return discover(Timetable, query, {
+    fields: ['sectionId', 'subjectId', 'sessionId', 'teacherId', 'day', 'period'],
+    sorts: { slotAsc: { day: 1, period: 1, _id: 1 } },
+  })
 }
 
 export function getTimetable(input) {
@@ -399,8 +464,11 @@ export function archiveTimetable(input) {
   )
 }
 
-export function listExams(input) {
-  return scopedList(Exam, input)
+export function listExams({ query }) {
+  const filter = query.dateFrom || query.dateTo ? { date: inclusiveDates(query.dateFrom, query.dateTo) } : {}
+  return discover(Exam, query, {
+    fields: ['sectionId', 'subjectId', 'published'], prefixFields: ['name'], sorts: { dateAsc: { date: 1, _id: 1 } }, filter,
+  })
 }
 
 export function getExam(input) {

@@ -40,6 +40,8 @@ const { Section } = await import('../src/models/section.model.js')
 const { Subject } = await import('../src/models/subject.model.js')
 const { Timetable } = await import('../src/models/timetable.model.js')
 const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
+const { FeeStructure } = await import('../src/models/feeStructure.model.js')
+const { Application } = await import('../src/models/application.model.js')
 const { reads } = await import('../src/contracts/student.contract.js')
 const { allowed, seat } = await import('../src/services/academicScope.service.js')
 const { parentView, view } = await import('../src/services/academicView.service.js')
@@ -185,6 +187,276 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
   env.MONGODB_URI = uri
   await connect()
   assert.equal(User.db.name, 'schoolhub_test')
+
+  const adminRequest = (method, path, f) => api[method]('/api/v1/admin/' + path)
+    .auth(f.admin.token, { type: 'bearer' })
+
+  await t.test('master discovery keeps selectors active and applies literal prefixes, exact IDs and stable paging', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const archived = await Class.create({ name: 'Grade.[1]', archived: true })
+    const get = (query) => adminRequest('get', 'classes', f).query(query)
+    assert.equal((await get({}).expect(200)).body.pagination.total, 2)
+    const found = await get({ status: 'all', q: 'grADE.[', sort: 'nameAsc', page: 1, limit: 1 }).expect(200)
+    assert.deepEqual(found.body.data.map(({ _id }) => _id), [archived.id])
+    assert.equal(found.body.pagination.total, 1)
+    assert.deepEqual((await get({ status: 'archived', id: archived.id }).expect(200)).body.data.map(({ _id }) => _id), [archived.id])
+    for (const query of [{ id: 'bad' }, { status: 'unknown' }, { limit: 101 }, { sort: 'password' }, { extra: 1 }])
+      await get(query).expect(400)
+    await api.get('/api/v1/admin/classes').auth(f.student.token, { type: 'bearer' }).expect(403)
+  })
+
+  await t.test('master restoration preserves identity, requires dependencies and never elects a current session', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const previous = await AcademicSession.create({
+      name: 'Earlier', isCurrent: true, archived: true, startDate: '2024-01-01', endDate: '2024-12-31',
+    })
+    const klass = await Class.create({ name: 'Archived', archived: true })
+    const section = await Section.create({
+      name: 'Archived', sessionId: f.session.id, classId: klass.id,
+      classTeacherId: f.classTeacher.user.id, capacity: 5, archived: true,
+    })
+    const subject = await Subject.create({ name: 'Archived', code: 'AAC', classId: klass.id, archived: true })
+    const restore = (path, body = { reason: 'Restore record' }) => adminRequest('post', path + '/restore', f).send(body)
+    await restore('sections/' + section.id).expect(409)
+    await restore('subjects/' + subject.id).expect(409)
+    await restore('classes/' + klass.id).expect(200)
+    await restore('classes/' + klass.id).expect(409)
+    await restore('classes/000000000000000000000001').expect(404)
+    assert.equal((await Section.findById(section.id)).archived, true)
+    await restore('sections/' + section.id).expect(400)
+    await restore('sections/' + section.id, { reason: 'Test', confirmedClassTeacherId: f.mathTeacher.user.id }).expect(409)
+    await User.updateOne({ _id: f.classTeacher.user.id }, { archived: true })
+    const confirmation = { reason: 'Restore section', confirmedClassTeacherId: f.classTeacher.user.id }
+    await restore('sections/' + section.id, confirmation).expect(409)
+    await User.updateOne({ _id: f.classTeacher.user.id }, { archived: false })
+    const restored = (await restore('sections/' + section.id, confirmation).expect(200)).body.data
+    assert.equal(restored._id, section.id)
+    assert.equal(restored.archived, false)
+    await restore('subjects/' + subject.id).expect(200)
+    assert.equal((await restore('sessions/' + previous.id).expect(200)).body.data.isCurrent, false)
+    assert.equal(await Audit.countDocuments({ action: /\/restore$/ }), 4)
+  })
+
+  await t.test('master restore rejects replacement conflicts and rolls back when its audit fails', async (st) => {
+    await clearDatabase()
+    const f = await fixture()
+    const klass = await Class.create({ name: f.classA.name, archived: true, archiveReason: 'Old record' })
+    const restore = () => adminRequest('post', `classes/${klass.id}/restore`, f).send({ reason: 'Restore class' })
+    await restore().expect(409)
+    assert.equal(await Audit.countDocuments({ target: klass.id }), 0)
+    await Class.updateOne({ _id: f.classA.id }, { archived: true })
+    const create = Audit.create
+    st.mock.method(Audit, 'create', async function (data, ...args) {
+      if (data.target === klass.id) throw new Error('Synthetic audit failure')
+      return create.call(this, data, ...args)
+    }, { times: 1 })
+    await restore().expect(500)
+    assert.equal((await Class.findById(klass.id)).archiveReason, 'Old record')
+    await restore().expect(200)
+  })
+
+  for (const archiveFirst of [true, false]) {
+    await t.test(`master archive and fee creation serialize when ${archiveFirst ? 'archive' : 'reference'} commits first`, async (st) => {
+      await clearDatabase()
+      const f = await fixture()
+      const klass = await Class.create({ name: 'Fees only' })
+      const archive = () => adminRequest('delete', 'classes/' + klass.id, f).send({ reason: 'Close class' })
+      const createFee = () => adminRequest('post', 'fee-structures', f)
+        .send({ classId: klass.id, sessionId: f.session.id, head: 'Tuition', amountPaise: 100 })
+      if (archiveFirst) {
+        const guard = Class.findOneAndUpdate
+        st.mock.method(Class, 'findOneAndUpdate', async function (...args) {
+          await archive().expect(200)
+          return guard.apply(this, args)
+        }, { times: 1 })
+        await createFee().expect(404)
+      } else {
+        const save = Class.prototype.save
+        st.mock.method(Class.prototype, 'save', async function (...args) {
+          await createFee().expect(201)
+          return save.apply(this, args)
+        }, { times: 1 })
+        await archive().expect(409)
+      }
+      assert.equal(await FeeStructure.countDocuments({ classId: klass.id }), archiveFirst ? 0 : 1)
+      assert.equal((await Class.findById(klass.id)).archived, archiveFirst)
+    })
+
+    for (const operation of ['application', 'section', 'subject', 'section restore']) {
+      await t.test(`class archive versus ${operation} when ${archiveFirst ? 'archive' : 'reference'} commits first`, async (st) => {
+        await clearDatabase()
+        const f = await fixture()
+        const klass = await Class.create({ name: 'Reference target' })
+        const section = { classId: klass.id, sessionId: f.session.id, name: 'Reference', capacity: 5,
+          classTeacherId: f.classTeacher.user.id }
+        const archived = operation === 'section restore' && await Section.create({ ...section, archived: true })
+        const archive = () => adminRequest('delete', 'classes/' + klass.id, f).send({ reason: 'Close class' })
+        const operations = {
+          application: () => api.post('/api/v1/public/applications').send({
+            classId: klass.id, studentName: 'Applicant', guardianName: 'Guardian', email: 'new-applicant@school.test',
+          }),
+          section: () => adminRequest('post', 'sections', f).send(section),
+          subject: () => adminRequest('post', 'subjects', f).send({ classId: klass.id, name: 'Reference', code: 'REF' }),
+          'section restore': () => adminRequest('post', `sections/${archived.id}/restore`, f)
+            .send({ reason: 'Restore', confirmedClassTeacherId: section.classTeacherId }),
+        }
+        if (archiveFirst) {
+          const update = Class.findOneAndUpdate
+          st.mock.method(Class, 'findOneAndUpdate', async function (...args) {
+            await archive().expect(200)
+            return update.apply(this, args)
+          }, { times: 1 })
+          await operations[operation]().expect(archived ? 409 : 404)
+        } else {
+          const save = Class.prototype.save
+          st.mock.method(Class.prototype, 'save', async function (...args) {
+            await operations[operation]().expect(archived ? 200 : 201)
+            return save.apply(this, args)
+          }, { times: 1 })
+          await archive().expect(409)
+        }
+        assert.equal((await Class.findById(klass.id)).archived, archiveFirst)
+      })
+    }
+  }
+
+  for (const competing of ['restore', 'replacement']) {
+    await t.test(`master restoration loses safely when a competing ${competing} commits first`, async (st) => {
+      await clearDatabase()
+      const f = await fixture()
+      const klass = await Class.create({ name: 'Restore race', archived: true })
+      const restore = () => adminRequest('post', `classes/${klass.id}/restore`, f).send({ reason: 'Restore' })
+      const save = Class.prototype.save
+      st.mock.method(Class.prototype, 'save', async function (...args) {
+        if (competing === 'restore') await restore().expect(200)
+        else await adminRequest('post', 'classes', f).send({ name: klass.name }).expect(201)
+        return save.apply(this, args)
+      }, { times: 1 })
+      await restore().expect(409)
+      assert.equal(await Class.countDocuments({ archived: false, name: klass.name }), 1)
+      assert.equal(await Audit.countDocuments({ action: 'POST /admin/classes/:id/restore' }), competing === 'restore' ? 1 : 0)
+    })
+  }
+
+  await t.test('only open applications prevent class and session archival', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const session = await AcademicSession.create({
+      name: 'Admissions', startDate: '2024-01-01', endDate: '2024-12-31', isCurrent: false,
+    })
+    const klass = await Class.create({ name: 'Admissions' })
+    const application = await Application.create({
+      classId: klass.id, sessionId: session.id, status: 'submitted',
+      studentName: 'Synthetic Student', guardianName: 'Synthetic Guardian', email: 'fixture@school.test', tokenHash: 'fixture',
+    })
+    for (const status of ['submitted', 'approved', 'rejected', 'enrolled']) {
+      await Application.updateOne({ _id: application.id }, { status })
+      const code = ['submitted', 'approved'].includes(status) ? 409 : 200
+      await adminRequest('delete', 'classes/' + klass.id, f).send({ reason: 'End cycle' }).expect(code)
+      await adminRequest('delete', 'sessions/' + session.id, f).send({ reason: 'End cycle' }).expect(code)
+      await Class.updateOne({ _id: klass.id }, { archived: false })
+      await AcademicSession.updateOne({ _id: session.id }, { archived: false })
+    }
+  })
+
+  await t.test('operational lists validate dates and timetables, and filter archived enrollment roll numbers', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    await Enrollment.create({ ...enrollmentBody(f, f.student, 'A.[7]'), archived: true })
+    await enroll(f, f.sibling, 'AX').expect(201)
+    const result = await adminRequest('get', 'enrollments', f)
+      .query({ status: 'all', sessionId: f.session.id, q: 'a.[', sort: 'rollNoAsc' }).expect(200)
+    assert.deepEqual(result.body.data.map(({ rollNo }) => rollNo), ['A.[7]'])
+    await adminRequest('get', 'exams', f).query({ dateFrom: '2026-11-01', dateTo: '2026-09-01' }).expect(400)
+    await adminRequest('get', 'timetables', f).query({ day: 7 }).expect(400)
+  })
+
+  for (const archiveFirst of [true, false]) {
+    await t.test(`allocation archive versus timetable creation when ${archiveFirst ? 'archive' : 'timetable'} commits first`, async (st) => {
+      await clearDatabase()
+      const f = await fixture()
+      const allocation = await Allocation.findOne({ sectionId: f.section.id, subjectId: f.math.id })
+      const archive = () => adminRequest('delete', 'allocations/' + allocation.id, f).send({ reason: 'Remove allocation' })
+      const create = () => adminRequest('post', 'timetables', f).send({
+        sectionId: f.section.id, subjectId: f.math.id, teacherId: f.mathTeacher.user.id, day: 1, period: 1, room: 'A',
+      })
+      if (archiveFirst) {
+        const lock = Allocation.findOneAndUpdate
+        st.mock.method(Allocation, 'findOneAndUpdate', async function (...args) {
+          await archive().expect(200)
+          return lock.apply(this, args)
+        }, { times: 1 })
+        await create().expect(403)
+      } else {
+        const save = Allocation.prototype.save
+        st.mock.method(Allocation.prototype, 'save', async function (...args) {
+          await create().expect(201)
+          return save.apply(this, args)
+        }, { times: 1 })
+        await archive().expect(409)
+      }
+      assert.equal(await Timetable.countDocuments({ sectionId: f.section.id }), archiveFirst ? 0 : 1)
+    })
+
+    for (const [resource, Parent] of [['sections', Section], ['subjects', Subject]]) {
+      await t.test(`${resource} archive versus exam creation when ${archiveFirst ? 'archive' : 'exam'} commits first`, async (st) => {
+        await clearDatabase()
+        const f = await fixture()
+        const section = await Section.create({ name: 'Free section', classId: f.classA.id, sessionId: f.session.id,
+          classTeacherId: f.classTeacher.user.id, capacity: 10 })
+        const record = resource === 'sections' ? section : f.science
+        const archive = () => adminRequest('delete', resource + '/' + record.id, f).send({ reason: 'Archive academic record' })
+        const create = () => adminRequest('post', 'exams', f).send({
+          sectionId: section.id, subjectId: f.science.id, name: 'Assessment', date: '2026-10-01', maxMarks: 20,
+        })
+        if (archiveFirst) {
+          const lock = Parent.findOneAndUpdate
+          st.mock.method(Parent, 'findOneAndUpdate', async function (...args) {
+            await archive().expect(200)
+            return lock.apply(this, args)
+          }, { times: 1 })
+          await create().expect(404)
+        } else {
+          const save = Parent.prototype.save
+          st.mock.method(Parent.prototype, 'save', async function (...args) {
+            await create().expect(201)
+            return save.apply(this, args)
+          }, { times: 1 })
+          await archive().expect(409)
+        }
+        assert.equal(await Exam.countDocuments({ sectionId: section.id }), archiveFirst ? 0 : 1)
+      })
+    }
+
+    await t.test(`enrollment archive versus mark creation when ${archiveFirst ? 'archive' : 'mark'} commits first`, async (st) => {
+      await clearDatabase()
+      const f = await fixture()
+      const row = (await enroll(f, f.student).expect(201)).body.data
+      const exam = await Exam.create({ sectionId: f.section.id, subjectId: f.math.id, name: 'Assessment',
+        date: '2026-10-01', maxMarks: 20, published: false })
+      const archive = () => adminRequest('delete', 'enrollments/' + row._id, f).send({ reason: 'Archive enrollment' })
+      const create = () => api.post('/api/v1/teacher/marks/bulk').auth(f.mathTeacher.token, { type: 'bearer' })
+        .send({ examId: exam.id, entries: [{ studentId: f.student.user.id, marksObtained: 10, isAbsent: false }] })
+      if (archiveFirst) {
+        const lock = Enrollment.findOneAndUpdate
+        st.mock.method(Enrollment, 'findOneAndUpdate', async function (...args) {
+          await archive().expect(200)
+          return lock.apply(this, args)
+        }, { times: 1 })
+        await create().expect(400)
+      } else {
+        const save = Enrollment.prototype.save
+        st.mock.method(Enrollment.prototype, 'save', async function (...args) {
+          await create().expect(201)
+          return save.apply(this, args)
+        }, { times: 1 })
+        await archive().expect(409)
+      }
+      assert.equal(await Mark.countDocuments({ examId: exam.id }), archiveFirst ? 0 : 1)
+    })
+  }
 
   await t.test('model contracts, periods, and model registration', async () => {
     assert.deepEqual(states, ['present', 'absent', 'late', 'leave'])

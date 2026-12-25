@@ -19,11 +19,11 @@ Object.assign(process.env, {
 await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 
-test('combined startup API contract matches 199 operations including the V5.1 delta', () => {
+test('combined startup API contract matches 211 operations including the V5.1 delta', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 199)
+  assert.equal(keys.length, 211)
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
   assert.deepEqual(
