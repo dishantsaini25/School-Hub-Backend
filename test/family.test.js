@@ -61,6 +61,7 @@ const adminApplications = '/api/v1/admin/applications'
 const leaveAction = 'POST /parent/children/:id/leaves'
 const reviewAction = 'PATCH /admin/applications/:id/status'
 const enrollAction = 'POST /admin/applications/:id/enroll'
+const applicationAction = 'POST /public/applications'
 const badId = 'Invalid string: must match pattern /^[a-f0-9]{24}$/'
 const requiredText = 'Invalid input: expected string, received undefined'
 const emptyText = 'Too small: expected string to have >=1 characters'
@@ -190,9 +191,10 @@ async function isolatedRate(method, path, run) {
   }
 }
 
-async function send(method, path, status, { body, token, tracking } = {}) {
+async function send(method, path, status, { body, token, tracking, headers } = {}) {
   requestCount++
   const req = api[method](path)
+  if (headers) req.set(headers)
   if (body !== undefined) req.send(body)
   if (token) req.auth(token, { type: 'bearer' })
   if (tracking !== undefined) req.set('X-Status-Token', tracking)
@@ -328,9 +330,10 @@ test('normal app startup registers the complete family route contract', () => {
     ['GET', '/admin/invoices', 'admin', 200, 'Invoice[]', {}, invoiceBrowse, true],
     ['POST', '/admin/invoices', 'admin', 201, 'Invoice', { studentId: id, feeId: id, dueDate: date }],
     ['GET', '/public/classes', 'public', 200, 'Class[]'],
-    ['POST', '/public/applications', 'public', 201, 'applicationId, statusToken',
+    ['POST', '/public/applications', 'public', 201, 'applicationId',
       { studentName: text, guardianName: text, email, classId: id }, {}, false, 5],
-    ['GET', '/public/applications/:id/status', 'applicant', 200, 'status, note, invoice, paymentId', {}, {}, false, 30],
+    ['GET', '/public/applications/:id/status', 'applicant', 200,
+      'status, invoice (_id, amountPaise, paid) or null, optional paymentId', {}, {}, false, 30],
     ['GET', '/admin/applications', 'admin', 200, 'Application[]', {}, applicationBrowse, true],
     ['PATCH', '/admin/applications/:id/status', 'admin', 200, 'Application',
       { status: z.enum(['approved', 'rejected']), note: text }],
@@ -345,9 +348,16 @@ test('normal app startup registers the complete family route contract', () => {
   assert.deepEqual(familyOperations.sort(),
     expected.map(([method, path]) => method + ' ' + path).sort())
   for (const [method, path, access, status, output, body = {}, query = {}, list = false, limit] of expected) {
+    const submission = method === 'POST' && path === '/public/applications' ? {
+      headers: {
+        'Idempotency-Key': '64 lowercase hexadecimal characters',
+        'X-Status-Token': '64 lowercase hexadecimal characters',
+      },
+      replayStatus: 200,
+    } : {}
     assert.deepEqual(
       contract.find((entry) => entry.method === method && entry.path === path),
-      { method, path, access, status, output, body: schema(body), query: schema(query), list },
+      { method, path, access, status, output, body: schema(body), query: schema(query), list, ...submission },
     )
     const middleware = rateMiddleware(method, path)
     assert.equal(Boolean(middleware), Boolean(limit))
@@ -972,7 +982,14 @@ async function admission(t, f, alternateSession, alternateSection) {
     })
     return { application, privateToken }
   }
-  const submit = (body, status = 201) => send('post', publicApplications, status, { body })
+  const credentials = () => ({
+    'Idempotency-Key': randomBytes(32).toString('hex'),
+    'X-Status-Token': randomBytes(32).toString('hex'),
+  })
+  const submit = (body, status = 201, headers = credentials()) => {
+    requestCount++
+    return api.post(publicApplications).set(headers).send(body).expect(status).expect('Content-Type', /json/)
+  }
   const review = (key, body = approve, status = 200) =>
     send('patch', reviewPath(key), status, { ...auth, body })
   const enroll = (key, body, status = 201) =>
@@ -1024,18 +1041,22 @@ async function admission(t, f, alternateSession, alternateSection) {
   await endpoint('Public application submission', async (st) => {
     await st.test('normalizes email, tracks the active session, and stores only the digest', async () => {
       const body = newBody()
-      const response = await submit({ ...body, email: body.email.toUpperCase(), studentName: '  ' + body.studentName + ' ' })
-      const { applicationId, statusToken } = response.body.data
+      const headers = credentials()
+      const response = await submit({ ...body, email: body.email.toUpperCase(), studentName: '  ' + body.studentName + ' ' }, 201, headers)
+      const { applicationId } = response.body.data
       assert.match(applicationId, /^[a-f0-9]{24}$/)
-      assert.match(statusToken, /^[a-f0-9]{64}$/)
-      expectData(response.body, { applicationId, statusToken })
-      const record = await Application.findById(applicationId).select('+tokenHash')
+      expectData(response.body, { applicationId })
+      const record = await Application.findById(applicationId).select('+tokenHash +submissionKeyHash')
       assert.deepEqual([record.studentName, record.guardianName, record.email, String(record.classId),
         String(record.sessionId), record.status],
       [body.studentName, body.guardianName, body.email, f.classDoc.id, f.session.id, 'submitted'])
-      assert.ok(record.tokenHash === hashToken(statusToken) && record.tokenHash !== statusToken)
+      assert.equal(record.tokenHash, hashToken(headers['X-Status-Token']))
+      assert.equal(record.submissionKeyHash, hashToken(headers['Idempotency-Key']))
       assert.equal((await Application.findById(applicationId)).tokenHash, undefined)
+      assert.equal((await Application.findById(applicationId)).submissionKeyHash, undefined)
       assert.equal(Object.hasOwn(json(record), 'tokenHash'), false)
+      assert.equal(Object.hasOwn(json(record), 'submissionKeyHash'), false)
+      assert.equal(await Audit.countDocuments({ action: applicationAction, target: applicationId }), 1)
     })
     for (const [field, value, expected] of [
       ...['studentName', 'guardianName', 'email', 'classId'].map((key) => [key, undefined, requiredText]),
@@ -1046,7 +1067,7 @@ async function admission(t, f, alternateSession, alternateSection) {
     ]) {
       await st.test('validates ' + field + ' (' + expected + ')', () =>
         isolatedRate('POST', '/public/applications', () => noWrites(() => rejected(
-          'post', publicApplications, 400, 'INVALID', { body: { ...newBody(), [field]: value } },
+          'post', publicApplications, 400, 'INVALID', { body: { ...newBody(), [field]: value }, headers: credentials() },
           { [['tokenHash', 'sessionId'].includes(field) ? '' : field]: expected },
         ))))
     }
@@ -1057,13 +1078,13 @@ async function admission(t, f, alternateSession, alternateSection) {
     ]) {
       await st.test('rejects ' + label, () =>
         isolatedRate('POST', '/public/applications', () => noWrites(() =>
-          rejected('post', publicApplications, status, message, { body: { ...newBody(), ...changes } }))))
+          rejected('post', publicApplications, status, message, { body: { ...newBody(), ...changes }, headers: credentials() }))))
     }
     await st.test('missing current session', async () => {
       await AcademicSession.updateOne({ _id: f.session.id }, { isCurrent: false }, { timestamps: false })
       try {
         await isolatedRate('POST', '/public/applications', () => noWrites(() =>
-          rejected('post', publicApplications, 404, 'No current academic session', { body: newBody() })))
+          rejected('post', publicApplications, 404, 'No current academic session', { body: newBody(), headers: credentials() })))
       } finally {
         await AcademicSession.updateOne({ _id: f.session.id }, { isCurrent: true }, { timestamps: false })
       }
@@ -1077,7 +1098,7 @@ async function admission(t, f, alternateSession, alternateSection) {
           assert.equal(response.headers['x-ratelimit-remaining'], String(4 - i))
         }
         await noWrites(() =>
-          rejected('post', publicApplications, 429, 'Try again later', { body: newBody() }))
+          rejected('post', publicApplications, 429, 'Try again later', { body: newBody(), headers: credentials() }))
         assert.equal(await Application.countDocuments(), before + 5)
       }))
   })
@@ -1088,14 +1109,10 @@ async function admission(t, f, alternateSession, alternateSection) {
       seeds[status] = await seedApplicant(status, status === 'submitted' ? {} : { note: 'Synthetic ' + status })
     }
     const invoice = await makeInvoice(seeds.approved.application)
-    const payment = await Payment.create({
-      invoiceId: invoice.id, status: 'created', orderId: 'synthetic-status-order',
-    })
     for (const [status, { application, privateToken }] of Object.entries(seeds)) {
       await st.test('returns only permitted fields for ' + status, async () => {
         const expected = { status, invoice: null }
-        if (application.note) expected.note = application.note
-        if (status === 'approved') Object.assign(expected, { invoice: json(invoice), paymentId: payment.id })
+        if (status === 'approved') expected.invoice = { _id: invoice.id, amountPaise: invoice.amountPaise, paid: false }
         expectData((await track(application.id, privateToken)).body, expected)
       })
     }
@@ -1131,7 +1148,8 @@ async function admission(t, f, alternateSession, alternateSection) {
           success: true, message: 'OK', data: expected.slice((page - 1) * 2, page * 2).map(json),
           pagination: { page, limit: 2, total: expected.length, totalPages: Math.ceil(expected.length / 2) },
         })
-        assert.ok(response.body.data.every((doc) => !Object.hasOwn(doc, 'tokenHash')))
+        assert.ok(response.body.data.every((doc) =>
+          !Object.hasOwn(doc, 'tokenHash') && !Object.hasOwn(doc, 'submissionKeyHash')))
       }
     })
     await st.test('empty out-of-range page preserves total', async () => {
@@ -1157,14 +1175,14 @@ async function admission(t, f, alternateSession, alternateSection) {
   await admissionWrites({
     f, alternateSession, alternateSection, admin, auth, stateModels, otherClass, wrongClass,
     archivedSection, fullSection, newBody, seedApplicant, makeInvoice, approve, reject, submit, review,
-    enroll, track, enrollmentBody, endpoint, noWrites,
+    enroll, track, enrollmentBody, endpoint, noWrites, credentials,
   })
 }
 
 async function admissionWrites({
   f, alternateSession, alternateSection, admin, auth, stateModels, otherClass, wrongClass,
   archivedSection, fullSection, newBody, seedApplicant, makeInvoice, approve, reject, submit, review,
-  enroll, track, enrollmentBody, endpoint, noWrites,
+  enroll, track, enrollmentBody, endpoint, noWrites, credentials,
 }) {
   const applicationRows = (key) => Invoice.find({ applicationId: key }).sort('_id')
   const feeFields = { classId: f.classDoc.id, sessionId: f.session.id, head: 'Admission' }
@@ -1390,13 +1408,15 @@ async function admissionWrites({
     await st.test('classes, apply, track, approve, paid fixture, enroll, sign in, and list child', async () => {
       const availableClasses = (await send('get', publicClasses, 200)).body.data
       assert.ok(availableClasses.some(({ _id }) => _id === f.classDoc.id))
-      const { applicationId, statusToken } = (await submit(newBody())).body.data
+      const headers = credentials()
+      const statusToken = headers['X-Status-Token']
+      const { applicationId } = (await submit(newBody(), 201, headers)).body.data
       expectData((await track(applicationId, statusToken)).body, { status: 'submitted', invoice: null })
       await review(applicationId)
       const [invoice, extra] = await applicationRows(applicationId)
       assert.equal(extra, undefined)
       expectData((await track(applicationId, statusToken)).body,
-        { status: 'approved', note: approve.note, invoice: json(invoice) })
+        { status: 'approved', invoice: { _id: invoice.id, amountPaise: invoice.amountPaise, paid: false } })
       const data = enrollmentBody()
       await enrollRejected(applicationId, 409, 'Approval and payment required', data)
       // Synthetic fixture for a previously verified capture. This calls no provider.
@@ -1415,10 +1435,12 @@ async function admissionWrites({
         [{ ...json(link), studentId: { _id: student.id, name: student.name } }])
     })
     await st.test('rejected application remains private, has no invoice, and cannot enroll', async () => {
-      const { applicationId, statusToken } = (await submit(newBody())).body.data
+      const headers = credentials()
+      const statusToken = headers['X-Status-Token']
+      const { applicationId } = (await submit(newBody(), 201, headers)).body.data
       await review(applicationId, reject)
       expectData((await track(applicationId, statusToken)).body,
-        { status: 'rejected', note: reject.note, invoice: null })
+        { status: 'rejected', invoice: null })
       assert.deepEqual(await applicationRows(applicationId), [])
       await enrollRejected(applicationId, 409, 'Approval and payment required', enrollmentBody())
     })

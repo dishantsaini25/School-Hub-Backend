@@ -162,11 +162,16 @@ test('receipt registration preserves the five S4 additive operations and read-on
   assertContractParity(contract, baseline, additions)
   assert.equal(baseline.contract.length, 163)
   const familyAdditions = additions.filter(({ runtime }) => runtime.group === 'family')
-  assert.deepEqual(familyAdditions.map(({ contract }) => contract.method + ' ' + contract.path), [
+  const recovery = familyAdditions.filter(({ contract }) => contract.path === '/public/applications/recovery')
+  assert.deepEqual(recovery.map(({ contract }) => [contract.method, contract.path, contract.access, contract.status]), [
+    ['GET', '/public/applications/recovery', 'applicant', 200],
+  ])
+  assert.deepEqual(familyAdditions.filter((entry) => !recovery.includes(entry))
+    .map(({ contract }) => contract.method + ' ' + contract.path), [
     'POST /ai/query', 'POST /payments/orders', 'POST /payments/verify',
     'POST /payments/webhook', 'GET /payments/:id/receipt',
   ])
-  assert.equal(familyContract.length, 31)
+  assert.equal(familyContract.length, 32)
   const matches = familyContract.filter(({ method, path }) => method === 'GET' && path === '/payments/:id/receipt')
   assert.equal(matches.length, 1)
   assert.deepEqual([matches[0].access, matches[0].status, matches[0].output, matches[0].list],

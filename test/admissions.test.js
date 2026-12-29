@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { devNull } from 'node:os'
+import test from 'node:test'
+import mongoose from 'mongoose'
+import request from 'supertest'
+import { startReplica } from './replica.js'
+
+const site = 'http://localhost:3000'
+Object.assign(process.env, {
+  DOTENV_CONFIG_PATH: devNull,
+  DOTENV_PATH: devNull,
+  NODE_ENV: 'test',
+  MONGODB_URI: '',
+  JWT_SECRET: randomBytes(32).toString('hex'),
+  PORTAL: 'http://localhost:5173',
+  SITE: site,
+  RAZORPAY_KEY_ID: '',
+})
+
+const { app } = await import('../src/app.js')
+const { familyRouter } = await import('../src/routers/family.router.js')
+const { Application, Audit, AcademicSession, Class, Invoice, Payment, User } = await import('../src/models/index.js')
+const { digest } = await import('../src/utils/crypto.util.js')
+const api = request(app)
+const applications = '/api/v1/public/applications'
+const recovery = applications + '/recovery'
+const action = 'POST /public/applications'
+const randomHex = () => randomBytes(32).toString('hex')
+const credentials = () => ({ 'Idempotency-Key': randomHex(), 'X-Status-Token': randomHex() })
+const payload = {
+  studentName: 'Synthetic Student',
+  guardianName: 'Synthetic Guardian',
+  email: 'synthetic@example.invalid',
+  classId: '1'.repeat(24),
+}
+const invalidTracking = {
+  success: false, code: 'FORBIDDEN', message: 'Invalid tracking details', fieldErrors: {},
+}
+const envelope = (data) => ({ success: true, message: 'OK', data })
+const submit = (body, headers) => api.post(applications).set(headers).send(body)
+const recover = (headers) => api.get(recovery).set(headers)
+const track = (id, token) => api.get(applications + '/' + id + '/status').set('X-Status-Token', token)
+
+function resetRate(method, path) {
+  const { route } = familyRouter.stack.find(({ route }) =>
+    route?.path === path && route.methods[method])
+  const { handle } = route.stack.find(({ handle }) => typeof handle.resetKey === 'function')
+  for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) handle.resetKey(key)
+}
+
+test('admissions credential headers are validated without any credential values in errors', async () => {
+  const key = 'a'.repeat(64)
+  const token = 'b'.repeat(64)
+  const original = { 'Idempotency-Key': key, 'X-Status-Token': token }
+  const cases = [
+    { 'X-Status-Token': token },
+    { 'Idempotency-Key': key },
+    { ...original, 'Idempotency-Key': key.toUpperCase() },
+    { ...original, 'X-Status-Token': token.slice(1) },
+    { ...original, 'Idempotency-Key': 'g'.repeat(64) },
+    { ...original, 'X-Status-Token': key },
+    { ...original, 'Idempotency-Key': [key, key] },
+    { ...original, 'X-Status-Token': [token, token] },
+    { ...original, 'Idempotency-Key': key + ', ' + token },
+  ]
+  for (const headers of cases) {
+    resetRate('post', '/public/applications')
+    for (const req of [submit(payload, headers), recover(headers)]) {
+      const response = await req.expect(400).expect('Cache-Control', 'no-store')
+      assert.equal(response.body.success, false)
+      assert.equal(response.body.code, 'INVALID')
+      assert.ok(Object.keys(response.body.fieldErrors).length > 0)
+      assert.doesNotMatch(response.text, /[a-zA-Z\d]{63,}/)
+    }
+  }
+})
+
+test('admissions preserves strict POST inputs and requires empty recovery inputs', async () => {
+  resetRate('post', '/public/applications')
+  const headers = credentials()
+  for (const req of [
+    submit({ ...payload, statusToken: 'unexpected' }, headers),
+    submit(payload, headers).query({ search: 'unexpected' }),
+    recover(headers).send({ email: 'synthetic@example.invalid' }),
+    recover(headers).query({ email: 'synthetic@example.invalid' }),
+  ]) {
+    const response = await req.expect(400)
+    assert.equal(response.body.code, 'INVALID')
+  }
+})
+
+test('the configured website origin can preflight credential headers for application creation and recovery', async () => {
+  for (const [path, method] of [[applications, 'POST'], [recovery, 'GET']]) {
+    const requested = method === 'POST'
+      ? 'content-type,idempotency-key,x-status-token'
+      : 'idempotency-key,x-status-token'
+    await api.options(path)
+      .set('Origin', site)
+      .set('Access-Control-Request-Method', method)
+      .set('Access-Control-Request-Headers', requested)
+      .expect(204)
+      .expect('Access-Control-Allow-Origin', site)
+      .expect('Access-Control-Allow-Headers', requested)
+      .expect('Cache-Control', 'no-store')
+  }
+})
+
+test('admissions privacy, recovery and transactions on an isolated replica set', { timeout: 120_000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri, { autoCreate: false, autoIndex: false })
+  assert.equal(mongoose.connection.name, 'schoolhub_test')
+  for (const Model of [AcademicSession, Class, User, Application, Audit, Invoice, Payment]) {
+    await Model.createCollection()
+    await Model.createIndexes()
+  }
+  const session = await AcademicSession.create({ name: 'Synthetic session', startDate: '2026-01-01',
+    endDate: '2026-12-31', isCurrent: true })
+  const klass = await Class.create({ name: 'Synthetic class' })
+  const applicationBody = { ...payload, classId: klass.id }
+  const snapshot = async () => {
+    const applications = await Application.collection.find().sort({ _id: 1 }).toArray()
+    const audits = await Audit.collection.find().sort({ _id: 1 }).toArray()
+    return { applications, audits }
+  }
+  const counts = async () => [await Application.countDocuments(), await Audit.countDocuments({ action })]
+  const assertAudit = async (applicationId) => {
+    const rows = await Audit.find({ action, target: applicationId }).lean()
+    assert.equal(rows.length, 1)
+    for (const field of ['actorId', 'before', 'reason', 'studentName', 'guardianName', 'email', 'submissionKeyHash', 'tokenHash']) {
+      assert.equal(Object.hasOwn(rows[0], field), false)
+    }
+  }
+
+  await t.test('the live index is unique, partial and retains archived identities', async () => {
+    const indexes = await Application.collection.indexes()
+    const index = indexes.find(({ name }) => name === 'application_submission_key_hash_unique')
+    assert.deepEqual(index.key, { submissionKeyHash: 1 })
+    assert.equal(index.unique, true)
+    assert.deepEqual(index.partialFilterExpression, { submissionKeyHash: { $type: 'string' } })
+  })
+
+  await t.test('lost response can be recovered without writes, credentials or personal information', async () => {
+    resetRate('post', '/public/applications')
+    resetRate('get', '/public/applications/recovery')
+    const headers = credentials()
+    // Await commit but discard the creation response as a caller that lost it would.
+    await submit(applicationBody, headers).expect(201)
+    const before = await snapshot()
+    const stored = before.applications.find(({ submissionKeyHash }) =>
+      submissionKeyHash === digest(headers['Idempotency-Key']))
+    assert.equal(stored.tokenHash, digest(headers['X-Status-Token']))
+    for (const value of Object.values(headers)) assert.ok(!JSON.stringify(stored).includes(value))
+    const applicationId = String(stored._id)
+    await recover(headers).set('Origin', site).expect('Cache-Control', 'no-store')
+      .expect(200, envelope({ applicationId }))
+    for (const invalid of [
+      { ...headers, 'X-Status-Token': randomHex() },
+      { ...headers, 'Idempotency-Key': randomHex() },
+    ]) await recover(invalid).expect(403, invalidTracking)
+    await track(applicationId, headers['X-Status-Token']).expect(200, envelope({ status: 'submitted', invoice: null }))
+    await assertAudit(applicationId)
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  await t.test('authorized replay normalizes all fields, enforces proof and leaves the original untouched', async () => {
+    resetRate('post', '/public/applications')
+    const headers = credentials()
+    const response = await submit(applicationBody, headers).expect(201)
+    const { applicationId } = response.body.data
+    assert.deepEqual(response.body, envelope({ applicationId }))
+    const before = await snapshot()
+    await submit({
+      ...applicationBody, studentName: ' Synthetic Student ', guardianName: ' Synthetic Guardian ',
+      email: applicationBody.email.toUpperCase(),
+    }, headers).expect(200, envelope({ applicationId }))
+    await submit({ ...applicationBody, guardianName: 'Changed' }, {
+      ...headers, 'X-Status-Token': randomHex(),
+    }).expect(403, invalidTracking)
+    const conflict = { success: false, code: 'CONFLICT', message: 'Submission details do not match', fieldErrors: {} }
+    for (const [field, value] of Object.entries({
+      studentName: 'Different Student', guardianName: 'Different Guardian',
+      email: 'different@example.invalid', classId: '2'.repeat(24),
+    })) {
+      resetRate('post', '/public/applications')
+      await submit({ ...applicationBody, [field]: value }, headers).expect(409, conflict)
+    }
+    assert.deepEqual(await snapshot(), before)
+    await assertAudit(applicationId)
+    await Application.updateOne({ _id: applicationId }, { archived: true })
+    await Class.updateOne({ _id: klass.id }, { archived: true })
+    try {
+      await submit(applicationBody, headers).expect(200, envelope({ applicationId }))
+      await submit(applicationBody, credentials()).expect(404)
+      await assertAudit(applicationId)
+      assert.equal(await Application.countDocuments({ submissionKeyHash: digest(headers['Idempotency-Key']) }), 1)
+    } finally {
+      await Class.updateOne({ _id: klass.id }, { archived: false })
+    }
+  })
+
+  await t.test('independent siblings can submit under the same guardian email', async () => {
+    resetRate('post', '/public/applications')
+    const first = await submit(applicationBody, credentials()).expect(201)
+    const sibling = await submit({ ...applicationBody, studentName: 'Synthetic Sibling' }, credentials()).expect(201)
+    assert.notEqual(first.body.data.applicationId, sibling.body.data.applicationId)
+  })
+
+  for (const scenario of ['identical', 'different payload', 'different token']) {
+    await t.test('concurrent submissions with ' + scenario + ' converge on one application and audit', async () => {
+      resetRate('post', '/public/applications')
+      const headers = credentials()
+      const body = scenario === 'different payload' ? { ...applicationBody, studentName: 'Changed' } : applicationBody
+      const proof = scenario === 'different token' ? { ...headers, 'X-Status-Token': randomHex() } : headers
+      const [applicationsBefore, auditsBefore] = await counts()
+      const replies = await Promise.all([submit(applicationBody, headers), submit(body, proof)])
+      const expected = { identical: [200, 201], 'different payload': [201, 409], 'different token': [201, 403] }
+      assert.deepEqual(replies.map(({ status }) => status).sort(), expected[scenario])
+      const winner = replies.find(({ status }) => status === 201).body.data.applicationId
+      if (scenario === 'identical') assert.deepEqual(replies.find(({ status }) => status === 200).body, envelope({ applicationId: winner }))
+      if (scenario === 'different token') assert.deepEqual(replies.find(({ status }) => status === 403).body, invalidTracking)
+      assert.deepEqual(await counts(), [applicationsBefore + 1, auditsBefore + 1])
+      await assertAudit(winner)
+    })
+  }
+
+  await t.test('a real index collision aborts the transaction before primary majority reconciliation', async (st) => {
+    resetRate('post', '/public/applications')
+    const headers = credentials()
+    const { body: { data } } = await submit(applicationBody, headers).expect(201)
+    const before = await snapshot()
+    const findOne = Application.findOne
+    const create = Application.create
+    let caughtDuplicate
+    let lookups = 0
+    st.mock.method(Application, 'findOne', function (filter) {
+      assert.equal(filter.submissionKeyHash, digest(headers['Idempotency-Key']))
+      if (++lookups === 1) {
+        assert.ok(mongoose.transactionAsyncLocalStorage.getStore()?.session.inTransaction())
+        // Force a stale first lookup so that MongoDB exercises the actual unique-index error.
+        return { select: async () => null }
+      }
+      assert.equal(mongoose.transactionAsyncLocalStorage.getStore(), undefined)
+      const query = findOne.call(this, filter)
+      const exec = query.exec
+      st.mock.method(query, 'exec', function () {
+        assert.equal(this.getOptions().readPreference.mode, 'primary')
+        assert.equal(this.getOptions().readConcern.level, 'majority')
+        return exec.call(this)
+      })
+      return query
+    })
+    st.mock.method(Application, 'create', async function (...args) {
+      try {
+        return await create.apply(this, args)
+      } catch (error) {
+        caughtDuplicate = error
+        throw error
+      }
+    })
+    await submit(applicationBody, headers).expect(200, envelope(data))
+    assert.equal(lookups, 2)
+    assert.equal(caughtDuplicate.code, 11000)
+    assert.deepEqual(caughtDuplicate.keyPattern, { submissionKeyHash: 1 })
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  await t.test('unrelated duplicate keys and ambiguous winners do not cause another write', async (st) => {
+    resetRate('post', '/public/applications')
+    const before = await snapshot()
+    const headers = credentials()
+    const unexpected = st.mock.method(Application, 'create', async () => {
+      throw Object.assign(new Error('Unrelated unique index'), { code: 11000, keyPattern: { _id: 1 } })
+    })
+    await submit(applicationBody, headers).expect(409)
+    assert.equal(unexpected.mock.callCount(), 1)
+    unexpected.mock.restore()
+    const ambiguous = st.mock.method(Application, 'create', async () => {
+      throw Object.assign(new Error('Synthetic matching duplicate'), {
+        code: 11000, keyPattern: { submissionKeyHash: 1 },
+        keyValue: { submissionKeyHash: digest(headers['Idempotency-Key']) },
+      })
+    })
+    const response = await submit(applicationBody, headers).expect(500)
+    assert.equal(response.body.code, 'INTERNAL')
+    assert.equal(ambiguous.mock.callCount(), 1)
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  await t.test('a real audit write failure rolls back the new application', async () => {
+    resetRate('post', '/public/applications')
+    const before = await snapshot()
+    const name = Audit.collection.collectionName
+    await mongoose.connection.db.command({ collMod: name, validator: { action: { $ne: action } } })
+    try {
+      await submit(applicationBody, credentials()).expect(500)
+      assert.deepEqual(await snapshot(), before)
+    } finally {
+      await mongoose.connection.db.command({ collMod: name, validator: {} })
+    }
+  })
+
+  await t.test('the driver retries a transient transaction and discards the first application and audit', async (st) => {
+    resetRate('post', '/public/applications')
+    const [applicationsBefore, auditsBefore] = await counts()
+    const create = Audit.create
+    const attempted = []
+    st.mock.method(Audit, 'create', async function (data) {
+      assert.ok(mongoose.transactionAsyncLocalStorage.getStore()?.session.inTransaction())
+      const result = await create.call(this, data)
+      attempted.push(data.target)
+      if (attempted.length === 1) {
+        const error = new mongoose.mongo.MongoServerError({ message: 'Synthetic transient transaction failure', code: 112 })
+        error.addErrorLabel('TransientTransactionError')
+        throw error
+      }
+      return result
+    })
+    const { body: { data: { applicationId } } } = await submit(applicationBody, credentials()).expect(201)
+    assert.deepEqual(attempted, [attempted[0], applicationId])
+    assert.notEqual(attempted[0], applicationId)
+    assert.equal(await Application.exists({ _id: attempted[0] }), null)
+    assert.equal(await Audit.exists({ action, target: attempted[0] }), null)
+    assert.deepEqual(await counts(), [applicationsBefore + 1, auditsBefore + 1])
+    await assertAudit(applicationId)
+  })
+
+  await t.test('recovery has a separate 30-per-minute quota and never reconciles by email', async () => {
+    resetRate('get', '/public/applications/recovery')
+    const headers = credentials()
+    const before = await snapshot()
+    for (let i = 0; i < 30; i++) {
+      await recover(headers).expect(403, invalidTracking).expect('x-ratelimit-limit', '30')
+    }
+    const response = await recover(headers).expect(429)
+    assert.equal(response.body.code, 'LIMIT')
+    assert.deepEqual(await snapshot(), before)
+  })
+
+  await t.test('legacy tracking exposes only current applicant status and eligible financial fields', async () => {
+    const token = randomHex()
+    const legacy = await Application.create({
+      ...applicationBody, sessionId: session.id, tokenHash: digest(token), status: 'approved', note: 'Private note',
+    })
+    const invoice = await Invoice.create({
+      applicationId: legacy.id, head: 'Admission', amountPaise: 225000, dueDate: '2026-12-02',
+      paid: false, archiveReason: 'Private archive reason',
+    })
+    const approved = (paid) => ({ status: 'approved', invoice: { _id: invoice.id, amountPaise: 225000, paid } })
+    const result = (data) => track(legacy.id, token).expect(200, envelope(data))
+    await result(approved(false))
+    await Invoice.updateOne({ _id: invoice.id }, { paid: true })
+    await result(approved(true))
+    const payment = await Payment.create({ invoiceId: invoice.id, status: 'created', orderId: 'order_synthetic' })
+    await result(approved(true))
+    await Payment.updateOne({ _id: payment.id }, { status: 'paid', providerId: 'pay_synthetic', paidAt: new Date() })
+    const paid = { ...approved(true), paymentId: payment.id }
+    await result(paid)
+    await Payment.updateOne({ _id: payment.id }, { payerId: '3'.repeat(24) })
+    await result(approved(true))
+    await Payment.updateOne({ _id: payment.id }, { $unset: { payerId: 1 }, archived: true })
+    await result(approved(true))
+    await Payment.updateOne({ _id: payment.id }, { archived: false })
+    await Application.updateOne({ _id: legacy.id }, { status: 'enrolled' })
+    await result({ ...paid, status: 'enrolled' })
+    await Application.updateOne({ _id: legacy.id }, { archived: true })
+    await result({ status: 'enrolled', invoice: null })
+    await Application.updateOne({ _id: legacy.id }, { archived: false })
+    await Invoice.updateOne({ _id: invoice.id }, { archived: true })
+    await result({ status: 'enrolled', invoice: null })
+    await Invoice.deleteOne({ _id: invoice.id })
+    await result({ status: 'enrolled', invoice: null })
+    await track(legacy.id, randomHex()).expect(403, invalidTracking)
+    await track(String(new mongoose.Types.ObjectId()), token).expect(403, invalidTracking)
+    resetRate('get', '/public/applications/recovery')
+    await recover({ ...credentials(), 'X-Status-Token': token }).expect(403, invalidTracking)
+  })
+})

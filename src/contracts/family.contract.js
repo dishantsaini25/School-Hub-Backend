@@ -22,6 +22,7 @@ import {
   createInvoiceSchema,
   listPublicClassesSchema,
   createApplicationSchema,
+  recoverApplicationSchema,
   getApplicationStatusSchema,
   listApplicationsSchema,
   reviewApplicationSchema,
@@ -42,6 +43,11 @@ const parentAcademicReads = {
   teachers: reads.teachers,
   assignments: reads.assignments,
   progress: 'results[], monthly[]',
+}
+
+const submissionHeaders = {
+  'Idempotency-Key': '64 lowercase hexadecimal characters',
+  'X-Status-Token': '64 lowercase hexadecimal characters',
 }
 
 export const familyContract = [
@@ -215,20 +221,35 @@ export const familyContract = [
     output: 'Class[]',
     schema: listPublicClassesSchema,
   }),
-  entry({
-    method: 'POST',
-    path: '/public/applications',
-    access: 'public',
-    status: 201,
-    output: 'applicationId, statusToken',
-    schema: createApplicationSchema,
-  }),
+  {
+    ...entry({
+      method: 'POST',
+      path: '/public/applications',
+      access: 'public',
+      status: 201,
+      output: 'applicationId',
+      schema: createApplicationSchema,
+    }),
+    headers: submissionHeaders,
+    replayStatus: 200,
+  },
+  {
+    ...entry({
+      method: 'GET',
+      path: '/public/applications/recovery',
+      access: 'applicant',
+      status: 200,
+      output: 'applicationId',
+      schema: recoverApplicationSchema,
+    }),
+    headers: submissionHeaders,
+  },
   entry({
     method: 'GET',
     path: '/public/applications/:id/status',
     access: 'applicant',
     status: 200,
-    output: 'status, note, invoice, paymentId',
+    output: 'status, invoice (_id, amountPaise, paid) or null, optional paymentId',
     schema: getApplicationStatusSchema,
   }),
   entry({

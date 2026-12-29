@@ -294,7 +294,10 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
         const archived = operation === 'section restore' && await Section.create({ ...section, archived: true })
         const archive = () => adminRequest('delete', 'classes/' + klass.id, f).send({ reason: 'Close class' })
         const operations = {
-          application: () => api.post('/api/v1/public/applications').send({
+          application: () => api.post('/api/v1/public/applications').set({
+            'Idempotency-Key': randomBytes(32).toString('hex'),
+            'X-Status-Token': randomBytes(32).toString('hex'),
+          }).send({
             classId: klass.id, studentName: 'Applicant', guardianName: 'Guardian', email: 'new-applicant@school.test',
           }),
           section: () => adminRequest('post', 'sections', f).send(section),
