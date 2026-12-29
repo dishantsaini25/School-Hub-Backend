@@ -1,0 +1,48 @@
+{
+  "changes": {
+    "POST /public/applications": {
+      "output": "applicationId",
+      "headers": {
+        "Idempotency-Key": "64 lowercase hexadecimal characters",
+        "X-Status-Token": "64 lowercase hexadecimal characters"
+      },
+      "replayStatus": 200
+    },
+    "GET /public/applications/:id/status": {
+      "output": "status, invoice (_id, amountPaise, paid) or null, optional paymentId"
+    }
+  },
+  "recovery": {
+    "contract": {
+      "method": "GET",
+      "path": "/public/applications/recovery",
+      "access": "applicant",
+      "status": 200,
+      "output": "applicationId",
+      "body": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "query": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "list": false,
+      "headers": {
+        "Idempotency-Key": "64 lowercase hexadecimal characters",
+        "X-Status-Token": "64 lowercase hexadecimal characters"
+      }
+    },
+    "runtime": {
+      "group": "family",
+      "middleware": ["<rate-limit>", "<anonymous>", "<anonymous>", "recoverApplication"],
+      "middlewareCount": 4,
+      "rateLimitPositions": [1]
+    },
+    "after": "POST /public/applications"
+  }
+}

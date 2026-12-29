@@ -2216,7 +2216,10 @@
                   "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-mock\" || pm.collectionVariables.get(\"isolatedFixtureConfirmed\") !== \"yes\" || required.some(key => !String(pm.collectionVariables.get(key) || \"\").trim())) {",
                   "  console.warn(\"Blocked: approve isolation, mocks and required synthetic variables before Send.\");",
                   "  pm.execution.skipRequest();",
-                  "} else { required.forEach(key => pm.variables.set(key, pm.collectionVariables.get(key))); }"
+                  "} else { required.forEach(key => pm.variables.set(key, pm.collectionVariables.get(key))); }",
+                  "const credential = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, \"0\")).join(\"\");",
+                  "pm.collectionVariables.set(\"admissionSubmissionKey\", credential());",
+                  "pm.collectionVariables.set(\"statusToken\", credential());"
                 ]
               }
             },
@@ -2231,7 +2234,7 @@
                   "pm.test(\"Object payload\", () => pm.expect(result.data).to.be.an(\"object\"));",
                   "pm.test(\"Secret fields are absent\", () => { const serialized = JSON.stringify(result.data); pm.expect(serialized).not.to.include('\"passwordHash\"'); pm.expect(serialized).not.to.include('\"tokenHash\"'); pm.expect(serialized).not.to.include('\"vectors\"'); });",
                   "if (pm.response.code < 300 && result.success === true && result.data.applicationId) pm.collectionVariables.set(\"applicationId\", String(result.data.applicationId));",
-                  "if (pm.response.code < 300 && result.success === true && result.data.statusToken) pm.collectionVariables.set(\"statusToken\", String(result.data.statusToken));"
+                  "pm.test(\"Application ID only\", () => pm.expect(Object.keys(result.data).join(\",\")).to.eql(\"applicationId\"));"
                 ]
               }
             }
@@ -2243,10 +2246,20 @@
                 "key": "Content-Type",
                 "value": "application/json",
                 "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{admissionSubmissionKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Status-Token",
+                "value": "{{statusToken}}",
+                "type": "text"
               }
             ],
             "url": "{{baseUrl}}/public/applications",
-            "description": "Contract: public; HTTP 201; applicationId, statusToken. Use only approved disposable synthetic fixtures. ",
+            "description": "Contract: public; HTTP 201; applicationId only. Use only approved disposable synthetic fixtures. ",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"studentName\": \"Synthetic Learner\",\n  \"guardianName\": \"Synthetic Guardian\",\n  \"email\": \"applicant-{{testRunId}}@example.invalid\",\n  \"classId\": \"{{classId}}\"\n}",
@@ -2427,7 +2440,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const required = [\"testRunId\"];",
+                  "const required = [\"testRunId\",\"admissionSubmissionKey\",\"statusToken\"];",
                   "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-mock\" || pm.collectionVariables.get(\"isolatedFixtureConfirmed\") !== \"yes\" || required.some(key => !String(pm.collectionVariables.get(key) || \"\").trim())) {",
                   "  console.warn(\"Blocked: approve isolation, mocks and required synthetic variables before Send.\");",
                   "  pm.execution.skipRequest();",
@@ -2454,10 +2467,20 @@
                 "key": "Content-Type",
                 "value": "application/json",
                 "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{admissionSubmissionKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Status-Token",
+                "value": "{{statusToken}}",
+                "type": "text"
               }
             ],
             "url": "{{baseUrl}}/public/applications",
-            "description": "Contract: public; HTTP 400; applicationId, statusToken. Use only approved disposable synthetic fixtures. ",
+            "description": "Contract: public; HTTP 400; applicationId only. Use only approved disposable synthetic fixtures. ",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"studentName\": \"Synthetic Learner\",\n  \"guardianName\": \"Synthetic Guardian\",\n  \"email\": \"bad-{{testRunId}}@example.invalid\"\n}",
@@ -2728,7 +2751,8 @@
                   "pm.test(\"Object payload\", () => pm.expect(result.data).to.be.an(\"object\"));",
                   "pm.test(\"Secret fields are absent\", () => { const serialized = JSON.stringify(result.data); pm.expect(serialized).not.to.include('\"passwordHash\"'); pm.expect(serialized).not.to.include('\"tokenHash\"'); pm.expect(serialized).not.to.include('\"vectors\"'); });",
                   "pm.test(\"Valid status\", () => pm.expect([\"submitted\",\"approved\",\"rejected\",\"enrolled\"]).to.include(result.data.status));",
-                  "if (pm.response.code < 300 && result.success === true && result.data.invoice && result.data.invoice._id) pm.collectionVariables.set(\"admissionInvoiceId\", String(result.data.invoice && result.data.invoice._id));"
+                  "if (pm.response.code < 300 && result.success === true && result.data.invoice && result.data.invoice._id) pm.collectionVariables.set(\"admissionInvoiceId\", String(result.data.invoice && result.data.invoice._id));",
+                  "pm.test(\"Approved unpaid invoice projection\", () => { pm.expect(Object.keys(result.data).sort().join(\",\")).to.eql(\"invoice,status\"); pm.expect(result.data.status).to.eql(\"approved\"); pm.expect(Object.keys(result.data.invoice).sort().join(\",\")).to.eql(\"_id,amountPaise,paid\"); pm.expect(result.data.invoice.paid).to.eql(false); });"
                 ]
               }
             }
@@ -2743,7 +2767,7 @@
               }
             ],
             "url": "{{baseUrl}}/public/applications/{{applicationId}}/status",
-            "description": "Contract: applicant; HTTP 200; status, note, invoice, paymentId. Use only approved disposable synthetic fixtures. "
+            "description": "Contract: applicant; HTTP 200; status, projected invoice, optional paymentId. Use only approved disposable synthetic fixtures. "
           },
           "response": []
         },
@@ -2785,7 +2809,7 @@
               }
             ],
             "url": "{{baseUrl}}/public/applications/{{applicationId}}/status",
-            "description": "Contract: applicant; HTTP 403; status, note, invoice, paymentId. Use only approved disposable synthetic fixtures. "
+            "description": "Contract: applicant; HTTP 403; status, projected invoice, optional paymentId. Use only approved disposable synthetic fixtures. "
           },
           "response": []
         },
@@ -2827,7 +2851,55 @@
               }
             ],
             "url": "{{baseUrl}}/public/applications/{{applicationId}}/status",
-            "description": "Contract: applicant; HTTP 403; status, note, invoice, paymentId. Use only approved disposable synthetic fixtures. "
+            "description": "Contract: applicant; HTTP 403; status, projected invoice, optional paymentId. Use only approved disposable synthetic fixtures. "
+          },
+          "response": []
+        },
+        {
+          "name": "GET /public/applications/recovery",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const required = [\"statusToken\",\"admissionSubmissionKey\",\"applicationId\"];",
+                  "if (pm.collectionVariables.get(\"executionMode\") !== \"isolated-mock\" || pm.collectionVariables.get(\"isolatedFixtureConfirmed\") !== \"yes\" || required.some(key => !String(pm.collectionVariables.get(key) || \"\").trim())) {",
+                  "  console.warn(\"Blocked: approve isolation, mocks and required synthetic variables before Send.\");",
+                  "  pm.execution.skipRequest();",
+                  "} else { required.forEach(key => pm.variables.set(key, pm.collectionVariables.get(key))); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const result = pm.response.json();",
+                  "pm.test(\"Success envelope\", () => { pm.expect(result.success).to.eql(true); pm.expect(result.message).to.eql(\"OK\"); pm.expect(result).to.have.property(\"data\"); });",
+                  "pm.test(\"Original application ID only\", () => { pm.expect(Object.keys(result.data).join(\",\")).to.eql(\"applicationId\"); pm.expect(result.data.applicationId).to.eql(pm.collectionVariables.get(\"applicationId\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{admissionSubmissionKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Status-Token",
+                "value": "{{statusToken}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/public/applications/recovery",
+            "description": "Return the application ID after verifying both synthetic submission credentials."
           },
           "response": []
         }

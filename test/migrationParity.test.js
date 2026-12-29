@@ -50,7 +50,7 @@ test('one API mount serves eight ordered native groups with V4 paths and limiter
   assertRuntimeParity(routes, contract, baseline, additions)
 })
 
-test('model fingerprints match V4 plus the approved D1 and F1 additions', () => {
+test('model fingerprints match V4 plus the approved D1, F1 and admissions additions', () => {
   const providerIdentity = mongoose.models.Media.schema.path('providerIdentity')
   assert.equal(providerIdentity.options.required, false)
   assert.equal(providerIdentity.options.select, false)
@@ -68,6 +68,42 @@ test('model fingerprints match V4 plus the approved D1 and F1 additions', () => 
     assert.deepEqual(providerIdentity.schema.path(name).options.match, /^[a-zA-Z0-9_-]{1,128}$/)
 
   const actual = inspectModels(mongoose, baseline.fingerprints)
+  const { Application, Invoice } = mongoose.models
+  const application = actual.models.find(({ name }) => name === 'Application')
+  const submissionKeyHash = Application.schema.path('submissionKeyHash')
+  assert.equal(submissionKeyHash.instance, 'String')
+  assert.equal(submissionKeyHash.options.cast, false)
+  assert.equal(submissionKeyHash.options.select, false)
+  assert.equal(submissionKeyHash.options.required, false)
+  assert.equal(submissionKeyHash.defaultValue, undefined)
+  assert.deepEqual(submissionKeyHash.options.match, /^[a-f0-9]{64}$/)
+  const sample = new Application({
+    sessionId: '1'.repeat(24), classId: '2'.repeat(24), studentName: 'Synthetic Student',
+    guardianName: 'Synthetic Guardian', email: 'synthetic@example.invalid', status: 'submitted',
+    submissionKeyHash: 'a'.repeat(64), tokenHash: 'b'.repeat(64), note: 'Internal note',
+  })
+  assert.equal(sample.validateSync(), undefined)
+  for (const invalid of [null, 'A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 10]) {
+    sample.submissionKeyHash = invalid
+    assert.ok(sample.validateSync().errors.submissionKeyHash)
+  }
+  sample.submissionKeyHash = 'a'.repeat(64)
+  const { transform } = application.schemaOptions.toJSON
+  const sharedTransform = Invoice.schema.options.toJSON.transform
+  const internal = { submissionKeyHash: 'a'.repeat(64), tokenHash: 'b'.repeat(64),
+    passwordHash: 'synthetic', __v: 1, vectors: [1], note: 'Internal note' }
+  assert.deepEqual(transform(sample, { ...internal }), { note: 'Internal note' })
+  assert.deepEqual(transform(sample, { note: 'Internal note' }), sharedTransform(sample, { note: 'Internal note' }))
+  application.schemaOptions.toJSON = { ...application.schemaOptions.toJSON, transform: sharedTransform }
+  assert.equal(application.paths.filter(({ field }) => field === 'submissionKeyHash').length, 1)
+  application.paths = application.paths.filter(({ field }) => field !== 'submissionKeyHash')
+  assert.deepEqual(application.indexes.pop(), {
+    keys: [['submissionKeyHash', 1]],
+    options: {
+      name: 'application_submission_key_hash_unique', unique: true,
+      partialFilterExpression: { submissionKeyHash: { $type: 'string' } },
+    },
+  })
   assert.deepEqual(actual.models.find(({ name }) => name === 'Login').indexes.pop(), {
     keys: [['userId', 1]], options: { partialFilterExpression: { archived: false } },
   })

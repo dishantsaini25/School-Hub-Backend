@@ -10,6 +10,7 @@ import {
 } from '../services/payment.service.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
+import { applicationSubmissionHeaders } from '../validators/family.validator.js'
 
 export async function listChildren(req, res) {
   const input = requestContext(req, res)
@@ -126,11 +127,24 @@ export async function listPublicClasses(req, res) {
   return sendSuccess(res, 200, await admissionService.listPublicClasses(input))
 }
 
+function submissionCredentials(req) {
+  const headers = applicationSubmissionHeaders.parse({
+    'idempotency-key': req.headersDistinct['idempotency-key'],
+    'x-status-token': req.headersDistinct['x-status-token'],
+  })
+  return { submissionKey: headers['idempotency-key'][0], statusToken: headers['x-status-token'][0] }
+}
+
 export async function createApplication(req, res) {
-  const input = requestContext(req, res)
+  const input = { ...requestContext(req, res), ...submissionCredentials(req) }
   const outcome = await admissionService.createApplication(input)
   applyEffects(res, outcome.effects)
-  return sendSuccess(res, 201, outcome.data)
+  const { created, applicationId } = outcome.data
+  return sendSuccess(res, created ? 201 : 200, { applicationId })
+}
+
+export async function recoverApplication(req, res) {
+  return sendSuccess(res, 200, await admissionService.recoverApplication(submissionCredentials(req)))
 }
 
 // Tracking uses a header secret because the public application ID alone does not establish ownership.

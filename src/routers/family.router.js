@@ -26,6 +26,7 @@ import {
   createInvoiceSchema,
   listPublicClassesSchema,
   createApplicationSchema,
+  recoverApplicationSchema,
   getApplicationStatusSchema,
   listApplicationsSchema,
   reviewApplicationSchema,
@@ -193,6 +194,14 @@ familyRouter.post(
   authorize('public'),
   validateRequest(createApplicationSchema),
   familyController.createApplication,
+)
+
+familyRouter.get(
+  '/public/applications/recovery',
+  limiter(30),
+  authorize('applicant'),
+  validateRequest(recoverApplicationSchema),
+  familyController.recoverApplication,
 )
 
 familyRouter.get(

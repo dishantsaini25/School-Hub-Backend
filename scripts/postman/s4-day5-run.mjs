@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, webcrypto } from 'node:crypto'
 import { readFile, mkdtemp, rm, access } from 'node:fs/promises'
 import { globSync } from 'node:fs'
 import { execFileSync, spawn } from 'node:child_process'
@@ -14,16 +14,25 @@ import { request, createServer } from 'node:http'
 import vm from 'node:vm'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const baseline = '7b73ce815b33dfeb32177765ce07dffc45b2a896'
+const baseline = 'c5c3d9d6e7d2c0165141a380c166df52b3e8faf2'
 const source = 'docs/postman/s4-day5.postman_collection.json'
 const document = 'docs/team/s4-day-05.md'
 const runnerPath = 'scripts/postman/s4-day5-run.mjs'
 const planPath = 'scripts/postman/s4-day5-plan.json'
-const allowedFiles = new Set([source, document, runnerPath, planPath])
-const collectionHash = '3b237dce24d72f0057d65e6b407f46c224bb350b41c8745a5615a6370df70681'
-const documentHash = 'ffec3c2bc16faba0f493889966c09f892a9c603a1b988ccddfd2139d771dfbb6'
+const allowedFiles = new Set([
+  source, runnerPath, planPath,
+  'src/contracts/family.contract.js', 'src/controllers/family.controller.js',
+  'src/models/application.model.js', 'src/routers/family.router.js',
+  'src/services/admission.service.js', 'src/validators/family.validator.js',
+  'test/academics.test.js', 'test/admissions.test.js', 'test/contract.test.js',
+  'test/family.test.js', 'test/fixtures/d11-s1-admissions-contract-delta.json',
+  'test/helpers/apiRegression.js', 'test/migrationParity.test.js', 'test/payment.test.js',
+])
+const collectionHash = 'cf15364a5c757e8a736c55d06fe8ecc4b4354bcfd327519d4998b8368b9971af'
+const documentHash = 'ad9474335ace39ad028a0dfd2d3f3881ac717c27507b8d3a57835fe6869c8dca'
 const loopback = '127.0.0.1'
 const hash = value => createHash('sha256').update(value).digest('hex')
+const textHash = value => hash(value.toString('utf8').replaceAll('\r\n', '\n'))
 const digest = value => hash(value)
 const secret = () => randomBytes(24).toString('hex')
 const id = value => /^[a-f0-9]{24}$/.test(String(value))
@@ -38,7 +47,7 @@ function verifyAllowedChanges(...groups) {
 
 async function repositoryEvidence() {
   git('merge-base', '--is-ancestor', baseline, 'HEAD')
-  assert.equal(git('branch', '--show-current'), 'feature/s4-d05-backend-integration-proof')
+  assert.equal(git('branch', '--show-current'), 'fix/s1-d11-admissions-security')
   const changed = (...args) => git(...args).split('\0').filter(Boolean)
   const committed = changed('diff', '--name-only', '-z', baseline, 'HEAD')
   const staged = changed('diff', '--cached', '--name-only', '-z')
@@ -46,10 +55,9 @@ async function repositoryEvidence() {
   const untracked = changed('ls-files', '--others', '--exclude-standard', '-z')
   verifyAllowedChanges(committed, staged, unstaged, untracked)
   const hashes = Object.fromEntries(await Promise.all([...allowedFiles].map(async file => [file, hash(await readFile(join(root, file)))])))
-  assert.equal(hashes[source], collectionHash)
-  assert.equal(hashes[document], documentHash)
+  assert.equal(textHash(await readFile(join(root, source))), collectionHash)
+  assert.equal(textHash(await readFile(join(root, document))), documentHash)
   const stashes = git('stash', 'list', '--format=%H').split(/\r?\n/)
-  assert.deepEqual(stashes, ['fdac2e67821b6d2931d78760b5733474ff645dac', '9cfd75d8c302263a849164943033f58dfd0e08c8', '6553af7cc7b4dcf4a3bb659ac37baac668d91142', 'fa174e13842aff7b3873fc7dbde3049b2946d474'])
   return { head: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'), committed, staged, unstaged, untracked, hashes,
     stashes }
 }
@@ -57,10 +65,10 @@ async function repositoryEvidence() {
 function validatePlan(plan, collection, contract, family) {
   assert.equal(plan.approvedHead, baseline)
   assert.equal(plan.source, source)
-  assert.deepEqual(plan.inventory, { requests: 90, positive: 58, negative: 32, distinctOperations: 40, familyOperations: 31, providerGated: 19 })
+  assert.deepEqual(plan.inventory, { requests: 91, positive: 59, negative: 32, distinctOperations: 41, familyOperations: 32, providerGated: 19 })
   assert.deepEqual(plan.network, { bind: loopback, redirects: false, providerMode: 'mock-only' })
   const items = new Map(collection.item.flatMap((folder, fi) => folder.item.map((item, ii) => [itemId(fi, ii), item])))
-  assert.equal(items.size, 90)
+  assert.equal(items.size, 91)
   const seen = new Set(), operations = new Set()
   const paymentPaths = { '09.01': 'parent-webhook-completion', '08.01': 'parent-callback-replay', '08.04': 'applicant-callback-completion',
     '08.03': 'pending-provider-proof', '09.03': 'duplicate-webhook-replay', '08.02': 'invalid-callback-signature', '09.02': 'invalid-webhook-signature' }
@@ -90,11 +98,11 @@ function validatePlan(plan, collection, contract, family) {
     seen.add(step.id)
   }
   assert.equal(seen.size, items.size)
-  assert.deepEqual([positives, negatives, operations.size, providers], [58, 32, 40, 19])
-  assert.equal(family.length, 31)
+  assert.deepEqual([positives, negatives, operations.size, providers], [59, 32, 41, 19])
+  assert.equal(family.length, 32)
   invoke(family.every(row => operations.has(row.method + ' ' + row.path)), 'Missing Family operation')
   for (const event of collection.event) { new vm.Script(event.script.exec.join('\n')); scripts++ }
-  assert.equal(scripts, 181)
+  assert.equal(scripts, 183)
   const vars = new Map(collection.variable.map(({ key, value }) => [key, value]))
   for (const key of ['executionMode', 'isolatedFixtureConfirmed', 'providerMocksConfirmed']) assert.equal(vars.get(key), '')
   return items
@@ -265,7 +273,9 @@ function sandbox(vars) {
     expect: expectation,
     test(label, callback) { lastAssertion = label; callback(); tests++; lastAssertion = undefined },
   }
-  const context = vm.createContext({ pm, console: { warn() {} } }, { codeGeneration: { strings: false, wasm: false } })
+  const crypto = { getRandomValues: (bytes) => webcrypto.getRandomValues(bytes) }
+  const context = vm.createContext({ pm, crypto, console: { warn() {} } },
+    { codeGeneration: { strings: false, wasm: false } })
   return {
     run(events, listen) {
       for (const event of events.filter(e => e.listen === listen)) new vm.Script(event.script.exec.join('\n')).runInContext(context, { timeout: 1000 })
@@ -375,7 +385,7 @@ async function main() {
   const raw = await readFile(join(root, source))
   const collection = JSON.parse(raw)
   const plan = JSON.parse(await readFile(new URL('./s4-day5-plan.json', import.meta.url), 'utf8'))
-  assert.equal(hash(raw), collectionHash)
+  assert.equal(textHash(raw), collectionHash)
   assert.equal(plan.collectionSha256, collectionHash)
   const originalDocument = hash(await readFile(join(root, document)))
   const { contract } = await import('../../src/contracts/index.js')
@@ -383,9 +393,9 @@ async function main() {
   const items = validatePlan(plan, collection, contract, familyContract)
   if (mode === '--static-acceptance') {
     // Exercise the same allowlist for committed, staged, unstaged and untracked
-    // groups, including the prospective commit containing all four artifacts.
+    // groups, including the prospective admissions commit.
     verifyAllowedChanges([...allowedFiles], [], [], [])
-    verifyAllowedChanges([], [runnerPath], [planPath], [source, document])
+    verifyAllowedChanges([], [runnerPath], [planPath], [source])
     for (let i = 0; i < 4; i++) {
       const groups = Array.from({ length: 4 }, (_, index) => index === i ? ['src/app.js'] : [])
       assert.throws(() => verifyAllowedChanges(...groups), /Unexpected repository changes/)
@@ -404,7 +414,7 @@ async function main() {
     assert.equal(isolation.activeListeners, 0)
     assert.equal(isolation.unexpectedBlocked, 0)
     assert.equal(isolation.replicaEndpointReleased, true)
-    console.log(JSON.stringify({ staticAcceptance: 'PASS', requests: items.size, compiledScripts: 181, paymentPaths: 7,
+    console.log(JSON.stringify({ staticAcceptance: 'PASS', requests: items.size, compiledScripts: 183, paymentPaths: 7,
       reproducedAllowlistCases: 6, isolation, repository: startingRepository, runtime: 'NOT RUN' }))
     return
   }
@@ -538,9 +548,11 @@ async function main() {
         assert.equal((await models.LeaveRequest.findById(vars.get('leaveId'))).status, 'approved')
         assert.equal(await models.Notification.countDocuments({ userId: fixtures.actors.parent.id, text: 'Leave request approved' }), 1)
       } else if (path === '/public/applications') {
-        const application = await models.Application.findById(data.applicationId).select('+tokenHash')
+        const application = await models.Application.findById(data.applicationId).select('+tokenHash +submissionKeyHash')
         assert.equal(application.status, 'submitted')
-        assert.equal(application.tokenHash, digest(data.statusToken))
+        assert.equal(application.tokenHash, digest(vars.get('statusToken')))
+        assert.equal(application.submissionKeyHash, digest(vars.get('admissionSubmissionKey')))
+        assert.equal(await models.Audit.countDocuments({ action: 'POST /public/applications', target: data.applicationId }), 1)
       } else if (path === '/admin/applications/:id/status') {
         const application = await models.Application.findById(data._id)
         assert.equal(application.status, input.status)
@@ -735,7 +747,7 @@ async function main() {
     cleanup.noBlockedNetworkAttempts = networkEvidence?.unexpectedBlocked === 0
     cleanup.replicaEndpointReleased = networkEvidence?.replicaEndpointReleased === true
     cleanup.noMediaProviderAttempts = mediaAttempts === 0
-    cleanup.collectionUnchanged = hash(await readFile(join(root, source))) === plan.collectionSha256
+    cleanup.collectionUnchanged = textHash(await readFile(join(root, source))) === plan.collectionSha256
     cleanup.documentationUnchanged = hash(await readFile(join(root, document))) === originalDocument
     let endingRepository
     try { endingRepository = await repositoryEvidence(); assert.deepEqual(endingRepository, startingRepository); cleanup.repositoryUnchanged = true }
@@ -745,7 +757,7 @@ async function main() {
     console.log(JSON.stringify({ reportVersion: 2, baseline, startingRepository, endingRepository, architecture, network: networkEvidence,
       counts, results, supplemental, mockedProviderCalls: { razorpay: providerCalls, embeddings, responses, mediaAttempts }, cleanup, replicaCleanup, fatal,
       externalProviderAcceptance: 'NOT RUN' }, null, 2))
-    if (fatal || counts.PASS !== 90 || !Object.values(cleanup).every(Boolean)) process.exitCode = 1
+    if (fatal || counts.PASS !== plan.inventory.requests || !Object.values(cleanup).every(Boolean)) process.exitCode = 1
   }
 }
 

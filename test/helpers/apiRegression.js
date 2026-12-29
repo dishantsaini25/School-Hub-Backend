@@ -204,6 +204,26 @@ export function loadRegression() {
     checkMiddleware(item.runtime, key)
     ordered.splice(anchor + 1, 0, item)
   }
+  const admissions = read('../fixtures/d11-s1-admissions-contract-delta.json')
+  exactFields(admissions.changes, ['POST /public/applications', 'GET /public/applications/:id/status'],
+    'Admissions contract changes')
+  for (const [key, changes] of Object.entries(admissions.changes)) {
+    exactFields(changes, key.startsWith('POST') ? ['output', 'headers', 'replayStatus'] : ['output'], key)
+    assert.ok(entries.has(key), key + ' must be a frozen operation')
+    Object.assign(entries.get(key), changes)
+  }
+  const recovery = admissions.recovery
+  const recoveryKey = operationKey(recovery.contract)
+  assert.equal(recoveryKey, 'GET /public/applications/recovery')
+  assert.equal(recovery.runtime.group, 'family')
+  assert.equal(recovery.after, 'POST /public/applications')
+  assert.ok(!ordered.some(({ contract }) => operationKey(contract) === recoveryKey))
+  const creationIndex = ordered.findIndex(({ contract }) => operationKey(contract) === recovery.after)
+  assert.ok(creationIndex >= 0)
+  checkSchema(recovery.contract.body, recoveryKey + ' body')
+  checkSchema(recovery.contract.query, recoveryKey + ' query')
+  checkMiddleware(recovery.runtime, recoveryKey)
+  ordered.splice(creationIndex + 1, 0, recovery)
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

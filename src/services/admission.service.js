@@ -5,8 +5,9 @@ import { active, get, same, one } from '../utils/records.util.js'
 import { makeUser } from './identity.service.js'
 import { current, guardAcademicParents, seat } from './academicScope.service.js'
 import { runWrite } from './write.service.js'
+import { audit } from './audit.service.js'
 import { timingSafeEqual } from 'node:crypto'
-import { digest, secret } from '../utils/crypto.util.js'
+import { digest } from '../utils/crypto.util.js'
 import { Class } from '../models/class.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
@@ -17,57 +18,101 @@ import { FeeStructure } from '../models/feeStructure.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { Payment } from '../models/payment.model.js'
 
-// Public tracking requires the secret as well as the application ID. Only its digest is stored.
-export async function applicant(key, statusToken) {
-  check(statusToken, 403, 'Invalid tracking details')
-  const application = await Application.findById(key).select('+tokenHash')
+const creationAction = 'POST /public/applications'
+
+function verifyApplicant(application, tokenHash) {
   const expected = Buffer.from(application?.tokenHash ?? '', 'hex')
-  const actual = Buffer.from(digest(statusToken), 'hex')
+  const actual = Buffer.from(tokenHash, 'hex')
   check(
-    expected.length === actual.length && timingSafeEqual(expected, actual),
+    application && expected.length === actual.length && timingSafeEqual(expected, actual),
     403,
     'Invalid tracking details',
   )
   return application
 }
 
+// Public tracking requires the secret as well as the application ID. Only its digest is stored.
+export async function applicant(key, statusToken) {
+  check(statusToken, 403, 'Invalid tracking details')
+  return verifyApplicant(await Application.findById(key).select('+tokenHash'), digest(statusToken))
+}
+
 export function listPublicClasses() {
   return Class.find(active).select('name')
 }
 
-export function createApplication(input) {
-  return runWrite(input, { action: 'POST /public/applications' }, async ({ body }) => {
-    await get(Class, body.classId)
-    check(
-      !(await User.exists({ email: body.email })),
-      409,
-      'Use a fresh demo email',
-    )
-    const currentSession = await current()
-    const session = await guardAcademicParents(currentSession._id, body.classId)
-    check(session.isCurrent, 409, 'Academic session changed')
-    const statusToken = secret()
-    const application = await Application.create({
-      ...body,
-      tokenHash: digest(statusToken),
-      sessionId: session.id,
-      status: 'submitted',
+function replayApplication(application, tokenHash, body) {
+  verifyApplicant(application, tokenHash)
+  check(
+    application.studentName === body.studentName && application.guardianName === body.guardianName &&
+      application.email === body.email && same(application.classId, body.classId),
+    409,
+    'Submission details do not match',
+  )
+  return { created: false, applicationId: application.id }
+}
+
+export async function createApplication(input) {
+  const { actor, body, submissionKey, statusToken } = input
+  const submissionKeyHash = digest(submissionKey)
+  const tokenHash = digest(statusToken)
+  const bySubmissionKey = () => Application.findOne({ submissionKeyHash })
+    .select('studentName guardianName email classId +tokenHash')
+  try {
+    return await runWrite(input, { action: creationAction, auditMode: 'custom' }, async () => {
+      const existing = await bySubmissionKey()
+      if (existing) return replayApplication(existing, tokenHash, body)
+
+      await get(Class, body.classId)
+      check(!(await User.exists({ email: body.email })), 409, 'Use a fresh demo email')
+      const currentSession = await current()
+      const session = await guardAcademicParents(currentSession._id, body.classId)
+      check(session.isCurrent, 409, 'Academic session changed')
+      const application = await Application.create({
+        ...body,
+        submissionKeyHash,
+        tokenHash,
+        sessionId: session.id,
+        status: 'submitted',
+      })
+      await audit(actor, creationAction, application.id)
+      return { created: true, applicationId: application.id }
     })
-    return { applicationId: application.id, statusToken }
-  })
+  } catch (error) {
+    if (error.code !== 11000 || error.keyPattern?.submissionKeyHash !== 1 ||
+        Object.keys(error.keyPattern).length !== 1 || error.keyValue?.submissionKeyHash !== submissionKeyHash) {
+      throw error
+    }
+    // The losing transaction has aborted. Verify the committed winner outside that session.
+    const winner = await bySubmissionKey().read('primary').readConcern('majority')
+    if (!winner) throw new Error('Application submission outcome unavailable')
+    return { data: replayApplication(winner, tokenHash, body), effects: [] }
+  }
+}
+
+export async function recoverApplication({ submissionKey, statusToken }) {
+  const application = await Application.findOne({ submissionKeyHash: digest(submissionKey) })
+    .select('_id +tokenHash').read('primary').readConcern('majority')
+  return { applicationId: verifyApplicant(application, digest(statusToken)).id }
 }
 
 export async function getApplicationStatus({ key, statusToken }) {
   const application = await applicant(key, statusToken)
-  const invoice = await Invoice.findOne({ applicationId: application.id })
-  const payment =
-    invoice && (await Payment.findOne({ invoiceId: invoice.id }).select('_id'))
-  return {
-    status: application.status,
-    note: application.note,
-    invoice,
-    paymentId: payment?.id,
+  const status = application.status
+  const result = { status, invoice: null }
+  if (application.archived || !['approved', 'enrolled'].includes(status)) return result
+
+  const invoice = await Invoice.findOne({ ...active, applicationId: application.id, head: 'Admission' })
+    .select('_id amountPaise paid')
+  if (!invoice) return result
+  result.invoice = { _id: invoice.id, amountPaise: invoice.amountPaise, paid: invoice.paid }
+  if (invoice.paid) {
+    const payment = await Payment.findOne({
+      ...active, invoiceId: invoice.id, status: 'paid', payerId: null,
+    }).select('_id')
+    if (payment) result.paymentId = payment.id
   }
+  return result
 }
 
 export function listApplications({ query }) {

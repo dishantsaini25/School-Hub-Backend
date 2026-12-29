@@ -115,6 +115,21 @@ export const createApplicationSchema = {
   query: z.strictObject({}),
 }
 
+const submissionCredential = z.string().length(64).regex(/^[a-f0-9]{64}$/)
+const submissionHeader = z.tuple([submissionCredential])
+export const applicationSubmissionHeaders = z.strictObject({
+  'idempotency-key': submissionHeader,
+  'x-status-token': submissionHeader,
+}).refine(
+  (headers) => headers['idempotency-key'][0] !== headers['x-status-token'][0],
+  { message: 'Submission credentials must differ', path: ['x-status-token'] },
+)
+
+export const recoverApplicationSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}
+
 export const getApplicationStatusSchema = {
   body: z.strictObject({}),
   query: z.strictObject({}),
