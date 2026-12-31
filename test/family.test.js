@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
 import bcrypt from 'bcryptjs'
@@ -20,6 +20,8 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173',
   SITE: 'http://localhost:3000',
   RAZORPAY_KEY_ID: '',
+  RAZORPAY_KEY_SECRET: '',
+  RAZORPAY_WEBHOOK_SECRET: '',
 })
 
 const { app } = await import('../src/app.js')
@@ -47,6 +49,7 @@ const { FeeStructure } = await import('../src/models/feeStructure.model.js')
 const { Invoice } = await import('../src/models/invoice.model.js')
 const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
 const { Payment } = await import('../src/models/payment.model.js')
+const { WebhookEvent } = await import('../src/models/webhookEvent.model.js')
 const { email } = await import('../src/validators/identity.validator.js')
 const { date, id, password, positive, text } = await import('../src/validators/common.validator.js')
 const { today } = await import('../src/utils/date.util.js')
@@ -950,7 +953,7 @@ async function admission(t, f, alternateSession, alternateSection) {
   const admin = await user('Admission Admin', 'admin')
   const adminToken = await sessionFor(admin, 600_000)
   const auth = { token: adminToken }
-  const stateModels = [Application, Invoice, User, ParentLink, Enrollment, Section, Audit, Payment]
+  const stateModels = [Application, Invoice, User, ParentLink, Enrollment, Section, Audit, Payment, WebhookEvent]
   const archivedClass = await Class.create({ name: 'Archived admission class', archived: true })
   const otherClass = await Class.create({ name: 'Alternative admission class' })
   const makeSection = (name, changes) => Section.create({
@@ -1309,9 +1312,15 @@ async function admissionWrites({
     return { parent, student, enrollment, link: links[0], stored }
   }
 
+  const capturedPayment = (invoice, changes) => Payment.create({
+    invoiceId: invoice.id, status: 'paid', orderId: 'order_' + invoice.id,
+    providerId: 'pay_' + invoice.id, paidAt: new Date(), ...changes,
+  })
+
   await endpoint('Admin paid enrollment', async (st) => {
     const { application: candidate } = await seedApplicant('approved')
-    await makeInvoice(candidate, true)
+    const invoice = await makeInvoice(candidate, true)
+    const payment = await capturedPayment(invoice)
     const payload = enrollmentBody({ studentEmail: 'UPPERCASE-ADMISSION-STUDENT@EXAMPLE.INVALID' })
     await st.test('creates hashed accounts, guardian link, and the requested enrollment', async () => {
       const response = await enroll(candidate.id, payload)
@@ -1322,6 +1331,8 @@ async function admissionWrites({
         assert.equal(response.text.includes(secret), false)
       }
       assert.equal(await Audit.countDocuments({ action: enrollAction, target: candidate.id, actorId: admin.id }), 1)
+      assert.deepEqual(json(await Invoice.findById(invoice.id)), json(invoice))
+      assert.deepEqual(json(await Payment.findById(payment.id)), json(payment))
     })
 
     for (const [name, status, invoicePaid] of [
@@ -1332,14 +1343,88 @@ async function admissionWrites({
     ]) {
       await st.test('denies ' + name, async () => {
         const { application } = await seedApplicant(status)
-        if (invoicePaid !== undefined) await makeInvoice(application, invoicePaid)
+        if (invoicePaid !== undefined) {
+          const candidateInvoice = await makeInvoice(application, invoicePaid)
+          if (invoicePaid) await capturedPayment(candidateInvoice)
+        }
         await enrollRejected(application.id, 409, 'Approval and payment required', enrollmentBody())
       })
     }
+    const foreignPayer = await user('Unrelated admission payment payer', 'parent')
+    for (const [name, invoiceChanges, paymentChanges] of [
+      ['paid invoice without a payment', {}, null],
+      ['archived admission invoice', { archived: true }, {}],
+      ['invoice with another fee head', { head: 'Tuition' }, {}],
+      ['invoice with student ownership', { studentId: f.child.id }, {}],
+      ['invoice with a fractional amount', { amountPaise: 225000.5 }, {}],
+      ['unpaid invoice with a paid payment', { paid: false }, {}],
+      ['archived capture record', {}, { archived: true }],
+      ['creating payment', {}, { status: 'creating', orderId: undefined, providerId: undefined, paidAt: undefined }],
+      ['created payment awaiting capture', {}, { status: 'created', providerId: undefined, paidAt: undefined }],
+      ['payment with a recorded parent payer', {}, { payerId: foreignPayer.id }],
+      ['payment without a provider order', {}, { orderId: undefined }],
+      ['payment without a valid provider ID', {}, { providerId: 'invalid' }],
+      ['payment without a capture timestamp', {}, { paidAt: undefined }],
+    ]) {
+      await st.test('denies ' + name, async () => {
+        const { application } = await seedApplicant('approved')
+        const invalidInvoice = await makeInvoice(application, true)
+        await invalidInvoice.set(invoiceChanges).save()
+        if (paymentChanges) await capturedPayment(invalidInvoice, paymentChanges)
+        await enrollRejected(application.id, 409, 'Approval and payment required', enrollmentBody())
+      })
+    }
+    await st.test('denies a captured payment associated with a different application invoice', async () => {
+      const { application } = await seedApplicant('approved')
+      const { application: foreign } = await seedApplicant('approved')
+      await makeInvoice(application, true)
+      await capturedPayment(await makeInvoice(foreign, true))
+      await enrollRejected(application.id, 409, 'Approval and payment required', enrollmentBody())
+    })
+
+    for (const [Model, method] of [[Payment, 'findOneAndUpdate'], [Invoice, 'updateOne']]) {
+      await st.test('denies enrollment when ' + Model.modelName + ' is archived concurrently', async (rt) => {
+        const { application } = await seedApplicant('approved')
+        const guardedInvoice = await makeInvoice(application, true)
+        const guardedPayment = await capturedPayment(guardedInvoice)
+        const record = Model === Invoice ? guardedInvoice : guardedPayment
+        const entered = Promise.withResolvers()
+        const release = Promise.withResolvers()
+        const write = Model[method]
+        let paused = false
+        rt.mock.method(Model, method, function (filter, ...args) {
+          const query = write.call(this, filter, ...args)
+          const invoiceId = Model === Invoice ? filter._id : filter.invoiceId
+          if (paused || String(invoiceId) !== guardedInvoice.id) return query
+          paused = true
+          const exec = query.exec
+          rt.mock.method(query, 'exec', async function (...args) {
+            entered.resolve()
+            await release.promise
+            return exec.apply(this, args)
+          })
+          return query
+        })
+        const response = enroll(application.id, enrollmentBody(), 409)
+          .then(({ body }) => expectError(body, 'CONFLICT', 'Approval and payment required'))
+        let afterArchive
+        try {
+          await Promise.race([entered.promise, response.then(() => assert.fail('Enrollment did not reach the write guard'))])
+          const archived = await Model.collection.updateOne({ _id: record._id }, { $set: { archived: true } })
+          assert.equal(archived.modifiedCount, 1)
+          afterArchive = await snapshot(stateModels)
+        } finally {
+          release.resolve()
+          await response
+        }
+        assert.deepEqual(await snapshot(stateModels), afterArchive)
+      })
+    }
+
     await st.test('denies re-enrollment after success', () =>
       enrollRejected(candidate.id, 409, 'Approval and payment required', enrollmentBody()))
     const { application: waiting } = await seedApplicant('approved')
-    await makeInvoice(waiting, true)
+    await capturedPayment(await makeInvoice(waiting, true))
     for (const [label, overrides, status, message] of [
       ['wrong section class', { sectionId: wrongClass.id }, 400, 'Invalid request'],
       ['wrong section session', { sectionId: alternateSection.id }, 400, 'Invalid request'],
@@ -1354,8 +1439,21 @@ async function admissionWrites({
     }
     await st.test('email collision never links an existing guardian or leaves a partial student account', async () => {
       const { application } = await seedApplicant('approved', { email: f.parent.email })
-      await makeInvoice(application, true)
+      await capturedPayment(await makeInvoice(application, true))
       await enrollRejected(application.id, 409, 'CONFLICT', enrollmentBody())
+    })
+    await st.test('rolls back both new accounts and the link after a real ParentLink uniqueness failure', async (rt) => {
+      const data = enrollmentBody()
+      const create = ParentLink.create
+      const probe = rt.mock.method(ParentLink, 'create', async function (fields) {
+        assert.equal(await User.countDocuments({ _id: fields.studentId, email: data.studentEmail }), 1)
+        assert.equal(await User.countDocuments({ _id: fields.parentId, email: waiting.email }), 1)
+        const link = await create.call(this, fields)
+        assert.equal(await ParentLink.countDocuments({ _id: link._id }), 1)
+        return create.call(this, fields)
+      })
+      await enrollRejected(waiting.id, 409, 'CONFLICT', data)
+      assert.equal(probe.mock.calls.length, 1)
     })
     for (const [field, value, message] of [
       ['sectionId', 'invalid', badId], ['rollNo', ' ', emptyText], ['studentEmail', 'invalid', 'Invalid email address'],
@@ -1405,7 +1503,7 @@ async function admissionWrites({
   })
 
   await endpoint('Combined synthetic admission workflow', async (st) => {
-    await st.test('classes, apply, track, approve, paid fixture, enroll, sign in, and list child', async () => {
+    await st.test('classes, apply, track, approve, verified capture, enroll, sign in, and list child', async (rt) => {
       const availableClasses = (await send('get', publicClasses, 200)).body.data
       assert.ok(availableClasses.some(({ _id }) => _id === f.classDoc.id))
       const headers = credentials()
@@ -1419,11 +1517,41 @@ async function admissionWrites({
         { status: 'approved', invoice: { _id: invoice.id, amountPaise: invoice.amountPaise, paid: false } })
       const data = enrollmentBody()
       await enrollRejected(applicationId, 409, 'Approval and payment required', data)
-      // Synthetic fixture for a previously verified capture. This calls no provider.
-      await Payment.create({
-        invoiceId: invoice.id, status: 'paid', providerId: 'synthetic-workflow-payment', paidAt: new Date(),
+      const payment = await Payment.create({ invoiceId: invoice.id, status: 'created', orderId: 'order_' + invoice.id })
+      const secret = randomBytes(32).toString('hex')
+      Object.assign(process.env, {
+        RAZORPAY_KEY_ID: 'rzp_test_synthetic',
+        RAZORPAY_KEY_SECRET: randomBytes(32).toString('hex'),
+        RAZORPAY_WEBHOOK_SECRET: secret,
       })
-      await invoice.set({ paid: true }).save()
+      rt.after(() => Object.assign(process.env, {
+        RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '',
+      }))
+      // Exercise local verification using a signed fixture. No provider request is involved.
+      const webhook = '/api/v1/payments/webhook'
+      const capture = (eventId, changes) => {
+        const body = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: {
+          id: 'pay_' + invoice.id, order_id: payment.orderId, status: 'captured', captured: true,
+          amount: invoice.amountPaise, currency: 'INR', ...changes,
+        } } } })
+        return { body, headers: {
+          'Content-Type': 'application/json',
+          'X-Razorpay-Event-Id': eventId,
+          'X-Razorpay-Signature': createHmac('sha256', secret).update(body).digest('hex'),
+        } }
+      }
+      for (const [eventId, mismatch] of [
+        ['evt_admission_amount', { amount: invoice.amountPaise + 1 }],
+        ['evt_admission_currency', { currency: 'USD' }],
+      ]) {
+        await noWrites(() => rejected('post', webhook, 400, 'Capture mismatch', capture(eventId, mismatch)))
+        await enrollRejected(applicationId, 409, 'Approval and payment required', data)
+      }
+      expectData((await send('post', webhook, 200, capture('evt_admission_capture'))).body,
+        { paymentId: payment.id, status: 'paid' })
+      expectData((await track(applicationId, statusToken)).body, {
+        status: 'approved', paymentId: payment.id, invoice: { _id: invoice.id, amountPaise: invoice.amountPaise, paid: true },
+      })
       const response = await enroll(applicationId, data)
       const { parent, student, enrollment, link } = await expectEnrollment(applicationId, data)
       expectData(response.body, json(enrollment))

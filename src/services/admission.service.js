@@ -143,16 +143,41 @@ export function reviewApplication(input) {
   })
 }
 
+async function requireCapturedAdmissionPayment(applicationId) {
+  const message = 'Approval and payment required'
+  const eligibility = { ...active, applicationId, studentId: null, head: 'Admission', paid: true }
+  const invoice = await Invoice.findOne(eligibility).select('amountPaise')
+  // Capture verifies the exact invoice amount and INR before updating both rows.
+  // The invoice is the amount source and Payment stores only capture identifiers and state.
+  check(invoice && Number.isSafeInteger(invoice.amountPaise) && invoice.amountPaise > 0, 409, message)
+
+  // Use version writes to keep both records stable through enrollment. Lock Payment
+  // before Invoice in the same order as capture so concurrent changes force a retry.
+  const payment = await Payment.findOneAndUpdate({
+    ...active,
+    invoiceId: invoice._id,
+    payerId: null,
+    status: 'paid',
+    orderId: /^order_[a-zA-Z0-9]+$/,
+    providerId: /^pay_[a-zA-Z0-9]+$/,
+    paidAt: { $type: 'date' },
+  }, { $inc: { __v: 1 } }, { returnDocument: 'after', timestamps: false }).select('paidAt')
+  check(payment && Number.isFinite(payment.paidAt?.getTime()), 409, message)
+
+  const locked = await Invoice.updateOne(
+    { ...eligibility, _id: invoice._id, amountPaise: invoice.amountPaise },
+    { $inc: { __v: 1 } },
+    { timestamps: false },
+  )
+  check(locked.modifiedCount === 1, 409, message)
+}
+
 // Create both accounts, their link and the seat in one transaction so a late conflict rolls back all four.
 export function enrollApplication(input) {
   return runWrite(input, { action: 'POST /admin/applications/:id/enroll' }, async ({ key, body }) => {
     const application = await get(Application, key)
-    check(
-      application.status === 'approved' &&
-        (await Invoice.exists({ applicationId: key, paid: true })),
-      409,
-      'Approval and payment required',
-    )
+    check(application.status === 'approved', 409, 'Approval and payment required')
+    await requireCapturedAdmissionPayment(application.id)
     const section = await get(Section, body.sectionId)
     check(
       same(section.classId, application.classId) &&

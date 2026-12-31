@@ -36,6 +36,7 @@ import {
   verifyPaymentSchema,
   handlePaymentWebhookSchema,
   readPaymentReceiptSchema,
+  readPaymentStatusSchema,
 } from '../validators/family.validator.js'
 
 // Submission and status queries have separate quotas within the shared application limit.
@@ -269,4 +270,11 @@ familyRouter.get(
   authorize('payer'),
   validateRequest(readPaymentReceiptSchema),
   familyController.readPaymentReceipt,
+)
+
+familyRouter.get(
+  '/payments/invoices/:invoiceId/status',
+  authorize('payer'),
+  validateRequest(readPaymentStatusSchema),
+  familyController.readPaymentStatus,
 )

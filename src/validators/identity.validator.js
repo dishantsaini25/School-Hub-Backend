@@ -147,3 +147,8 @@ export const archiveParentLinkSchema = {
   body: z.strictObject(reason),
   query: z.strictObject({}),
 }
+
+export const updateParentLinkSchema = {
+  body: z.strictObject({ relation: text, expectedRelation: text, ...reason }),
+  query: z.strictObject({}),
+}

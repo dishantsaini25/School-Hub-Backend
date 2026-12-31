@@ -224,6 +224,42 @@ export function loadRegression() {
   checkSchema(recovery.contract.query, recoveryKey + ' query')
   checkMiddleware(recovery.runtime, recoveryKey)
   ordered.splice(creationIndex + 1, 0, recovery)
+
+  // Day 14–15 approved delta. Keep the original inventory fixtures frozen.
+  const enquiry = ordered.find(({ contract }) => operationKey(contract) === 'GET /admin/enquiries').contract
+  Object.assign(enquiry.query.properties, {
+    reference: { type: 'string', pattern: '^[a-f0-9]{24}$' },
+    email: { type: 'string' },
+    status: { default: 'all', type: 'string', enum: ['active', 'archived', 'all'] },
+  })
+  const objectSchema = (properties = {}, required = []) => ({
+    $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties,
+    ...(required.length && { required }), additionalProperties: false,
+  })
+  const text = { type: 'string', minLength: 1, maxLength: 180 }
+  const delta = [
+    ['PATCH', '/admin/parent-links/:id', 'admin', 'ParentLink', 'identity', 'updateParentLink',
+      objectSchema({ relation: text, expectedRelation: text, reason: text }, ['relation', 'expectedRelation', 'reason']),
+      objectSchema(), 'DELETE /admin/parent-links/:id'],
+    ['POST', '/admin/parent-links/:id/restore', 'admin', 'ParentLink', 'identity', 'restoreParentLink',
+      objectSchema({ reason: text }, ['reason']), objectSchema(), 'PATCH /admin/parent-links/:id'],
+    ['GET', '/student/academic-sessions', 'student',
+      'currentSessionId, sessions[{ _id, name, startDate, endDate, isCurrent }], pagination',
+      'student', 'getStudentAcademicSessions', objectSchema(),
+      objectSchema({ page: { default: 1, type: 'integer', minimum: 1, maximum: 10000 },
+        limit: { default: 25, type: 'integer', minimum: 1, maximum: 50 } })],
+    ['GET', '/payments/invoices/:invoiceId/status', 'payer',
+      'invoiceId, amountPaise, currency, state, paymentId (nullable)', 'family', 'readPaymentStatus',
+      objectSchema(), objectSchema(), 'GET /payments/:id/receipt'],
+  ]
+  for (const [method, path, access, output, group, handler, body, query, after] of delta) {
+    const contract = { method, path, access, status: 200, output, body, query, list: false }
+    const runtime = { group, middleware: ['<anonymous>', '<anonymous>', handler], middlewareCount: 3, rateLimitPositions: [] }
+    const anchor = after ?? 'GET /student/dashboard'
+    const index = ordered.findIndex(({ contract: entry }) => operationKey(entry) === anchor)
+    assert.ok(index >= 0, 'Day 14–15 placement anchor: ' + anchor)
+    ordered.splice(index + Number(Boolean(after)), 0, { contract, runtime, after })
+  }
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

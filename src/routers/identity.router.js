@@ -29,6 +29,7 @@ import {
   listParentLinksSchema,
   browseParentLinksSchema,
   archiveParentLinkSchema,
+  updateParentLinkSchema,
 } from '../validators/identity.validator.js'
 
 export const identityRouter = express.Router()
@@ -213,4 +214,18 @@ identityRouter.delete(
   authorize('admin'),
   validateRequest(archiveParentLinkSchema),
   identityController.archiveParentLink,
+)
+
+identityRouter.patch(
+  '/admin/parent-links/:id',
+  authorize('admin'),
+  validateRequest(updateParentLinkSchema),
+  identityController.updateParentLink,
+)
+
+identityRouter.post(
+  '/admin/parent-links/:id/restore',
+  authorize('admin'),
+  validateRequest(archiveParentLinkSchema),
+  identityController.restoreParentLink,
 )

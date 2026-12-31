@@ -23,7 +23,40 @@ const { env } = await import('../src/config/env.js')
 const { contract } = await import('../src/contracts/index.js')
 const { Media } = await import('../src/models/media.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
+const { Enquiry } = await import('../src/models/enquiry.model.js')
+const { listEnquiries } = await import('../src/services/enquiry.service.js')
+const { listEnquiriesSchema } = await import('../src/validators/cms.validator.js')
 const { makeUser } = await import('../src/services/identity.service.js')
+
+test('Enquiry search normalizes exact inputs and filters before bounded pagination', async (t) => {
+  const reference = 'ABCDEF'.repeat(4)
+  const row = { _id: reference.toLowerCase(), email: 'sender@example.test', archived: true }
+  const find = t.mock.method(Enquiry, 'find', () => {
+    const query = {
+      clone: () => ({ countDocuments: async () => 3 }),
+      sort: (value) => { assert.deepEqual(value, { createdAt: -1, _id: -1 }); return query },
+      skip: (value) => { assert.equal(value, 2); return query },
+      limit: (value) => { assert.equal(value, 2); return Promise.resolve([row]) },
+    }
+    return query
+  })
+  const params = listEnquiriesSchema.query.parse({
+    reference, email: ' SENDER@example.test ', status: 'archived', page: '2', limit: '2',
+  })
+  assert.deepEqual(await listEnquiries({ query: params }), {
+    rows: [row], pagination: { page: 2, limit: 2, total: 3, totalPages: 2 },
+  })
+  assert.deepEqual(find.mock.calls[0].arguments, [row])
+  assert.deepEqual(listEnquiriesSchema.query.parse({}), { page: 1, limit: 25, status: 'all' })
+})
+
+test('Enquiry search rejects malformed, unsupported and oversized filters', () => {
+  for (const invalid of [{ reference: '.*' }, { reference: { $ne: null } }, { email: ['x@y.test'] },
+    { email: 'not-email' }, { email: 'a'.repeat(161) + '@example.test' }, { status: 'draft' },
+    { namePrefix: 'test' }, { page: 10001 }, { limit: 0 }, { limit: 101 }]) {
+    assert.equal(listEnquiriesSchema.query.safeParse(invalid).success, false)
+  }
+})
 
 const api = request(app)
 const prefix = '/admin/cms/'
@@ -35,6 +68,118 @@ const send = (method, path, token, body) => {
   if (token) req.auth(token, { type: 'bearer' })
   return body === undefined ? req : req.send(body)
 }
+
+function enquiryPlan(explain) {
+  const cursor = explain.stages?.find((stage) => stage.$cursor)?.$cursor ?? explain
+  const plan = cursor.queryPlanner.winningPlan.queryPlan ?? cursor.queryPlanner.winningPlan
+  const steps = []
+  function visit(node) {
+    if (!node || typeof node !== 'object') return
+    if (node.stage) steps.push(node.indexName ? node.stage + ':' + node.indexName : node.stage)
+    for (const value of Object.values(node)) visit(value)
+  }
+  visit(plan)
+  const { totalKeysExamined: keys, totalDocsExamined: docs, nReturned: returned } = cursor.executionStats
+  return { steps, keys, docs, returned, resultRows: explain.stages?.at(-1)?.nReturned ?? returned }
+}
+
+test('Enquiry discovery with an isolated replica', { timeout: 90000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
+  env.MONGODB_URI = uri
+  await connect()
+  assert.equal(Enquiry.db.name, 'schoolhub_test')
+  assert.equal(Enquiry.db.host, '127.0.0.1')
+
+  async function signIn(role) {
+    const credentials = { email: secret() + '@school.test', password: secret() }
+    await makeUser({ name: 'Enquiry test user', role, ...credentials })
+    return (await send('post', '/auth/login', null, credentials).expect(200)).body.data.accessToken
+  }
+  const admin = await signIn('admin')
+  const student = await signIn('student')
+  const route = '/admin/enquiries'
+  const search = (params = {}) => send('get', route, admin).query(params)
+  const email = 'visitor@example.test'
+  const subject = { name: 'Synthetic visitor', email: 'VISITOR@example.test', message: 'Test enquiry' }
+  const created = await send('post', '/public/enquiries', null, subject).expect(201)
+  const reference = created.body.data.ticketId
+  assert.match(reference, /^[a-f0-9]{24}$/)
+  const saved = await Enquiry.findById(reference)
+  assert.equal(saved.email, email)
+  assert.equal(saved.name, subject.name)
+  const createdAt = new Date('2026-01-01T00:00:00.000Z')
+  const fixtures = Array.from({ length: 3000 }, (_, i) => ({
+    name: 'Synthetic visitor ' + i, email: i < 12 ? email : 'other' + i + '@example.test',
+    archived: i % 3 === 0, createdAt, updatedAt: createdAt, message: 'Synthetic enquiry',
+  }))
+  await Enquiry.collection.insertMany(fixtures)
+  const legacy = await Enquiry.collection.insertOne({
+    name: 'Legacy import', email: 'VISITOR@EXAMPLE.TEST', archived: false,
+    createdAt, updatedAt: createdAt, message: 'Imported outside the public API',
+  })
+
+  await t.test('applies exact filters before pagination and preserves default visibility and order', async () => {
+    const baseline = (await search().expect(200)).body
+    assert.equal(baseline.pagination.total, 3002)
+    assert.equal(baseline.data.length, 25)
+    assert.equal(baseline.data[0]._id, reference)
+    assert.ok(baseline.data.some((row) => row.archived))
+    const exact = (await search({ reference: reference.toUpperCase() }).expect(200)).body
+    assert.deepEqual(exact.data.map(({ _id }) => _id), [reference])
+    const any = (await search({ email: '  VISITOR@EXAMPLE.TEST  ' }).expect(200)).body
+    assert.equal(any.pagination.total, 13)
+    assert.ok(any.data.every((row) => row.email === email))
+    const matches = fixtures.slice(0, 12).filter((row) => row.archived).map((row) => String(row._id)).sort().reverse()
+    const subset = (await search({ email, status: 'archived', page: 2, limit: 2 }).expect(200)).body
+    assert.deepEqual(subset.pagination, { page: 2, limit: 2, total: 4, totalPages: 2 })
+    assert.deepEqual(subset.data.map(({ _id }) => _id), matches.slice(2))
+    const active = (await search({ email, status: 'active' }).expect(200)).body
+    assert.equal(active.pagination.total, 9)
+    assert.ok(active.data.every((row) => !row.archived))
+    const empty = (await search({ reference, email: 'unmatched@example.test' }).expect(200)).body
+    assert.deepEqual(empty.data, [])
+    assert.equal(empty.pagination.totalPages, 0)
+    assert.equal((await search({ reference: String(legacy.insertedId) }).expect(200)).body.data[0].email, 'VISITOR@EXAMPLE.TEST')
+    assert.ok(!any.data.some((row) => row._id === String(legacy.insertedId)))
+  })
+
+  await t.test('denies unauthorized readers and rejects unsupported query input', async () => {
+    await send('get', route, null).expect(401)
+    await send('get', route, student).expect(403)
+    for (const invalid of [{ reference: '.*' }, { email: 'invalid' }, { 'email[$ne]': 'x' },
+      { status: 'draft' }, { namePrefix: 'Vis' }, { page: 10001 }, { limit: 101 }]) {
+      await search(invalid).expect(400)
+    }
+  })
+
+  await t.test('verifies the created indexes and captures execution plans without hints', async (testContext) => {
+    const indexes = await Enquiry.collection.indexes()
+    assert.deepEqual(indexes.map(({ key }) => key), [
+      { _id: 1 }, { email: 1, createdAt: -1, _id: -1 },
+      { archived: 1, createdAt: -1, _id: -1 }, { createdAt: -1, _id: -1 },
+    ])
+    const cases = [
+      ['default', {}, 'createdAt_-1__id_-1'],
+      ['reference', { _id: saved._id }, null],
+      ['email', { email }, 'email_1_createdAt_-1__id_-1'],
+      ['active', { archived: false }, 'archived_1_createdAt_-1__id_-1'],
+      ['archived', { archived: true }, 'archived_1_createdAt_-1__id_-1'],
+      ['combined-active', { email, archived: false }, 'email_1_createdAt_-1__id_-1'],
+      ['combined-archived', { email, archived: true }, 'email_1_createdAt_-1__id_-1'],
+    ]
+    for (const [name, filter, index] of cases) {
+      const list = enquiryPlan(await Enquiry.find(filter).sort({ createdAt: -1, _id: -1 }).limit(25).explain('executionStats'))
+      const count = enquiryPlan(await Enquiry.aggregate([{ $match: filter }, { $count: 'total' }]).explain('executionStats'))
+      testContext.diagnostic(JSON.stringify({ name, list, count }))
+      if (index) assert.ok(list.steps.some((step) => step === 'IXSCAN:' + index), JSON.stringify(list))
+      assert.ok(!list.steps.includes('COLLSCAN'), JSON.stringify(list))
+      if (name === 'reference') assert.deepEqual([list.docs, list.returned], [1, 1])
+      else assert.ok(!list.steps.includes('SORT'), JSON.stringify(list))
+    }
+  })
+})
 
 test('CMS retains its 35 administrator routes and adds six editorial restores', async () => {
   assert.ok(mongoose.models.Media)

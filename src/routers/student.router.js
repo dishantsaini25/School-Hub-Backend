@@ -3,6 +3,7 @@ import * as studentController from '../controllers/student.controller.js'
 import { authorize } from '../middleware/auth.middleware.js'
 import { validateRequest } from '../middleware/validate.middleware.js'
 import {
+  getStudentAcademicSessionsSchema,
   getStudentDashboardSchema,
   getStudentAttendanceSchema,
   getStudentTimetableSchema,
@@ -16,6 +17,13 @@ import {
 } from '../validators/student.validator.js'
 
 export const studentRouter = express.Router()
+
+studentRouter.get(
+  '/student/academic-sessions',
+  authorize('student'),
+  validateRequest(getStudentAcademicSessionsSchema),
+  studentController.getStudentAcademicSessions,
+)
 
 studentRouter.get(
   '/student/dashboard',

@@ -11,6 +11,10 @@ export function submitEnquiry(input) {
 }
 
 export function listEnquiries({ query }) {
-  // The approved reference listing includes all enquiry records.
-  return page(Enquiry.find(), query)
+  const filter = {
+    ...(query.reference && { _id: query.reference }),
+    ...(query.email && { email: query.email }),
+    ...(query.status && query.status !== 'all' && { archived: query.status === 'archived' }),
+  }
+  return page(Enquiry.find(filter), query)
 }

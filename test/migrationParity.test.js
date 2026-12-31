@@ -110,6 +110,11 @@ test('model fingerprints match V4 plus the approved D1, F1 and admissions additi
   assert.deepEqual(actual.models.find(({ name }) => name === 'Media').indexes.pop(), {
     keys: [['archived', 1], ['createdAt', -1], ['_id', -1]], options: {},
   })
+  assert.deepEqual(actual.models.find(({ name }) => name === 'Enquiry').indexes.splice(-3), [
+    { keys: [['email', 1], ['createdAt', -1], ['_id', -1]], options: {} },
+    { keys: [['archived', 1], ['createdAt', -1], ['_id', -1]], options: {} },
+    { keys: [['createdAt', -1], ['_id', -1]], options: {} },
+  ])
   // Project Zod metadata to its public JSON form before encoding model values.
   actual.sharedValidatorDependencies = JSON.parse(JSON.stringify({
     date: z.toJSONSchema(date, { io: 'input' }),

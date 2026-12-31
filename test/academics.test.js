@@ -590,7 +590,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     )
     assert.deepEqual(
       studentRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
-      reads.map((kind) => `GET /student/${kind}`).sort(),
+      [...reads.map((kind) => `GET /student/${kind}`), 'GET /student/academic-sessions'].sort(),
     )
     assert.ok(studentRoutes.every(({ access }) => access === 'student'))
   })
@@ -1267,6 +1267,79 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       },
       ['marksObtained'],
     )
+  })
+
+  await t.test('student session discovery applies enrollment and academic scope before pagination', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    const endpoint = '/api/v1/student/academic-sessions'
+    const studentRead = (path, account = f.student) => api.get(path)
+      .auth(account.token, { type: 'bearer' })
+    const discover = (query = '', account = f.student) => studentRead(endpoint + query, account)
+    const place = async (name, startDate, { owner = f.student, invalid, archived } = {}) => {
+      const session = await AcademicSession.create({ name, startDate, endDate: '2032-03-31', isCurrent: false,
+        archived: invalid === 'session' })
+      const section = await Section.create({
+        name: 'Discovery section', capacity: 10, classTeacherId: f.classTeacher.user.id,
+        sessionId: invalid === 'mismatch' ? f.session.id : session.id,
+        classId: invalid === 'class' ? new mongoose.Types.ObjectId() : f.classA.id,
+        archived: invalid === 'section',
+      })
+      await Enrollment.create({ studentId: owner.user.id, sessionId: session.id, sectionId: section.id,
+        rollNo: 'A-99', archived: archived ?? false })
+      return { session, section }
+    }
+    for (const role of [f.admin, f.classTeacher, f.parent]) await discover('', role).expect(403)
+    await api.get(endpoint).expect(401)
+    for (const query of ['?page=0', '?limit=51', '?page=1.5', '?page=10001',
+      `?studentId=${f.sibling.user.id}`, `?sessionId=${f.session.id}`]) {
+      await discover(query).expect(400)
+    }
+    const empty = (await discover().expect(200)).body.data
+    assert.deepEqual(empty, { currentSessionId: null, sessions: [],
+      pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } })
+    await enroll(f, f.student, 'A-01').expect(201)
+    const past = await place('History', '2025-04-01')
+    const tied = await place('Parallel historical dates', '2025-04-01')
+    const other = await place('Another student only', '2030-04-01', { owner: f.sibling })
+    for (const invalid of ['session', 'section', 'class', 'mismatch']) {
+      await place('Invalid ' + invalid, '2031-04-01', { invalid })
+    }
+    await place('Archived placement', '2030-04-01', { archived: true })
+    const first = (await discover('?page=1&limit=1').expect(200)).body.data
+    assert.deepEqual(first, {
+      currentSessionId: f.session.id,
+      sessions: [{ _id: f.session.id, name: f.session.name, startDate: f.session.startDate,
+        endDate: f.session.endDate, isCurrent: true }],
+      pagination: { page: 1, limit: 1, total: 3, totalPages: 3 },
+    })
+    for (const [index, id] of [past.session.id, tied.session.id].sort().entries()) {
+      const page = (await discover(`?page=${index + 2}&limit=1`).expect(200)).body.data
+      assert.equal(page.currentSessionId, f.session.id)
+      assert.deepEqual(page.sessions.map(({ _id }) => _id), [id])
+    }
+    const sibling = (await discover('', f.sibling).expect(200)).body.data
+    assert.equal(sibling.currentSessionId, null)
+    assert.deepEqual(sibling.sessions.map(({ _id }) => _id), [other.session.id])
+    await studentRead(`/api/v1/student/attendance?sessionId=${other.session.id}`).expect(404)
+    await studentRead(`/api/v1/student/results?sessionId=${new mongoose.Types.ObjectId()}`).expect(404)
+
+    const pastAssignment = await Assignment.create({
+      sectionId: past.section.id, subjectId: f.math.id, teacherId: f.mathTeacher.user.id,
+      title: 'Historical assignment', description: 'Read only', dueDate: '2025-06-01', maxMarks: 10,
+      status: 'published',
+    })
+    const assignments = await studentRead(`/api/v1/student/assignments?sessionId=${past.session.id}`).expect(200)
+    assert.deepEqual(assignments.body.data.map(({ _id }) => _id), [pastAssignment.id])
+    await api.post(`/api/v1/student/assignments/${pastAssignment.id}/submissions`)
+      .auth(f.student.token, { type: 'bearer' }).send({ text: 'Too late to submit' }).expect(404)
+    assert.equal(await Submission.countDocuments({ assignmentId: pastAssignment.id }), 0)
+    const draft = await Exam.create({ sectionId: past.section.id, subjectId: f.math.id,
+      name: 'Historical draft', date: '2025-07-01', maxMarks: 10, published: false })
+    await Mark.create({ examId: draft.id, studentId: f.student.user.id, marksObtained: 10,
+      isAbsent: false, enteredBy: f.mathTeacher.user.id })
+    const results = await studentRead(`/api/v1/student/results?sessionId=${past.session.id}`).expect(200)
+    assert.deepEqual(results.body.data, [])
   })
 
   await t.test('student reads are scoped and hide unpublished exams and results', async () => {

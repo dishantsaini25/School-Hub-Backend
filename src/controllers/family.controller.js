@@ -7,10 +7,12 @@ import {
   verifyPayment as verifyPaymentService,
   handlePaymentWebhook as handlePaymentWebhookService,
   readPaymentReceipt as readPaymentReceiptService,
+  readPaymentStatus as readPaymentStatusService,
 } from '../services/payment.service.js'
 import { requestContext } from '../utils/context.util.js'
+import { check } from '../utils/error.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
-import { applicationSubmissionHeaders } from '../validators/family.validator.js'
+import { applicationSubmissionHeaders, readPaymentStatusSchema } from '../validators/family.validator.js'
 
 export async function listChildren(req, res) {
   const input = requestContext(req, res)
@@ -199,4 +201,11 @@ export async function handlePaymentWebhook(req, res) {
 export async function readPaymentReceipt(req, res) {
   const input = requestContext(req, res, { applicant: true })
   return sendSuccess(res, 200, await readPaymentReceiptService(input))
+}
+
+export async function readPaymentStatus(req, res) {
+  const { invoiceId } = readPaymentStatusSchema.params.parse(req.params)
+  check(!req.get('Transfer-Encoding') && Number(req.get('Content-Length') ?? 0) === 0)
+  const input = requestContext(req, res, { applicant: true })
+  return sendSuccess(res, 200, await readPaymentStatusService({ ...input, key: invoiceId }))
 }

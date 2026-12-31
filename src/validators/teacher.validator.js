@@ -19,7 +19,10 @@ export const assignmentCreateFields = {
 export const resourcePatchFields = {
   title: text,
   description: long,
-  url: z.url({ protocol: /^https$/ }).optional(),
+  url: z.url({ protocol: /^https$/ }).refine((value) => {
+    const url = URL.parse(value)
+    return url?.protocol !== 'https:' || (!url.username && !url.password)
+  }, 'HTTPS URL must not contain credentials').optional(),
 }
 
 export const resourceCreateFields = {

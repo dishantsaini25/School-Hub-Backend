@@ -161,3 +161,15 @@ export async function archiveParentLink(req, res) {
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
 }
+
+export async function updateParentLink(req, res) {
+  const outcome = await parentLinkService.updateParentLink(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function restoreParentLink(req, res) {
+  const outcome = await parentLinkService.restoreParentLink(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
