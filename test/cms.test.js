@@ -23,7 +23,40 @@ const { env } = await import('../src/config/env.js')
 const { contract } = await import('../src/contracts/index.js')
 const { Media } = await import('../src/models/media.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
+const { Enquiry } = await import('../src/models/enquiry.model.js')
+const { listEnquiries } = await import('../src/services/enquiry.service.js')
+const { listEnquiriesSchema } = await import('../src/validators/cms.validator.js')
 const { makeUser } = await import('../src/services/identity.service.js')
+
+test('Enquiry search normalizes exact inputs and filters before bounded pagination', async (t) => {
+  const reference = 'ABCDEF'.repeat(4)
+  const row = { _id: reference.toLowerCase(), email: 'sender@example.test', archived: true }
+  const find = t.mock.method(Enquiry, 'find', () => {
+    const query = {
+      clone: () => ({ countDocuments: async () => 3 }),
+      sort: (value) => { assert.deepEqual(value, { createdAt: -1, _id: -1 }); return query },
+      skip: (value) => { assert.equal(value, 2); return query },
+      limit: (value) => { assert.equal(value, 2); return Promise.resolve([row]) },
+    }
+    return query
+  })
+  const params = listEnquiriesSchema.query.parse({
+    reference, email: ' SENDER@example.test ', status: 'archived', page: '2', limit: '2',
+  })
+  assert.deepEqual(await listEnquiries({ query: params }), {
+    rows: [row], pagination: { page: 2, limit: 2, total: 3, totalPages: 2 },
+  })
+  assert.deepEqual(find.mock.calls[0].arguments, [row])
+  assert.deepEqual(listEnquiriesSchema.query.parse({}), { page: 1, limit: 25, status: 'all' })
+})
+
+test('Enquiry search rejects malformed, unsupported and oversized filters', () => {
+  for (const invalid of [{ reference: '.*' }, { reference: { $ne: null } }, { email: ['x@y.test'] },
+    { email: 'not-email' }, { email: 'a'.repeat(161) + '@example.test' }, { status: 'draft' },
+    { namePrefix: 'test' }, { page: 10001 }, { limit: 0 }, { limit: 101 }]) {
+    assert.equal(listEnquiriesSchema.query.safeParse(invalid).success, false)
+  }
+})
 
 const api = request(app)
 const prefix = '/admin/cms/'

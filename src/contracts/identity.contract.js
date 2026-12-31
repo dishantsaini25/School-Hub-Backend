@@ -25,6 +25,7 @@ import {
   listParentLinksSchema,
   browseParentLinksSchema,
   archiveParentLinkSchema,
+  updateParentLinkSchema,
 } from '../validators/identity.validator.js'
 import { entry } from './entry.js'
 
@@ -237,6 +238,22 @@ export const identityContract = [
   entry({
     method: 'DELETE',
     path: '/admin/parent-links/:id',
+    access: 'admin',
+    status: 200,
+    output: 'ParentLink',
+    schema: archiveParentLinkSchema,
+  }),
+  entry({
+    method: 'PATCH',
+    path: '/admin/parent-links/:id',
+    access: 'admin',
+    status: 200,
+    output: 'ParentLink',
+    schema: updateParentLinkSchema,
+  }),
+  entry({
+    method: 'POST',
+    path: '/admin/parent-links/:id/restore',
     access: 'admin',
     status: 200,
     output: 'ParentLink',

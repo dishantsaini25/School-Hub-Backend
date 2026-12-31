@@ -21,6 +21,7 @@ const { app } = await import('../src/app.js')
 const { connect } = await import('../src/config/database.js')
 const { env } = await import('../src/config/env.js')
 const { contract } = await import('../src/contracts/index.js')
+const { updateParentLinkSchema, archiveParentLinkSchema } = await import('../src/validators/identity.validator.js')
 const { authRouter } = await import('../src/routers/auth.router.js')
 const { linked } = await import('../src/services/parentLink.service.js')
 const { makeUser } = await import('../src/services/identity.service.js')
@@ -104,14 +105,16 @@ test('all 20 account operations are registered once and require authentication',
   }
 })
 
-test('all four ParentLink operations require admin authentication', async () => {
+test('all six ParentLink operations require admin authentication', async () => {
   const path = '/admin/parent-links'
   const routes = contract.filter((r) => r.path === path || r.path.startsWith(path + '/'))
   assert.deepEqual(routes.map((r) => r.method + ' ' + r.path).sort(), [
     'DELETE ' + path + '/:id',
     'GET ' + path,
     'GET ' + path + '/browse',
+    'PATCH ' + path + '/:id',
     'POST ' + path,
+    'POST ' + path + '/:id/restore',
   ])
   for (const route of routes) {
     assert.equal(route.access, 'admin')
@@ -119,6 +122,20 @@ test('all four ParentLink operations require admin authentication', async () => 
       '/api/v1' + route.path.replace(':id', absentId),
     ).expect(401)
   }
+})
+
+test('ParentLink lifecycle contracts accept bounded relations and reasons without identity fields', () => {
+  const edit = updateParentLinkSchema.body
+  const restore = archiveParentLinkSchema.body
+  const body = { relation: ' Family contact ', expectedRelation: 'guardian', reason: ' Review ' }
+  assert.deepEqual(edit.parse(body), { ...body, relation: 'Family contact', reason: 'Review' })
+  for (const extra of [{ parentId: absentId }, { studentId: absentId }, { relation: '' },
+    { expectedRelation: undefined }, { relation: 'x'.repeat(181) }, { reason: undefined }, { reason: ' ' }]) {
+    assert.equal(edit.safeParse({ ...body, ...extra }).success, false)
+  }
+  assert.deepEqual(restore.parse({ reason: ' verified ' }), { reason: 'verified' })
+  assert.equal(restore.safeParse({}).success, false)
+  assert.equal(restore.safeParse({ reason: 'verified', studentId: absentId }).success, false)
 })
 
 test('account management with isolated transactions', { timeout: 90000 }, async (t) => {
@@ -640,7 +657,7 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
     const archive = (id, reason) =>
       send('delete', parentLinksPath + '/' + id, token, { reason })
 
-    await t.test('denies non-admin access to all four operations', async () => {
+    await t.test('denies non-admin access to all six operations', async () => {
       const nonAdmin = (await login(parentInput).expect(200)).body.data.accessToken
       await send('get', parentLinksPath, nonAdmin).expect(403)
       await send('get', parentLinksPath + '/browse', nonAdmin).expect(403)
@@ -648,7 +665,71 @@ test('account management with isolated transactions', { timeout: 90000 }, async 
       await send('delete', parentLinksPath + '/' + absentId, nonAdmin, {
         reason: 'Not allowed',
       }).expect(403)
+      await send('patch', parentLinksPath + '/' + absentId, nonAdmin, {
+        relation: 'guardian', expectedRelation: 'parent', reason: 'Not allowed',
+      }).expect(403)
+      await send('post', parentLinksPath + '/' + absentId + '/restore', nonAdmin, {
+        reason: 'Not allowed',
+      }).expect(403)
       assert.equal(await ParentLink.countDocuments(pair), 0)
+    })
+
+    await t.test('edits and restores a link with reasoned audit and active-pair enforcement', async () => {
+      const target = { parentId: (await makeUser({ ...profile(), role: 'parent' })).id, studentId: student.id }
+      const original = (await create({ ...target, relation: 'guardian' }).expect(201)).body.data
+      const url = parentLinksPath + '/' + original._id
+      const edit = { relation: 'Family contact', expectedRelation: 'guardian', reason: 'Verified relationship' }
+      await send('patch', url, token, { ...edit, parentId: parent.id }).expect(400)
+      const updated = (await send('patch', url, token, edit).expect(200)).body.data
+      assert.equal(updated.parentId, target.parentId)
+      assert.equal(updated.studentId, target.studentId)
+      assert.equal(updated.relation, edit.relation)
+      await send('patch', url, token, edit).expect(409)
+      assert.equal(await Audit.countDocuments({ target: original._id, action: 'PATCH /admin/parent-links/:id', reason: edit.reason }), 1)
+      await archive(original._id, 'Archived for review').expect(200)
+      await send('patch', url, token, { ...edit, expectedRelation: edit.relation }).expect(409)
+      const duplicate = (await create({ ...target, relation: 'guardian' }).expect(201)).body.data
+      await send('post', url + '/restore', token, { reason: 'Reviewed' }).expect(409)
+      await archive(duplicate._id, 'Duplicate archived').expect(200)
+      const restored = (await send('post', url + '/restore', token, { reason: 'Reviewed' }).expect(200)).body.data
+      assert.equal(restored.archived, false)
+      assert.equal(restored.archiveReason, undefined)
+      assert.equal(restored.relation, edit.relation)
+      await send('post', url + '/restore', token, { reason: 'Reviewed' }).expect(409)
+      assert.equal(await Audit.countDocuments({ target: original._id, action: 'POST /admin/parent-links/:id/restore', reason: 'Reviewed' }), 1)
+      await archive(original._id, 'Fixture cleanup').expect(200)
+    })
+
+    await t.test('rolls back edit and restore when auditing fails', async (testContext) => {
+      const target = { parentId: (await makeUser({ ...profile(), role: 'parent' })).id, studentId: student.id }
+      const { _id: id } = (await create({ ...target, relation: 'guardian' }).expect(201)).body.data
+      const url = parentLinksPath + '/' + id
+      const writeAudit = Audit.create
+      testContext.mock.method(Audit, 'create', function (event) {
+        if (event.target === id && event.reason === 'Simulate audit failure') throw new Error('Synthetic audit failure')
+        return writeAudit.call(this, event)
+      })
+      const reason = 'Simulate audit failure'
+      await send('patch', url, token, { relation: 'Parent', expectedRelation: 'guardian', reason }).expect(500)
+      assert.equal((await ParentLink.findById(id)).relation, 'guardian')
+      await archive(id, 'Archiving fixture').expect(200)
+      await send('post', url + '/restore', token, { reason }).expect(500)
+      assert.equal((await ParentLink.findById(id)).archived, true)
+    })
+
+    await t.test('concurrent restore and create preserve a single active pair', async () => {
+      const target = { parentId: (await makeUser({ ...profile(), role: 'parent' })).id, studentId: student.id }
+      const { _id: id } = (await create({ ...target, relation: 'guardian' }).expect(201)).body.data
+      await archive(id, 'Archiving fixture').expect(200)
+      const responses = await Promise.all([
+        send('post', parentLinksPath + '/' + id + '/restore', token, { reason: 'Reviewed' }),
+        create({ ...target, relation: 'guardian' }),
+      ])
+      assert.equal(responses.filter((response) => [200, 201].includes(response.status)).length, 1)
+      assert.equal(responses.filter((response) => response.status === 409).length, 1)
+      const active = await ParentLink.find({ ...target, archived: false })
+      assert.equal(active.length, 1)
+      await archive(active[0].id, 'Fixture cleanup').expect(200)
     })
 
     await t.test('rejects invalid IDs, roles, unavailable accounts and relation input', async () => {

@@ -194,7 +194,12 @@ export const submitEnquirySchema = {
 
 export const listEnquiriesSchema = {
   body: z.strictObject({}),
-  query: z.strictObject(pages),
+  query: z.strictObject({
+    ...pages,
+    reference: z.string().regex(/^[a-f0-9]{24}$/i).toLowerCase().optional(),
+    email: z.string().trim().pipe(email).optional(),
+    status: z.enum(['active', 'archived', 'all']).default('all'),
+  }),
 }
 
 export const listAuditLogsSchema = dateRange(discoverySchema({
