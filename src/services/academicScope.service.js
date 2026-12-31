@@ -1,3 +1,4 @@
+import { Types } from 'mongoose'
 import { AcademicSession } from '../models/academicSession.model.js'
 import { Allocation } from '../models/allocation.model.js'
 import { Class } from '../models/class.model.js'
@@ -49,6 +50,51 @@ export async function enrolled(studentId, sessionId) {
     404,
     'Student is not enrolled in this academic session',
   )
+}
+
+export async function discoverStudentSessions(studentId, { page, limit }) {
+  // Start with the student's active placements so every facet sees only eligible sessions.
+  const [result] = await Enrollment.aggregate([
+    { $match: { studentId: new Types.ObjectId(studentId), ...active } },
+    { $lookup: {
+      from: Section.collection.name,
+      localField: 'sectionId',
+      foreignField: '_id',
+      let: { sessionId: '$sessionId' },
+      pipeline: [{ $match: { ...active, $expr: { $eq: ['$sessionId', '$$sessionId'] } } }],
+      as: 'section',
+    } },
+    { $unwind: '$section' },
+    { $lookup: {
+      from: Class.collection.name,
+      localField: 'section.classId',
+      foreignField: '_id',
+      pipeline: [{ $match: active }],
+      as: 'class',
+    } },
+    { $match: { 'class.0': { $exists: true } } },
+    { $lookup: {
+      from: AcademicSession.collection.name,
+      localField: 'sessionId',
+      foreignField: '_id',
+      pipeline: [{ $match: active }],
+      as: 'session',
+    } },
+    { $unwind: '$session' },
+    { $replaceWith: '$session' },
+    { $project: { _id: 1, name: 1, startDate: 1, endDate: 1, isCurrent: { $eq: ['$isCurrent', true] } } },
+    { $facet: {
+      sessions: [{ $sort: { startDate: -1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit }],
+      current: [{ $match: { isCurrent: true } }, { $limit: 1 }, { $project: { _id: 1 } }],
+      count: [{ $count: 'total' }],
+    } },
+  ])
+  const total = result.count[0]?.total ?? 0
+  return {
+    currentSessionId: result.current[0]?._id ?? null,
+    sessions: result.sessions,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  }
 }
 
 export async function guardSection(sectionId) {
