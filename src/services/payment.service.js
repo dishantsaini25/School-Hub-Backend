@@ -1,6 +1,7 @@
 import Razorpay from 'razorpay'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
+import { applicationConnection } from '../config/database.js'
 import { env } from '../config/env.js'
 import { Invoice } from '../models/invoice.model.js'
 import { Login } from '../models/login.model.js'
@@ -371,4 +372,47 @@ export async function readPaymentReceipt(input) {
     paidAt: payment.paidAt,
     currency,
   }
+}
+
+function recoveryState(invoice, payment) {
+  check(typeof invoice.paid === 'boolean' && Number.isSafeInteger(invoice.amountPaise) &&
+    invoice.amountPaise > 0, 409, conflictingPayment)
+  if (!payment) {
+    check(!invoice.paid, 409, conflictingPayment)
+    return 'none'
+  }
+
+  check(payment.archived === false, 409, conflictingPayment)
+  const noCapture = payment.providerId == null && payment.paidAt == null
+  if (payment.status === 'creating') {
+    check(!invoice.paid && payment.orderId == null && noCapture, 409, conflictingPayment)
+  } else {
+    check(typeof payment.orderId === 'string' &&
+      (payment.status === 'created' ? noCapture : typeof payment.providerId === 'string'), 409, conflictingPayment)
+    checkStoredPayment(payment, invoice)
+  }
+  return payment.status
+}
+
+export function readPaymentStatus(input) {
+  // Keep the invoice, its unique payment, and record authorization on one
+  // snapshot so a concurrent capture cannot mix pre- and post-commit values.
+  return applicationConnection.transaction(async () => {
+    const unavailable = 'Payment unavailable'
+    const invoice = check(await Invoice.findOne({ _id: input.key, ...active }).lean(), 404, unavailable)
+    const payment = await Payment.findOne({ invoiceId: invoice._id }).lean()
+    try {
+      await authorizeInvoice(input, invoice, payment)
+    } catch (error) {
+      if (error.http === 403) check(false, 404, unavailable)
+      throw error
+    }
+    return {
+      invoiceId: String(invoice._id),
+      amountPaise: invoice.amountPaise,
+      currency,
+      state: recoveryState(invoice, payment),
+      paymentId: payment ? String(payment._id) : null,
+    }
+  }, { readPreference: 'primary', readConcern: { level: 'snapshot' } })
 }

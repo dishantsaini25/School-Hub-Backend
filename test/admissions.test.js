@@ -377,4 +377,45 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     resetRate('get', '/public/applications/recovery')
     await recover({ ...credentials(), 'X-Status-Token': token }).expect(403, invalidTracking)
   })
+
+  await t.test('invoice payment status binds tracking credentials to the invoice application', async () => {
+    const token = randomHex()
+    const otherToken = randomHex()
+    const [application, otherApplication] = await Application.create([
+      { ...applicationBody, sessionId: session.id, tokenHash: digest(token), status: 'approved', note: 'Synthetic private note' },
+      { ...applicationBody, sessionId: session.id, tokenHash: digest(otherToken), status: 'approved' },
+    ])
+    const invoice = await Invoice.create({
+      applicationId: application.id, head: 'Admission', amountPaise: 225000, dueDate: '2026-12-02', paid: false,
+    })
+    const payment = await Payment.create({ invoiceId: invoice.id, status: 'created', orderId: 'order_trackingfixture' })
+    const unavailable = { success: false, code: 'NOT_FOUND', message: 'Payment unavailable', fieldErrors: {} }
+    const read = (id, credential) => {
+      const req = api.get('/api/v1/payments/invoices/' + id + '/status').expect('Cache-Control', 'no-store')
+      if (credential !== undefined) req.set('X-Status-Token', credential)
+      return req
+    }
+    async function financialSnapshot() {
+      return {
+        admission: await snapshot(),
+        invoices: await Invoice.find().sort('_id').lean(),
+        payments: await Payment.find().sort('_id').lean(),
+      }
+    }
+    const before = await financialSnapshot()
+    await read(invoice.id, token).set('Origin', site).expect(200, envelope({
+      invoiceId: invoice.id, amountPaise: 225000, currency: 'INR', state: 'created', paymentId: payment.id,
+    }))
+    for (const credential of [randomHex(), otherToken, 'malformed']) {
+      await read(invoice.id, credential).expect(404, unavailable)
+    }
+    await read(otherApplication.id, token).expect(404, unavailable)
+    await read(invoice.id).expect(401)
+    assert.deepEqual(await financialSnapshot(), before)
+
+    await Application.updateOne({ _id: application.id }, { archived: true })
+    const archived = await financialSnapshot()
+    await read(invoice.id, token).expect(404, unavailable)
+    assert.deepEqual(await financialSnapshot(), archived)
+  })
 })

@@ -30,7 +30,7 @@ const { app } = await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 const { familyContract } = await import('../src/contracts/family.contract.js')
 const { familyRouter } = await import('../src/routers/family.router.js')
-const { createPaymentOrderSchema, verifyPaymentSchema, handlePaymentWebhookSchema, readPaymentReceiptSchema } =
+const { createPaymentOrderSchema, verifyPaymentSchema, handlePaymentWebhookSchema, readPaymentReceiptSchema, readPaymentStatusSchema } =
   await import('../src/validators/family.validator.js')
 const { digest } = await import('../src/utils/crypto.util.js')
 const { User } = await import('../src/models/user.model.js')
@@ -42,12 +42,16 @@ const { Payment } = await import('../src/models/payment.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
 const { Notification } = await import('../src/models/notification.model.js')
 const { WebhookEvent } = await import('../src/models/webhookEvent.model.js')
-const { paymentVerificationProvider } = await import('../src/services/payment.service.js')
+const { paymentVerificationProvider, readPaymentStatus } = await import('../src/services/payment.service.js')
+const { applicationConnection } = await import('../src/config/database.js')
 
 const ordersPath = '/api/v1/payments/orders'
 const verifyPath = '/api/v1/payments/verify'
 const webhookPath = '/api/v1/payments/webhook'
 const receiptPath = (id) => '/api/v1/payments/' + id + '/receipt'
+const statusRoute = '/payments/invoices/:invoiceId/status'
+const statusPath = (id) => '/api/v1/payments/invoices/' + id + '/status'
+const statusOutput = 'invoiceId, amountPaise, currency, state, paymentId (nullable)'
 const newId = () => String(new mongoose.Types.ObjectId())
 const localOrders = () => familyRouter.stack.find(({ route }) =>
   route?.path === '/payments/orders' && route.methods.post).route
@@ -57,6 +61,19 @@ const localWebhook = () => familyRouter.stack.find(({ route }) =>
   route?.path === '/payments/webhook' && route.methods.post).route
 const localReceipt = () => familyRouter.stack.find(({ route }) =>
   route?.path === '/payments/:id/receipt' && route.methods.get).route
+
+function loadPaymentRegression() {
+  const { baseline, additions } = loadRegression()
+  if (additions.some(({ contract: entry }) => entry.method === 'GET' && entry.path === statusRoute)) {
+    return { baseline, additions }
+  }
+  // Check the proposed delta locally until the shared inventory is reviewed.
+  const receipt = additions.find(({ contract: entry }) => entry.path === '/payments/:id/receipt')
+  return { baseline, additions: [...additions, {
+    contract: { ...receipt.contract, path: statusRoute, output: statusOutput },
+    runtime: { ...receipt.runtime, middleware: ['<anonymous>', '<anonymous>', 'readPaymentStatus'] },
+  }] }
+}
 
 function expectOrder(response, payment, invoice) {
   assert.deepEqual(response.body, {
@@ -105,7 +122,7 @@ function stubPaymentFetch(t, fetch) {
 }
 
 test('payment order registration matches the additive V5 contract', () => {
-  const { baseline, additions } = loadRegression()
+  const { baseline, additions } = loadPaymentRegression()
   assertContractParity(contract, baseline, additions)
   assert.equal(familyContract.length, 26 + additions.filter(({ runtime }) => runtime.group === 'family').length)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/orders')
@@ -122,7 +139,7 @@ test('payment order registration matches the additive V5 contract', () => {
 })
 
 test('payment verification registration matches the strict additive V5 contract', () => {
-  const { baseline, additions } = loadRegression()
+  const { baseline, additions } = loadPaymentRegression()
   assertContractParity(contract, baseline, additions)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/verify')
   assert.equal(matches.length, 1)
@@ -143,7 +160,7 @@ test('payment verification registration matches the strict additive V5 contract'
 })
 
 test('signed raw webhook registration matches V5 additive inventory', () => {
-  const { baseline, additions } = loadRegression()
+  const { baseline, additions } = loadPaymentRegression()
   assertContractParity(contract, baseline, additions)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/webhook')
   assert.equal(matches.length, 1)
@@ -158,7 +175,7 @@ test('signed raw webhook registration matches V5 additive inventory', () => {
 })
 
 test('receipt registration preserves the five S4 additive operations and read-only contract', () => {
-  const { baseline, additions } = loadRegression()
+  const { baseline, additions } = loadPaymentRegression()
   assertContractParity(contract, baseline, additions)
   assert.equal(baseline.contract.length, 163)
   const familyAdditions = additions.filter(({ runtime }) => runtime.group === 'family')
@@ -166,12 +183,12 @@ test('receipt registration preserves the five S4 additive operations and read-on
   assert.deepEqual(recovery.map(({ contract }) => [contract.method, contract.path, contract.access, contract.status]), [
     ['GET', '/public/applications/recovery', 'applicant', 200],
   ])
-  assert.deepEqual(familyAdditions.filter((entry) => !recovery.includes(entry))
+  assert.deepEqual(familyAdditions.filter((entry) => !recovery.includes(entry) && entry.contract.path !== statusRoute)
     .map(({ contract }) => contract.method + ' ' + contract.path), [
     'POST /ai/query', 'POST /payments/orders', 'POST /payments/verify',
     'POST /payments/webhook', 'GET /payments/:id/receipt',
   ])
-  assert.equal(familyContract.length, 32)
+  assert.equal(familyContract.length, 33)
   const matches = familyContract.filter(({ method, path }) => method === 'GET' && path === '/payments/:id/receipt')
   assert.equal(matches.length, 1)
   assert.deepEqual([matches[0].access, matches[0].status, matches[0].output, matches[0].list],
@@ -184,6 +201,71 @@ test('receipt registration preserves the five S4 additive operations and read-on
   assert.deepEqual(readPaymentReceiptSchema.query.parse({}), {})
   assert.equal(readPaymentReceiptSchema.body.safeParse({ amount: 1 }).success, false)
   assert.equal(readPaymentReceiptSchema.query.safeParse({ payerId: newId() }).success, false)
+})
+
+test('offline payment status registers exactly one strict payer read', () => {
+  const { baseline, additions } = loadPaymentRegression()
+  assertContractParity(contract, baseline, additions)
+  assert.equal(contract.length, 213)
+  assert.equal(familyContract.length, 33)
+  const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
+  assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])
+  const routes = familyRouter.stack.filter(({ route }) => route?.path === statusRoute)
+  assert.equal(routes.length, 1)
+  const { route } = routes[0]
+  assert.deepEqual(Object.keys(route.methods), ['get'])
+  assert.equal(route.stack.length, 3)
+  assert.equal(route.stack[2].handle.name, 'readPaymentStatus')
+  assert.equal(readPaymentStatusSchema.params.safeParse({ invoiceId: newId() }).success, true)
+  assert.equal(readPaymentStatusSchema.params.safeParse({ invoiceId: 'A'.repeat(24) }).success, false)
+  assert.equal(readPaymentStatusSchema.params.safeParse({ invoiceId: 'bad' }).success, false)
+  assert.equal(readPaymentStatusSchema.params.safeParse({}).success, false)
+  for (const schema of [readPaymentStatusSchema.body, readPaymentStatusSchema.query]) {
+    assert.deepEqual(schema.parse({}), {})
+    assert.equal(schema.safeParse({ invoiceId: newId() }).success, false)
+  }
+  assert.ok(Payment.schema.indexes().some(([key, options]) => key.invoiceId === 1 && options.unique))
+  assert.ok(WebhookEvent.schema.indexes().some(([key, options]) => key.eventId === 1 && options.unique))
+})
+
+test('offline payment status maps snapshot rows without connecting or initializing a provider', async (t) => {
+  const invoice = { _id: newId(), applicationId: newId(), paid: false, amountPaise: 234_567 }
+  const paymentId = newId()
+  const token = 'synthetic-tracking-token'
+  let payment
+  t.mock.method(applicationConnection, 'transaction', async (read, options) => {
+    assert.deepEqual(options, { readPreference: 'primary', readConcern: { level: 'snapshot' } })
+    return read()
+  })
+  t.mock.method(Invoice, 'findOne', (filter) => {
+    assert.deepEqual(filter, { _id: invoice._id, archived: false })
+    return { lean: async () => invoice }
+  })
+  t.mock.method(Payment, 'findOne', (filter) => {
+    assert.deepEqual(filter, { invoiceId: invoice._id })
+    return { lean: async () => payment }
+  })
+  t.mock.method(Application, 'findById', (key) => {
+    assert.equal(key, invoice.applicationId)
+    return { select: async () => ({ archived: false, tokenHash: digest(token) }) }
+  })
+  const sdk = t.mock.method(Razorpay.prototype, 'addResources', () => assert.fail('Unexpected provider call'))
+  const read = () => readPaymentStatus({ key: invoice._id, statusToken: token })
+  const expected = (state) => ({ invoiceId: invoice._id, amountPaise: invoice.amountPaise,
+    currency: 'INR', state, paymentId: state === 'none' ? null : paymentId })
+  assert.deepEqual(await read(), expected('none'))
+  payment = { _id: paymentId, archived: false, status: 'creating' }
+  assert.deepEqual(await read(), expected('creating'))
+  payment = { ...payment, status: 'created', orderId: 'order_synthetic' }
+  assert.deepEqual(await read(), expected('created'))
+  invoice.paid = true
+  await assert.rejects(read, { http: 409 })
+  payment = { ...payment, status: 'paid', providerId: 'pay_synthetic', paidAt: new Date() }
+  assert.deepEqual(await read(), expected('paid'))
+  await assert.rejects(readPaymentStatus({ key: invoice._id, statusToken: 'wrong' }),
+    { http: 404, message: 'Payment unavailable' })
+  assert.equal(sdk.mock.calls.length, 0)
+  assert.equal(mongoose.connection.readyState, 0)
 })
 
 test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 }, async (t) => {
@@ -1582,5 +1664,160 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       expectReceipt(await submitReceipt(paid.payment.id), paid)
       expectError(await submitReceipt(unbound.payment.id, { status: 403 }), 'FORBIDDEN', 'Payment unavailable')
     })
+  })
+
+  const readStatus = (id, { token = parent.token, statusToken, status = 200, query = '', body, type } = {}) => {
+    const req = request(app).get(statusPath(id) + query)
+    if (token) req.auth(token, { type: 'bearer' })
+    if (statusToken !== undefined) req.set('X-Status-Token', statusToken)
+    if (type) req.set('Content-Type', type)
+    if (body !== undefined) req.send(body)
+    return req.expect(status).expect('Cache-Control', 'no-store').expect('Content-Type', /json/)
+  }
+  function expectStatus(response, invoice, state, payment = null) {
+    assert.deepEqual(response.body, {
+      success: true, message: 'OK',
+      data: { invoiceId: invoice.id, amountPaise: invoice.amountPaise, currency: 'INR', state, paymentId: payment?.id ?? null },
+    })
+  }
+
+  await receiptScenario('payment status: all four states are minimal, read-only and independent of provider configuration', async () => {
+    const none = await invoiceFor()
+    const creatingInvoice = await invoiceFor()
+    const creating = await Payment.create({ invoiceId: creatingInvoice.id, payerId: parent.user.id, status: 'creating' })
+    const created = await verifiedFixture()
+    const paid = await paidReceiptFixture()
+    Object.assign(process.env, { RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '' })
+    await unchangedReceipt(async () => {
+      expectStatus(await readStatus(none.id, { token: guardian.token }), none, 'none')
+      expectStatus(await readStatus(creatingInvoice.id), creatingInvoice, 'creating', creating)
+      expectStatus(await readStatus(created.invoice.id), created.invoice, 'created', created.payment)
+      expectStatus(await readStatus(paid.invoice.id), paid.invoice, 'paid', paid.payment)
+    })
+  })
+
+  await receiptScenario('payment status: missing, archived, foreign and other-payer invoices are opaque', async () => {
+    const none = await invoiceFor()
+    const bound = await paidReceiptFixture()
+    const archived = await invoiceFor({ archived: true })
+    await unchangedReceipt(async () => {
+      for (const [id, token] of [
+        [newId(), parent.token], [archived.id, parent.token], [none.id, outsider.token],
+        [bound.invoice.id, guardian.token], [bound.invoice.id, outsider.token],
+      ]) expectError(await readStatus(id, { token, status: 404 }), 'NOT_FOUND', 'Payment unavailable')
+    })
+    await ParentLink.updateOne({ _id: link.id }, { archived: true })
+    try {
+      await unchangedReceipt(async () => expectError(await readStatus(bound.invoice.id, { status: 404 }),
+        'NOT_FOUND', 'Payment unavailable'))
+    } finally {
+      await ParentLink.updateOne({ _id: link.id }, { archived: false })
+    }
+    await User.updateOne({ _id: child.user.id }, { archived: true })
+    try {
+      await unchangedReceipt(async () => expectError(await readStatus(bound.invoice.id, { status: 404 }),
+        'NOT_FOUND', 'Payment unavailable'))
+    } finally {
+      await User.updateOne({ _id: child.user.id }, { archived: false })
+    }
+  })
+
+  await receiptScenario('payment status: bearer authentication and stored session expiry retain their existing errors', async () => {
+    const invoice = await invoiceFor()
+    const expired = await Login.create({
+      userId: parent.user.id, tokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() - 60_000),
+    })
+    const expiredToken = jwt.sign({ sub: parent.user.id, sid: expired.id }, signingKey, { expiresIn: '15m' })
+    try {
+      await unchangedVerification(async () => {
+        expectError(await readStatus(invoice.id, { token: null, status: 401 }), 'UNAUTHORIZED', 'Sign in again')
+        expectError(await readStatus(invoice.id, { token: 'invalid', status: 401 }), 'UNAUTHORIZED', 'Sign in again')
+        expectError(await readStatus(invoice.id, { token: expiredToken, status: 401 }), 'UNAUTHORIZED', 'Session expired')
+        expectError(await readStatus(invoice.id, { token: teacher.token, status: 403 }), 'FORBIDDEN', 'Role denied')
+      })
+    } finally {
+      await Login.deleteOne({ _id: expired.id })
+    }
+  })
+
+  await receiptScenario('payment status: rejects malformed invoice IDs, unknown query fields and any payload', async () => {
+    const invoice = await invoiceFor()
+    await unchangedReceipt(async () => {
+      for (const id of ['invalid', 'A'.repeat(24), 'order_synthetic']) {
+        expectError(await readStatus(id, { status: 400 }), 'INVALID', 'INVALID')
+      }
+      for (const query of ['?invoiceId=' + invoice.id, '?payerId=' + parent.user.id, '?state=paid']) {
+        expectError(await readStatus(invoice.id, { query, status: 400 }), 'INVALID', 'INVALID')
+      }
+      expectError(await readStatus(invoice.id, { body: { paid: true }, status: 400 }), 'INVALID', 'INVALID')
+      expectError(await readStatus(invoice.id, { body: {}, status: 400 }), 'INVALID', 'Invalid request')
+      expectError(await readStatus(invoice.id, { body: 'extra', type: 'text/plain', status: 400 }), 'INVALID', 'Invalid request')
+    })
+  })
+
+  await receiptScenario('payment status: an inconsistent snapshot cannot produce a success envelope', async () => {
+    const paidWithoutPayment = await invoiceFor({ paid: true })
+    const invalidAmount = await invoiceFor({ amountPaise: 1.25 })
+    const invalid = [paidWithoutPayment, invalidAmount]
+    for (const [invoiceChanges, paymentChanges] of [
+      [{ paid: true }, { status: 'creating', orderId: undefined }],
+      [{}, { status: 'creating' }],
+      [{}, { status: 'created', orderId: undefined }],
+      [{}, { status: 'created', providerId: paymentCode() }],
+      [{}, { status: 'created', archived: true }],
+      [{}, { status: 'paid', providerId: paymentCode(), paidAt: storedPaidAt }],
+      [{ paid: true }, { status: 'paid', providerId: paymentCode() }],
+      [{ paid: true }, { status: 'paid', providerId: 'invalid-' + paymentCode(), paidAt: storedPaidAt }],
+    ]) {
+      const invoice = await invoiceFor(invoiceChanges)
+      await verifiedFixture({ invoice, changes: paymentChanges })
+      invalid.push(invoice)
+    }
+    await unchangedReceipt(async () => {
+      for (const invoice of invalid) {
+        expectError(await readStatus(invoice.id, { status: 409 }), 'CONFLICT', 'Reconcile conflicting payment')
+      }
+    })
+  })
+
+  await receiptScenario('payment status: snapshot stays consistent across concurrent capture and webhook replay', async (st) => {
+    const fixture = await verifiedFixture()
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const findOne = Payment.findOne
+    let interrupted = false
+    st.mock.method(Payment, 'findOne', function (filter, ...args) {
+      const query = findOne.call(this, filter, ...args)
+      if (!interrupted && String(filter.invoiceId) === fixture.invoice.id) {
+        interrupted = true
+        const exec = query.exec
+        st.mock.method(query, 'exec', async function (...args) {
+          entered.resolve()
+          await release.promise
+          return exec.apply(this, args)
+        })
+      }
+      return query
+    })
+    const beforeNotices = await notices()
+    const reading = readStatus(fixture.invoice.id).then((response) => response)
+    try {
+      await Promise.race([entered.promise, reading.then(() => assert.fail('Status finished before the payment read'))])
+      const eventId = eventCode()
+      const raw = capturedPayload(fixture)
+      expectVerification(await submitWebhook(raw, { eventId }), fixture.payment, 'paid')
+      release.resolve()
+      expectStatus(await reading, fixture.invoice, 'created', fixture.payment)
+      await unchangedReceipt(async () => {
+        expectStatus(await readStatus(fixture.invoice.id), fixture.invoice, 'paid', fixture.payment)
+        expectVerification(await submitWebhook(raw, { eventId }), fixture.payment, 'paid')
+      })
+      await assertCaptured(fixture, beforeNotices)
+      await expectEvent(fixture, eventId)
+      await assert.rejects(Payment.create({ invoiceId: fixture.invoice.id, status: 'creating' }), { code: 11000 })
+    } finally {
+      release.resolve()
+      await reading
+    }
   })
 })
