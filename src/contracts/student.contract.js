@@ -1,4 +1,5 @@
 import {
+  getStudentAcademicSessionsSchema,
   getStudentDashboardSchema,
   getStudentAttendanceSchema,
   getStudentTimetableSchema,
@@ -27,6 +28,14 @@ export const reads = Object.freeze({
 })
 
 export const studentContract = [
+  entry({
+    method: 'GET',
+    path: '/student/academic-sessions',
+    access: 'student',
+    status: 200,
+    output: 'currentSessionId, sessions[{ _id, name, startDate, endDate, isCurrent }], pagination',
+    schema: getStudentAcademicSessionsSchema,
+  }),
   entry({
     method: 'GET',
     path: '/student/dashboard',

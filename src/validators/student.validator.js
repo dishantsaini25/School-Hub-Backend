@@ -1,7 +1,12 @@
 import { z } from 'zod'
-import { id, long } from './common.validator.js'
+import { id, long, pages } from './common.validator.js'
 
 const readQuery = { sessionId: id.optional() }
+
+export const getStudentAcademicSessionsSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({ ...pages, limit: z.coerce.number().int().min(1).max(50).default(25) }),
+}
 
 export const getStudentDashboardSchema = {
   body: z.strictObject({}),

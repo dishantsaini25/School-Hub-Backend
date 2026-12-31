@@ -5,11 +5,15 @@ import { Submission } from '../models/submission.model.js'
 import { Section } from '../models/section.model.js'
 import { active, get, same } from '../utils/records.util.js'
 import { check } from '../utils/error.util.js'
-import { current, enrolled } from './academicScope.service.js'
+import { current, discoverStudentSessions, enrolled } from './academicScope.service.js'
 import { runWrite } from './write.service.js'
 import { today } from '../utils/date.util.js'
 
 // Student views take identity from the authenticated actor. Session selection only changes the academic scope.
+export function getStudentAcademicSessions(input) {
+  return discoverStudentSessions(input.actor.id, input.query)
+}
+
 export function getStudentDashboard(input) {
   return view(input.actor.id, 'dashboard', input.query)
 }
