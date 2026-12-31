@@ -6,6 +6,9 @@ import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { startReplica } from './replica.js'
+import { errors } from '../src/middleware/error.middleware.js'
+import { validateRequest } from '../src/middleware/validate.middleware.js'
+import { createTeacherResourceSchema, updateTeacherResourceSchema } from '../src/validators/teacher.validator.js'
 
 Object.assign(process.env, {
   DOTENV_CONFIG_PATH: devNull,
@@ -72,6 +75,73 @@ const expectedRoutes = [
   'GET /teacher/leaves',
   'PATCH /teacher/leaves/:id',
 ]
+
+const resourceCreateBody = {
+  sectionId: '1'.repeat(24),
+  subjectId: '2'.repeat(24),
+  title: 'Resource title',
+  description: 'Resource description',
+}
+const resourcePatchId = '3'.repeat(24)
+
+for (const [method, schema, params, fields] of [
+  ['POST', createTeacherResourceSchema, {}, resourceCreateBody],
+  ['PATCH', updateTeacherResourceSchema, { id: resourcePatchId }, { title: 'Updated title' }],
+]) {
+  const validate = validateRequest(schema)
+
+  function fieldError(body, field) {
+    assert.throws(() => validate({ params, body, query: {} }, { locals: {} }, () => {}), (error) => {
+      let status
+      let response
+      errors(error, { method }, {
+        status(code) {
+          status = code
+          return this
+        },
+        json(value) { response = value },
+      })
+      assert.equal(status, 400)
+      assert.deepEqual(response, {
+        success: false,
+        code: 'INVALID',
+        message: 'INVALID',
+        fieldErrors: { [field]: response.fieldErrors[field] },
+      })
+      assert.equal(typeof response.fieldErrors[field], 'string')
+      return true
+    })
+  }
+
+  test(`resource URL validation (${method}) rejects embedded credentials`, () => {
+    for (const url of [
+      'https://example-user@school.test/lesson',
+      'https://example-user:example-password@school.test/lesson',
+      'https://:example-password@school.test/lesson',
+      'https://%75ser:p%40ss@school.test/lesson',
+    ]) fieldError({ ...fields, url }, 'url')
+  })
+
+  test(`resource URL validation (${method}) preserves existing input rules`, () => {
+    for (const url of [
+      undefined,
+      'https://school.test/lesson?contact=example@school.test',
+      'https://school.test/' + 'a'.repeat(4096),
+    ]) {
+      const body = url === undefined ? fields : { ...fields, url }
+      const res = { locals: {} }
+      let advanced = false
+      validate({ params, body, query: {} }, res, () => { advanced = true })
+      assert.equal(advanced, true)
+      assert.deepEqual(res.locals.validated.body, body)
+    }
+    for (const url of ['http://school.test/lesson', 'ftp://school.test/lesson', 'https://[bad', '', null]) {
+      fieldError({ ...fields, url }, 'url')
+    }
+    fieldError({ ...fields, title: 'a'.repeat(181) }, 'title')
+    fieldError({ ...fields, description: 'a'.repeat(2001) }, 'description')
+  })
+}
 
 function call(method, path, who, body, query) {
   const req = api[method.toLowerCase()]('/api/v1' + path)
@@ -562,6 +632,72 @@ test('teacher workflows on a disposable replica set', { timeout: 180000 }, async
     await Allocation.updateOne({ _id: f.allocation.id }, { $set: { archived: true } })
     await call('GET', path + '/' + linked._id, f.teacher).expect(404)
     await call('DELETE', path + '/' + linked._id, f.teacher, { reason: 'Revoked' }).expect(403)
+  })
+
+  await scenario('student resource visibility survives the author allocation revocation until archive', async (f) => {
+    const path = '/teacher/resources'
+    const body = { ...work(f), url: 'https://school.test/revision' }
+    const { data: resource } = await ok('POST', path, f.teacher, 'document', { body })
+    const key = path + '/' + resource._id
+    const pair = { teacherId: f.teacher.user.id, sectionId: body.sectionId, subjectId: body.subjectId }
+    function assertActiveResource(row) {
+      assert.equal(String(row._id), resource._id)
+      for (const [field, value] of Object.entries(pair)) assert.equal(String(row[field]), value)
+      assert.equal(row.title, body.title)
+      assert.equal(row.description, body.description)
+      assert.equal(row.url, body.url)
+      assert.equal(row.archived, false)
+    }
+    assertActiveResource(resource)
+    assertActiveResource(await Resource.findById(resource._id))
+
+    const { data: otherResource } = await ok('POST', path, f.other, 'document', { body: {
+      sectionId: f.otherSection.id, subjectId: f.otherSubject.id,
+      title: 'Other section resource', description: 'Other section instructions',
+    } })
+    async function readStudentResources(student) {
+      const { body: response } = await call('GET', '/student/resources', student).expect(200)
+      assert.equal(response.success, true)
+      assert.ok(Array.isArray(response.data))
+      return response.data
+    }
+    async function assertSectionVisibility() {
+      const rows = await readStudentResources(f.student)
+      assert.deepEqual(ids(rows), [resource._id])
+      assertActiveResource(rows[0])
+      assert.deepEqual(ids(await readStudentResources(f.outsider)), [otherResource._id])
+    }
+    await assertSectionVisibility()
+
+    const allocationPath = '/admin/allocations'
+    const reason = 'Revoke synthetic allocation'
+    const { body: revoked } = await call('DELETE', allocationPath + '/' + f.allocation.id, f.admin, { reason }).expect(200)
+    assert.equal(revoked.data._id, f.allocation.id)
+    const allocation = await Allocation.findById(f.allocation.id)
+    for (const [field, value] of Object.entries(pair)) assert.equal(String(allocation[field]), value)
+    assert.equal(allocation.archived, true)
+    assert.equal(allocation.archiveReason, reason)
+    assert.equal(await Allocation.exists({ ...pair, archived: false }), null)
+    await assertSectionVisibility()
+    await call('POST', path, f.teacher, body).expect(403)
+    await call('PATCH', key, f.teacher, { title: 'Blocked update' }).expect(403)
+    await call('DELETE', key, f.teacher, { reason: 'Blocked archive' }).expect(403)
+    assertActiveResource(await Resource.findById(resource._id))
+    assert.equal(await Resource.countDocuments(), 2)
+
+    const { body: replacement } = await call('POST', allocationPath, f.admin, pair).expect(201)
+    assert.notEqual(replacement.data._id, allocation.id)
+    assert.equal(replacement.data.archived, false)
+    for (const [field, value] of Object.entries(pair)) assert.equal(replacement.data[field], value)
+    const archiveReason = 'Retire synthetic resource'
+    const { data: archived } = await ok('DELETE', key, f.teacher, 'document', { body: { reason: archiveReason } })
+    assert.equal(archived._id, resource._id)
+    assert.equal(archived.archived, true)
+    const stored = await Resource.findById(resource._id)
+    assert.equal(stored.archived, true)
+    assert.equal(stored.archiveReason, archiveReason)
+    assert.deepEqual(await readStudentResources(f.student), [])
+    assert.deepEqual(ids(await readStudentResources(f.outsider)), [otherResource._id])
   })
 
   await scenario('class-teacher discovery and daily rosters enforce independent current authority', async (f) => {
