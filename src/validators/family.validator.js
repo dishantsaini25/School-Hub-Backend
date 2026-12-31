@@ -184,3 +184,9 @@ export const readPaymentReceiptSchema = {
   body: z.strictObject({}),
   query: z.strictObject({}),
 }
+
+export const readPaymentStatusSchema = {
+  params: z.strictObject({ invoiceId: id }),
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}

@@ -32,6 +32,7 @@ import {
   verifyPaymentSchema,
   handlePaymentWebhookSchema,
   readPaymentReceiptSchema,
+  readPaymentStatusSchema,
 } from '../validators/family.validator.js'
 import { entry } from './entry.js'
 
@@ -316,5 +317,13 @@ export const familyContract = [
     status: 200,
     output: 'receiptNo, amountPaise, paidAt, currency',
     schema: readPaymentReceiptSchema,
+  }),
+  entry({
+    method: 'GET',
+    path: '/payments/invoices/:invoiceId/status',
+    access: 'payer',
+    status: 200,
+    output: 'invoiceId, amountPaise, currency, state, paymentId (nullable)',
+    schema: readPaymentStatusSchema,
   }),
 ]
