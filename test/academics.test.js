@@ -590,7 +590,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     )
     assert.deepEqual(
       studentRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
-      reads.map((kind) => `GET /student/${kind}`).sort(),
+      [...reads.map((kind) => `GET /student/${kind}`), 'GET /student/academic-sessions'].sort(),
     )
     assert.ok(studentRoutes.every(({ access }) => access === 'student'))
   })

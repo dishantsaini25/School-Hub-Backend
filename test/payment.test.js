@@ -62,19 +62,6 @@ const localWebhook = () => familyRouter.stack.find(({ route }) =>
 const localReceipt = () => familyRouter.stack.find(({ route }) =>
   route?.path === '/payments/:id/receipt' && route.methods.get).route
 
-function loadPaymentRegression() {
-  const { baseline, additions } = loadRegression()
-  if (additions.some(({ contract: entry }) => entry.method === 'GET' && entry.path === statusRoute)) {
-    return { baseline, additions }
-  }
-  // Check the proposed delta locally until the shared inventory is reviewed.
-  const receipt = additions.find(({ contract: entry }) => entry.path === '/payments/:id/receipt')
-  return { baseline, additions: [...additions, {
-    contract: { ...receipt.contract, path: statusRoute, output: statusOutput },
-    runtime: { ...receipt.runtime, middleware: ['<anonymous>', '<anonymous>', 'readPaymentStatus'] },
-  }] }
-}
-
 function expectOrder(response, payment, invoice) {
   assert.deepEqual(response.body, {
     success: true, message: 'OK', data: {
@@ -122,7 +109,7 @@ function stubPaymentFetch(t, fetch) {
 }
 
 test('payment order registration matches the additive V5 contract', () => {
-  const { baseline, additions } = loadPaymentRegression()
+  const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   assert.equal(familyContract.length, 26 + additions.filter(({ runtime }) => runtime.group === 'family').length)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/orders')
@@ -139,7 +126,7 @@ test('payment order registration matches the additive V5 contract', () => {
 })
 
 test('payment verification registration matches the strict additive V5 contract', () => {
-  const { baseline, additions } = loadPaymentRegression()
+  const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/verify')
   assert.equal(matches.length, 1)
@@ -160,7 +147,7 @@ test('payment verification registration matches the strict additive V5 contract'
 })
 
 test('signed raw webhook registration matches V5 additive inventory', () => {
-  const { baseline, additions } = loadPaymentRegression()
+  const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   const matches = familyContract.filter(({ method, path }) => method === 'POST' && path === '/payments/webhook')
   assert.equal(matches.length, 1)
@@ -175,7 +162,7 @@ test('signed raw webhook registration matches V5 additive inventory', () => {
 })
 
 test('receipt registration preserves the five S4 additive operations and read-only contract', () => {
-  const { baseline, additions } = loadPaymentRegression()
+  const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   assert.equal(baseline.contract.length, 163)
   const familyAdditions = additions.filter(({ runtime }) => runtime.group === 'family')
@@ -204,9 +191,9 @@ test('receipt registration preserves the five S4 additive operations and read-on
 })
 
 test('offline payment status registers exactly one strict payer read', () => {
-  const { baseline, additions } = loadPaymentRegression()
+  const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
-  assert.equal(contract.length, 213)
+  assert.equal(contract.length, 216)
   assert.equal(familyContract.length, 33)
   const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
   assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])
