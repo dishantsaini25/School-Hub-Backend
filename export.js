@@ -5,9 +5,12 @@ import { contract } from './src/contracts/index.js'
 import './src/models/index.js'
 
 const apiFields = ['method', 'path', 'access', 'status', 'output', 'body', 'query', 'list']
+const optionalApiFields = new Set(['alternateSuccessStatuses', 'headers', 'replayStatus'])
+const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const formTypes = new Set(['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'])
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const isText = (value) => typeof value === 'string' && value.trim().length > 0
+const isSuccess = (value) => Number.isInteger(value) && value >= 200 && value <= 299
 
 function checkSchema(schema, label) {
   if (!isRecord(schema) || schema.type !== 'object' || !isRecord(schema.properties) ||
@@ -21,14 +24,49 @@ function checkSchema(schema, label) {
   }
 }
 
-function extractForms() {
-  if (!Array.isArray(contract) || !contract.length) throw new Error('The API contract is empty')
+function checkQuerySchema(schema, label) {
+  if (!isRecord(schema) || !Object.hasOwn(schema, 'anyOf')) return checkSchema(schema, label)
+  // The teacher roster supports alternative object-shaped queries.
+  if (Object.keys(schema).some((field) => field !== 'anyOf' && field !== '$schema') ||
+      (Object.hasOwn(schema, '$schema') && !isText(schema.$schema)) ||
+      !Array.isArray(schema.anyOf) || schema.anyOf.length < 2) {
+    throw new Error(label + ' has invalid query alternatives')
+  }
+  for (const [index, alternative] of Array.from(schema.anyOf).entries()) {
+    checkSchema(alternative, label + ' alternative ' + (index + 1))
+  }
+}
+
+function checkOptionalMetadata(row, key) {
+  if (Object.hasOwn(row, 'headers')) {
+    if (!isRecord(row.headers)) throw new Error(key + ' has invalid request headers')
+    const headers = Object.entries(row.headers)
+    if (!headers.length || new Set(headers.map(([name]) => name.toLowerCase())).size !== headers.length ||
+        !headers.every(([name, description]) => headerName.test(name) && isText(description))) {
+      throw new Error(key + ' has invalid request headers')
+    }
+  }
+  const { status, alternateSuccessStatuses, replayStatus } = row
+  const alternate = (code) => isSuccess(status) && isSuccess(code) && code !== status
+  if (Object.hasOwn(row, 'alternateSuccessStatuses') && (
+    !Array.isArray(alternateSuccessStatuses) || !alternateSuccessStatuses.length ||
+    new Set(alternateSuccessStatuses).size !== alternateSuccessStatuses.length ||
+    !Array.from(alternateSuccessStatuses).every(alternate)
+  )) throw new Error(key + ' has invalid alternate success statuses')
+  if (Object.hasOwn(row, 'replayStatus') && (!alternate(replayStatus) ||
+      (alternateSuccessStatuses && !alternateSuccessStatuses.includes(replayStatus)))) {
+    throw new Error(key + ' has invalid replay status')
+  }
+}
+
+export function extractForms(operations) {
+  if (!Array.isArray(operations) || !operations.length) throw new Error('The API contract is empty')
   const keys = new Set()
   const forms = []
-  for (const [index, row] of contract.entries()) {
-    if (!isRecord(row) || Object.keys(row).length !== apiFields.length ||
-        !apiFields.every((field) => Object.hasOwn(row, field))) {
-      throw new Error('API operation ' + (index + 1) + ' must have the eight contract fields')
+  for (const [index, row] of operations.entries()) {
+    if (!isRecord(row) || !apiFields.every((field) => Object.hasOwn(row, field)) ||
+        Object.keys(row).some((field) => !apiFields.includes(field) && !optionalApiFields.has(field))) {
+      throw new Error('API operation ' + (index + 1) + ' must have the required contract fields and only supported optional fields')
     }
     const { method, path, access, status, output, body, query, list } = row
     if (!isText(method) || !/^[A-Z]+$/.test(method) || typeof path !== 'string' || !path.startsWith('/') ||
@@ -39,8 +77,9 @@ function extractForms() {
     const key = method + ' ' + path
     if (keys.has(key)) throw new Error('Duplicate API operation ' + key)
     keys.add(key)
+    checkOptionalMetadata(row, key)
     checkSchema(body, key + ' body')
-    checkSchema(query, key + ' query')
+    checkQuerySchema(query, key + ' query')
     if (method !== 'POST' && method !== 'PATCH') continue
 
     const fields = Object.entries(body.properties).map(([name, field]) => {
@@ -83,9 +122,9 @@ function extractModels() {
   })
 }
 
-try {
+if (import.meta.main) try {
   const directory = process.argv[2] || 'docs'
-  const forms = extractForms()
+  const forms = extractForms(contract)
   const models = extractModels()
   // Serialize every payload before creating the directory or touching its files.
   const files = Object.entries({ api: contract, models, forms }).map(([name, data]) =>
