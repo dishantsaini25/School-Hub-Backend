@@ -44,7 +44,7 @@ const cookieOf = (response) => {
   return cookies[0].split(';')[0]
 }
 
-test('durable login pressure preserves an independent network and bounds concurrent guessing', { timeout: 45000 }, async t => {
+test('durable login quotas bound concurrent comparisons across normalized networks', { timeout: 45000 }, async t => {
   const uri = await startReplica(t)
   if (!uri) return
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d*\/schoolhub_test\?replicaSet=test$/)
@@ -54,6 +54,8 @@ test('durable login pressure preserves an independent network and bounds concurr
     for (const key of ['AUTH_RATE_KEY', 'PORTAL_PROXY_REQUIRED', 'PORTAL_PROXY_SECRET']) delete env[key]
   })
   await connect()
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
   const password = 'Synthetic-correct-password'
   const wrong = 'Synthetic-wrong-password'
   const passwordHash = await bcrypt.hash(password, 12)
@@ -65,17 +67,24 @@ test('durable login pressure preserves an independent network and bounds concurr
       .set('X-SchoolHub-Proxy-Secret', env.PORTAL_PROXY_SECRET).set('X-SchoolHub-Client-IP', network)
       .set('X-Forwarded-For', '198.51.100.1').send({ email, password: input })
   const compare = t.mock.method(bcrypt, 'compare')
-  const first = await Promise.all(Array.from({ length: 8 }, () => signIn('192.0.2.1').expect(401)))
+  const first = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+    signIn(index % 2 ? '192.0.2.1' : '::ffff:192.0.2.1').expect(401)))
   assert.equal(compare.mock.callCount(), 5)
-  await Promise.all(Array.from({ length: 5 }, () => signIn('192.0.2.2').expect(401)))
-  await Promise.all(Array.from({ length: 3 }, () => signIn('192.0.2.3').expect(401)))
-  assert.equal(compare.mock.callCount(), 11)
-  const valid = await signIn('192.0.2.4', user.email, password).expect(200)
-  assert.ok(cookieOf(valid))
+  const distributed = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+    signIn('198.51.100.' + (index + 1)).expect(401)))
+  assert.equal(compare.mock.callCount(), 10)
+  const denied = await signIn('203.0.113.1', user.email, password).expect(401)
+  assert.equal(compare.mock.callCount(), 10)
+  assert.deepEqual(denied.body, first[0].body)
+  for (const response of distributed) assert.deepEqual(response.body, first[0].body)
+  await Promise.all(Array.from({ length: 7 }, (_, index) =>
+    signIn(index % 2 ? '2001:db8:1234:ab00::1' : '2001:db8:1234:abff::2', 'ipv6@example.test').expect(401)))
+  assert.equal(compare.mock.callCount(), 15)
   for (const email of ['unknown@example.test', 'pending@example.test', 'archived@example.test']) {
     const denied = await signIn('192.0.2.5', email, password).expect(401)
     assert.deepEqual(denied.body, first[0].body)
   }
+  assert.equal(compare.mock.callCount(), 18)
 })
 
 test('health is registered once and all academic operations require admin', async () => {
@@ -277,6 +286,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
   await t.test(
     'a retried login only sends the committed refresh cookie',
     async (t) => {
+      const compare = t.mock.method(bcrypt, 'compare')
       t.mock.method(
         Audit,
         'create',
@@ -290,6 +300,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
         { times: 1 },
       )
       const session = await login().expect(200)
+      assert.equal(compare.mock.callCount(), 1)
       assert.equal(await active(), 1)
       const next = await refresh(cookieOf(session)).expect(200)
       await api

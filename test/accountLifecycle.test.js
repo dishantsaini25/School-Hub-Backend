@@ -19,6 +19,7 @@ const { app } = await import('../src/app.js')
 const { User, AccountActionToken, EmailOutbox, Login, Audit } = await import('../src/models/index.js')
 const { decryptEmailPayload } = await import('../src/utils/emailPayload.util.js')
 const { digest } = await import('../src/utils/crypto.util.js')
+const { takeAuthQuota } = await import('../src/services/authRateLimit.service.js')
 const api = request(app)
 const password = 'Synthetic-password-2027'
 const replacement = 'Synthetic-password-replaced'
@@ -44,6 +45,83 @@ async function proofFor(userId, purpose) {
   assert.ok(!JSON.stringify(job).includes(token))
   return { row, token }
 }
+
+test('verified and Admin-assisted recovery leave exhausted login budgets intact', { timeout: 60000 }, async t => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri)
+  for (const model of [User, AccountActionToken, EmailOutbox, Login, Audit]) await model.init()
+  const gatewayKey = random()
+  process.env.PORTAL_PROXY_REQUIRED = '1'
+  process.env.PORTAL_PROXY_SECRET = gatewayKey
+  t.after(() => {
+    delete process.env.PORTAL_PROXY_REQUIRED
+    delete process.env.PORTAL_PROXY_SECRET
+  })
+  const schoolNetwork = '192.0.2.50'
+  const independentNetwork = '198.51.100.50'
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const gateway = (request, network = schoolNetwork) => request
+    .set('Origin', process.env.PORTAL).set('X-SchoolHub-Proxy-Secret', gatewayKey)
+    .set('X-SchoolHub-Client-IP', network)
+  const action = (operation, body, network) => gateway(post(operation, body), network)
+  const signInFrom = (user, password, network) => action('login', { email: user.email, password }, network)
+  const passwordHash = await bcrypt.hash(password, 4)
+  const createUser = (label, role, verified = false) => User.create({
+    role, name: label, email: label + '@example.test', passwordHash, emailVerifiedAt: verified ? new Date() : undefined,
+  })
+  const verified = await createUser('verified-recovery', 'teacher', true)
+  const legacy = await createUser('legacy-recovery', 'teacher')
+  const operator = await createUser('operator-recovery', 'admin')
+  const sessions = []
+  for (const user of [verified, legacy, operator]) sessions.push(await signInFrom(user, password).expect(200))
+  const staff = sessions[2].body.data.accessToken
+  // Fill only the disposable replica's current anonymous buckets.
+  for (const user of [verified, legacy]) {
+    for (let n = 1; n < 10; n++) assert.ok(await takeAuthQuota('login-email', user.email, 10, 900_000))
+  }
+  for (let n = 3; n < 15; n++) assert.ok(await takeAuthQuota('login-network', schoolNetwork, 15, 60_000))
+  await signInFrom(verified, password).expect(429)
+  await signInFrom(verified, password, independentNetwork).expect(401)
+
+  await action('forgot-password', { email: legacy.email }).expect(200)
+  assert.equal(await AccountActionToken.countDocuments({ userId: legacy.id }), 0)
+  await action('forgot-password', { email: verified.email }).expect(200)
+  const expired = await proofFor(verified.id, 'password-reset')
+  await AccountActionToken.updateOne({ _id: expired.row.id }, { expiresAt: new Date(0) })
+  const reset = token => action('reset-password', { token, newPassword: replacement })
+  await reset(expired.token).expect(400)
+  await reset(random()).expect(400)
+  await action('forgot-password', { email: verified.email }).expect(200)
+  const proof = await proofFor(verified.id, 'password-reset')
+  const result = await reset(proof.token).expect(200)
+  assert.equal(result.headers['set-cookie'], undefined)
+  await reset(proof.token).expect(400)
+
+  const staffReset = bearer => {
+    const call = api.patch(admin + '/' + legacy.id + '/password')
+      .send({ newPassword: replacement, reason: 'Synthetic recovery' })
+    return bearer ? call.auth(bearer, { type: 'bearer' }) : call
+  }
+  await staffReset().expect(401)
+  await staffReset(sessions[1].body.data.accessToken).expect(403)
+  await staffReset(staff).expect(200)
+  assert.equal((await User.findById(legacy.id)).emailVerifiedAt, undefined)
+  for (const [index, user] of [verified, legacy].entries()) {
+    await signInFrom(user, replacement, independentNetwork).expect(401)
+    await gateway(profile(sessions[index].body.data.accessToken)).expect(401)
+  }
+  await signInFrom(verified, replacement).expect(429)
+
+  // Advance to the next fixed window. Recovery does not alter the current counters.
+  now = (Math.floor(now / 900_000) + 1) * 900_000 + 1000
+  for (const user of [verified, legacy]) {
+    await signInFrom(user, password, independentNetwork).expect(401)
+    await signInFrom(user, replacement, independentNetwork).expect(200)
+  }
+})
 
 test('invitation, mailbox proof, password reset and account revocation on the isolated replica', { timeout: 90000 }, async (t) => {
   const uri = await startReplica(t)

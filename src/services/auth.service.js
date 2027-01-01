@@ -89,23 +89,21 @@ export async function login(input) {
   const now = Date.now()
   await enforceAuthQuota('login-network', network, 15, 60_000)
   check(await takeAuthQuota('login-email-network', pair, 5, 900_000, now), 401, 'Check your login')
-  const underAccountThreshold = await takeAuthQuota('login-email', input.body.email, 10, 900_000, now)
-  // During account-wide pressure, an independent network still gets one attempt.
-  check(underAccountThreshold || await takeAuthQuota('login-email-pressure-network', pair, 1, 900_000, now),
-    401, 'Check your login')
+  check(await takeAuthQuota('login-email', input.body.email, 10, 900_000, now), 401, 'Check your login')
+  let verified
   return runWrite(input, { action: 'POST /auth/login' }, async (attempt) => {
     const { body } = attempt
     const user = await User.findOne({ email: body.email, ...interactive }).select(
       '+passwordHash',
     )
-    const matches = await bcrypt.compare(body.password, user?.passwordHash ?? dummyHash)
-    check(
-      user && matches,
-      401,
-      'Check your login',
-    )
+    if (!verified) {
+      const matches = await bcrypt.compare(body.password, user?.passwordHash ?? dummyHash)
+      check(user && matches, 401, 'Check your login')
+      verified = { id: user.id, passwordHash: user.passwordHash }
+    }
+    // Retries may issue a session for the same verified credential only.
+    check(user?.id === verified.id && user.passwordHash === verified.passwordHash, 401, 'Check your login')
     // Write the same user as a password change before inserting a new session.
-    // On a write conflict the transaction retries, including the password check.
     const result = await User.updateOne(
       { _id: user._id, __v: user.__v, ...active },
       { $inc: { __v: 1 } },
