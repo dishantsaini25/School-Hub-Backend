@@ -7,6 +7,7 @@ export const Login = model(
     userId: user,
     tokenHash: { type: String, select: false, unique: true },
     expiresAt: Date,
+    'rotation?': { type: Number, min: 0 },
   },
   [],
   [

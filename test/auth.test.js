@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
 import bcrypt from 'bcryptjs'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { startReplica } from './replica.js'
@@ -26,6 +27,7 @@ const { env } = await import('../src/config/env.js')
 const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
+const { digest } = await import('../src/utils/crypto.util.js')
 const api = request(app)
 const auth = '/api/v1/auth'
 const profile = (token) => api.get(auth + '/me').auth(token, { type: 'bearer' })
@@ -144,6 +146,53 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       await profile(winner.body.data.accessToken).expect(200)
     },
   )
+
+  await t.test('rotation zero is compatible and earlier bearers can revoke only their own device', async () => {
+    const oldCookie = secret()
+    const legacy = await Login.create({ userId: user.id, tokenHash: digest(oldCookie),
+      expiresAt: new Date(Date.now() + 60_000) })
+    const bearer = jwt.sign({ sub: user.id, sid: legacy.id }, env.JWT_SECRET, { expiresIn: '1m' })
+    await profile(bearer).expect(200)
+    const rotated = await refresh('school=' + oldCookie).expect(200)
+    assert.equal(jwt.decode(rotated.body.data.accessToken).sid, legacy.id)
+    await profile(bearer).expect(401)
+    await change(bearer, password).expect(401)
+    await api.post(auth + '/logout-all').set('X-Portal', '1').auth(bearer, { type: 'bearer' }).send({}).expect(401)
+    const other = await login().expect(200)
+    await api.post(auth + '/logout').auth(bearer, { type: 'bearer' }).send({}).expect(200)
+    await profile(rotated.body.data.accessToken).expect(401)
+    await profile(other.body.data.accessToken).expect(200)
+  })
+
+  await t.test('concurrent rotation and logout leave no usable successor', async () => {
+    const session = await login().expect(200)
+    const bearer = session.body.data.accessToken
+    const [rotation] = await Promise.all([
+      refresh(cookieOf(session)),
+      api.post(auth + '/logout').auth(bearer, { type: 'bearer' }).send({}).expect(200),
+    ])
+    assert.ok([200, 401].includes(rotation.status))
+    assert.equal(await active(), 0)
+    if (rotation.status === 200) await profile(rotation.body.data.accessToken).expect(401)
+  })
+
+  await t.test('logout-all revokes a login that commits before its serialization point', async (st) => {
+    const first = await login().expect(200)
+    const update = User.updateOne
+    let second
+    let logoutWrites = 0
+    st.mock.method(User, 'updateOne', async function (filter, ...args) {
+      if (filter.passwordHash && ++logoutWrites === 1) second = await login().expect(200)
+      return update.call(this, filter, ...args)
+    })
+    await api.post(auth + '/logout-all').set('X-Portal', '1')
+      .auth(first.body.data.accessToken, { type: 'bearer' }).send({}).expect(200)
+    assert.ok(logoutWrites >= 2)
+    assert.equal(await active(), 0)
+    await profile(second.body.data.accessToken).expect(401)
+    await refresh(cookieOf(second)).expect(401)
+    await login().expect(200)
+  })
 
   await t.test(
     'failed auditing rolls back login and discards the cookie',

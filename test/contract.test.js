@@ -19,11 +19,11 @@ Object.assign(process.env, {
 await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 
-test('combined startup API contract matches 216 operations including the Day 14â€“15 delta', () => {
+test('combined startup API contract matches 226 operations including the D16 S1 delta', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 216)
+  assert.equal(keys.length, 226)
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
   assert.deepEqual(
@@ -32,14 +32,20 @@ test('combined startup API contract matches 216 operations including the Day 14â
       'GET /auth/me',
       'GET /health',
       'PATCH /auth/password',
+      'POST /auth/accept-invitation',
+      'POST /auth/confirm-email-change',
+      'POST /auth/email-change',
+      'POST /auth/forgot-password',
       'POST /auth/login',
       'POST /auth/logout',
+      'POST /auth/logout-all',
       'POST /auth/refresh',
+      'POST /auth/reset-password',
     ],
   )
 })
 
-test('normal app startup registers all 36 Mongoose models', () => {
+test('normal app startup registers all 39 Mongoose models', () => {
   const expected = [
     'User', 'Login', 'ParentLink', 'Audit',
     'Media', 'Enquiry', 'CMS_pages', 'CMS_heroes', 'CMS_gallery',
@@ -49,7 +55,7 @@ test('normal app startup registers all 36 Mongoose models', () => {
     'Assignment', 'Resource', 'Submission', 'Conversation', 'Message',
     'Notification',
     'LeaveRequest', 'Application', 'FeeStructure', 'Invoice', 'Payment',
-    'WebhookEvent', 'Knowledge',
+    'WebhookEvent', 'Knowledge', 'AccountActionToken', 'EmailOutbox', 'AuthRateBucket',
   ]
   assert.deepEqual(mongoose.modelNames().sort(), expected.sort())
 })

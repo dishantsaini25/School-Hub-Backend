@@ -1,4 +1,5 @@
 import * as identityService from '../services/identity.service.js'
+import * as accountAction from '../services/accountAction.service.js'
 import * as parentLinkService from '../services/parentLink.service.js'
 import { requestContext } from '../utils/context.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
@@ -18,6 +19,16 @@ export async function createUser(req, res) {
   const outcome = await identityService.createUser(input)
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 201, outcome.data)
+}
+
+export async function inviteAccount(req, res) {
+  const outcome = await accountAction.inviteAccount(requestContext(req, res))
+  return sendSuccess(res, 201, outcome.data)
+}
+
+export async function resendInvitation(req, res) {
+  const outcome = await accountAction.resendInvitation(requestContext(req, res))
+  return sendSuccess(res, 200, outcome.data)
 }
 
 export async function updateUser(req, res) {

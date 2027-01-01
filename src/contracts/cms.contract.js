@@ -47,6 +47,7 @@ import {
   restoreResourceSchema,
   archiveMediaSchema,
   submitEnquirySchema,
+  recoverEnquirySchema,
   listEnquiriesSchema,
   listAuditLogsSchema,
   readAdminDashboardSchema,
@@ -486,6 +487,8 @@ export const cmsContract = [
     output: 'ticketId',
     schema: submitEnquirySchema,
   }),
+  entry({ method: 'GET', path: '/public/enquiries/recovery', access: 'public',
+    status: 200, output: 'ticketId', schema: recoverEnquirySchema }),
   entry({
     method: 'GET',
     path: '/admin/enquiries',

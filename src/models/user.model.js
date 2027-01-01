@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import { model, choice } from '../utils/schema.util.js'
 import { roles } from '../validators/common.validator.js'
 
@@ -7,7 +8,15 @@ export const User = model(
     name: String,
     email: { type: String, lowercase: true, unique: true },
     role: choice(roles),
-    passwordHash: { type: String, select: false },
+    'passwordHash?': { type: String, select: false },
+    'activationState?': choice(['pending', 'active']),
+    'activatedAt?': Date,
+    'emailVerifiedAt?': Date,
+    'pendingEmail?': { type: new mongoose.Schema({
+      email: { type: String, required: true },
+      requestedAt: { type: Date, required: true },
+    }, { _id: false, strict: 'throw' }), select: false },
+    'identityRevision?': { type: Number, min: 0 },
     'code?': String,
     'phone?': String,
   },
@@ -23,3 +32,17 @@ export const User = model(
     ],
   ],
 )
+
+User.schema.path('passwordHash').required(function requiresPassword() {
+  return this.activationState !== 'pending'
+})
+
+const { transform } = User.schema.options.toJSON
+User.schema.options.toJSON.transform = (doc, output) => {
+  delete output.pendingEmail
+  delete output.identityRevision
+  output.activationState ??= 'active'
+  output.emailVerified = Boolean(output.emailVerifiedAt)
+  delete output.emailVerifiedAt
+  return transform(doc, output)
+}

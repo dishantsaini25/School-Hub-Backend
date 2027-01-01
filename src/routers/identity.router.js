@@ -10,6 +10,8 @@ import {
   archiveUserSchema,
   restoreUserSchema,
   resetUserPasswordSchema,
+  inviteAccountSchema,
+  resendInvitationSchema,
   listStudentsSchema,
   getStudentSchema,
   createStudentSchema,
@@ -82,6 +84,11 @@ identityRouter.patch(
   validateRequest(resetUserPasswordSchema),
   identityController.resetUserPassword,
 )
+
+identityRouter.post('/admin/users/invitations', authorize('admin'),
+  validateRequest(inviteAccountSchema), identityController.inviteAccount)
+identityRouter.post('/admin/users/:id/invitations/resend', authorize('admin'),
+  validateRequest(resendInvitationSchema), identityController.resendInvitation)
 
 identityRouter.get(
   '/admin/students',
