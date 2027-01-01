@@ -479,14 +479,11 @@ export const cmsContract = [
     output: 'Media',
     schema: archiveMediaSchema,
   }),
-  entry({
-    method: 'POST',
-    path: '/public/enquiries',
-    access: 'public',
-    status: 201,
-    output: 'ticketId',
-    schema: submitEnquirySchema,
-  }),
+  {
+    ...entry({ method: 'POST', path: '/public/enquiries', access: 'public', status: 201,
+      output: 'ticketId', schema: submitEnquirySchema }),
+    alternateSuccessStatuses: [200],
+  },
   entry({ method: 'GET', path: '/public/enquiries/recovery', access: 'public',
     status: 200, output: 'ticketId', schema: recoverEnquirySchema }),
   entry({

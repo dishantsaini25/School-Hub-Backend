@@ -17,11 +17,15 @@ const internal = (call) => call.set('X-SchoolHub-Proxy-Secret', process.env.PORT
 
 test('hosted auth requires a verified gateway, exact origin and unambiguous network identity', async () => {
   await login().expect(403)
+  await login().set('X-SchoolHub-Client-IP', '192.0.2.2').expect(403)
   await login().set('X-SchoolHub-Proxy-Secret', 'x'.repeat(48)).expect(403)
   await internal(login()).set('X-SchoolHub-Client-IP', '192.0.2.2, 192.0.2.4').expect(403)
+  await internal(login()).set('X-SchoolHub-Client-IP', ['192.0.2.2', '192.0.2.4']).expect(403)
   await internal(login()).set('X-SchoolHub-Proxy-Secret', ['s'.repeat(48), 's'.repeat(48)]).expect(403)
   await internal(login()).set('Origin', process.env.SITE).expect(403)
   await internal(login()).set('X-Portal', '0').expect(403)
   const validBoundary = await internal(login()).set('X-Forwarded-For', '198.51.100.10').expect(400)
   assert.equal(validBoundary.headers['cache-control'], 'no-store')
+  await api.get('/api/v1/health').set('Origin', process.env.SITE).expect(200)
+  await api.get('/api/v1/student/dashboard').expect(401)
 })

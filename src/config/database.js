@@ -1,4 +1,4 @@
-import { env, invitationMode, production, validOrigin } from './env.js'
+import { env, invitationMode, production, validOrigin, validPortalProxySecret } from './env.js'
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { enforceIndexes, requiredIndexes } from './indexPolicy.js'
@@ -55,6 +55,9 @@ export function validateStartupConfiguration(config = env) {
     ![config.SITE, config.PORTAL].every((origin) => validOrigin(origin, isProduction))
   )
     throw new Error('Check JWT_SECRET, SITE and PORTAL')
+  if ((isProduction || config.PORTAL_PROXY_REQUIRED === '1') &&
+      (config.PORTAL_PROXY_REQUIRED !== '1' || !validPortalProxySecret(config.PORTAL_PROXY_SECRET)))
+    throw new Error('Check PORTAL_PROXY_REQUIRED and PORTAL_PROXY_SECRET')
   if (!config.MONGODB_URI) throw new Error('Check MONGODB_URI')
   if (!['legacy', 'invite'].includes(config.ACCOUNT_PROVISIONING_MODE ?? 'legacy'))
     throw new Error('Check account provisioning mode')

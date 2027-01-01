@@ -44,6 +44,40 @@ const cookieOf = (response) => {
   return cookies[0].split(';')[0]
 }
 
+test('durable login pressure preserves an independent network and bounds concurrent guessing', { timeout: 45000 }, async t => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d*\/schoolhub_test\?replicaSet=test$/)
+  Object.assign(env, { MONGODB_URI: uri, AUTH_RATE_KEY: secret(),
+    PORTAL_PROXY_REQUIRED: '1', PORTAL_PROXY_SECRET: secret() })
+  t.after(() => {
+    for (const key of ['AUTH_RATE_KEY', 'PORTAL_PROXY_REQUIRED', 'PORTAL_PROXY_SECRET']) delete env[key]
+  })
+  await connect()
+  const password = 'Synthetic-correct-password'
+  const wrong = 'Synthetic-wrong-password'
+  const passwordHash = await bcrypt.hash(password, 12)
+  const user = await User.create({ role: 'student', name: 'Synthetic Student', email: 'victim@example.test', passwordHash })
+  await User.create({ role: 'student', name: 'Pending Student', email: 'pending@example.test', activationState: 'pending', passwordHash })
+  await User.create({ role: 'student', name: 'Archived Student', email: 'archived@example.test', archived: true, passwordHash })
+  const signIn = (network, email = user.email, input = wrong) =>
+    api.post(auth + '/login').set('Origin', env.PORTAL).set('X-Portal', '1')
+      .set('X-SchoolHub-Proxy-Secret', env.PORTAL_PROXY_SECRET).set('X-SchoolHub-Client-IP', network)
+      .set('X-Forwarded-For', '198.51.100.1').send({ email, password: input })
+  const compare = t.mock.method(bcrypt, 'compare')
+  const first = await Promise.all(Array.from({ length: 8 }, () => signIn('192.0.2.1').expect(401)))
+  assert.equal(compare.mock.callCount(), 5)
+  await Promise.all(Array.from({ length: 5 }, () => signIn('192.0.2.2').expect(401)))
+  await Promise.all(Array.from({ length: 3 }, () => signIn('192.0.2.3').expect(401)))
+  assert.equal(compare.mock.callCount(), 11)
+  const valid = await signIn('192.0.2.4', user.email, password).expect(200)
+  assert.ok(cookieOf(valid))
+  for (const email of ['unknown@example.test', 'pending@example.test', 'archived@example.test']) {
+    const denied = await signIn('192.0.2.5', email, password).expect(401)
+    assert.deepEqual(denied.body, first[0].body)
+  }
+})
+
 test('health is registered once and all academic operations require admin', async () => {
   const keys = contract.map((r) => r.method + ' ' + r.path)
   assert.equal(new Set(keys).size, keys.length)

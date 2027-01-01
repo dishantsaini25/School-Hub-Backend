@@ -279,6 +279,9 @@ export function loadRegression() {
     assert.ok(index >= 0, 'D16 placement anchor: ' + after)
     ordered.splice(index + 1, 0, { contract, runtime, after })
   }
+  // The approved Enquiry replay adds a success status to the original metadata.
+  const enquirySubmission = ordered.find(({ contract }) => operationKey(contract) === 'POST /public/enquiries')
+  enquirySubmission.contract = { ...enquirySubmission.contract, alternateSuccessStatuses: [200] }
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

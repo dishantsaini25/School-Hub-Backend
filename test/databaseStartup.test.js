@@ -30,7 +30,8 @@ test('startup validates local invitation prerequisites without contacting a prov
   const brevo = { ...mock, EMAIL_TRANSPORT: 'brevo', EMAIL_FROM_ADDRESS: 'office@example.test',
     EMAIL_FROM_NAME: 'Synthetic School', BREVO_API_KEY: 'synthetic-provider-key',
     BREVO_TRACKING_OPTOUT_CONFIRMED: '1', EMAIL_TEST_RECIPIENTS: 'approved@example.test' }
-  const production = { NODE_ENV: 'production', SITE: 'https://school.example.test', PORTAL: 'https://portal.example.test' }
+  const production = { NODE_ENV: 'production', SITE: 'https://school.example.test', PORTAL: 'https://portal.example.test',
+    PORTAL_PROXY_REQUIRED: '1', PORTAL_PROXY_SECRET: 'p'.repeat(48) }
   assert.doesNotThrow(() => validateStartupConfiguration(legacy))
   assert.doesNotThrow(() => validateStartupConfiguration(mock))
   assert.doesNotThrow(() => validateStartupConfiguration(brevo))
@@ -47,6 +48,18 @@ test('startup validates local invitation prerequisites without contacting a prov
     { EMAIL_FROM_ADDRESS: 'invalid' }, { BREVO_API_KEY: 'invalid key' }, { EMAIL_FROM_NAME: ' ' },
     { EMAIL_TEST_RECIPIENTS: 'not-an-address' },
   ]) assert.throws(() => validateStartupConfiguration({ ...brevo, ...change }), /email delivery|Check Brevo/)
+})
+
+test('production startup requires authenticated portal network forwarding', () => {
+  const config = { NODE_ENV: 'production', PORTAL: 'https://portal.example.test', SITE: 'https://school.example.test',
+    JWT_SECRET: 'j'.repeat(48), AUTH_RATE_KEY: 'r'.repeat(32), MONGODB_URI: 'mongodb://127.0.0.1:1/schoolhub_test',
+    PORTAL_PROXY_REQUIRED: '1', PORTAL_PROXY_SECRET: 'p'.repeat(48) }
+  assert.doesNotThrow(() => validateStartupConfiguration(config))
+  for (const overrides of [{ PORTAL_PROXY_REQUIRED: undefined }, { PORTAL_PROXY_REQUIRED: '0' },
+    { PORTAL_PROXY_SECRET: undefined }, { PORTAL_PROXY_SECRET: ' '.repeat(48) }, { PORTAL_PROXY_SECRET: 'short' }]) {
+    assert.throws(() => validateStartupConfiguration({ ...config, ...overrides }), /PORTAL_PROXY/)
+  }
+  assert.throws(() => validateStartupConfiguration({ ...config, PORTAL: config.PORTAL + '/' }), /PORTAL/)
 })
 
 test('verify-mode refuses a fresh disposable target and performs no DDL', { timeout: 45000 }, async (t) => {

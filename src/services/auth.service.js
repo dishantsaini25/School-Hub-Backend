@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { randomUUID } from 'node:crypto'
+import { ipKeyGenerator } from 'express-rate-limit'
 import { env, production } from '../config/env.js'
 import { Login } from '../models/login.model.js'
 import { User } from '../models/user.model.js'
@@ -83,9 +84,15 @@ function issue(user, session, token, { defer }) {
 }
 
 export async function login(input) {
-  await enforceAuthQuota('login-network', input.network, 15, 60_000)
-  const passesQuota = await takeAuthQuota('login-email', input.body.email, 10, 900_000)
-  check(passesQuota, 401, 'Check your login')
+  const network = ipKeyGenerator(input.network)
+  const pair = [input.body.email, network]
+  const now = Date.now()
+  await enforceAuthQuota('login-network', network, 15, 60_000)
+  check(await takeAuthQuota('login-email-network', pair, 5, 900_000, now), 401, 'Check your login')
+  const underAccountThreshold = await takeAuthQuota('login-email', input.body.email, 10, 900_000, now)
+  // During account-wide pressure, an independent network still gets one attempt.
+  check(underAccountThreshold || await takeAuthQuota('login-email-pressure-network', pair, 1, 900_000, now),
+    401, 'Check your login')
   return runWrite(input, { action: 'POST /auth/login' }, async (attempt) => {
     const { body } = attempt
     const user = await User.findOne({ email: body.email, ...interactive }).select(
