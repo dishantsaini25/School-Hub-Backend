@@ -1,6 +1,8 @@
-import { env, origins, production, validOrigin } from './env.js'
+import { env, invitationMode, production, validOrigin } from './env.js'
 import mongoose from 'mongoose'
+import { z } from 'zod'
 import { enforceIndexes, requiredIndexes } from './indexPolicy.js'
+import { emailDeliveryReady } from '../services/emailOutbox.service.js'
 
 // Mongoose binds operations inside the callback to the current session.
 mongoose.set('transactionAsyncLocalStorage', true)
@@ -44,21 +46,36 @@ async function connectTarget(uri, mode, expectedName) {
 
 export const connectVerifiedTarget = (uri, expectedName) => connectTarget(uri, 'verify', expectedName)
 
-export async function connect() {
+const senderAddress = z.email()
+
+export function validateStartupConfiguration(config = env) {
+  const isProduction = config.NODE_ENV === 'production'
   if (
-    !env.JWT_SECRET ||
-    env.JWT_SECRET.length < 40 ||
-    !origins.every(validOrigin)
+    (config.JWT_SECRET?.length ?? 0) < 40 ||
+    ![config.SITE, config.PORTAL].every((origin) => validOrigin(origin, isProduction))
   )
     throw new Error('Check JWT_SECRET, SITE and PORTAL')
-  if (!env.MONGODB_URI) throw new Error('Check MONGODB_URI')
-  if (!['legacy', 'invite'].includes(env.ACCOUNT_PROVISIONING_MODE ?? 'legacy'))
+  if (!config.MONGODB_URI) throw new Error('Check MONGODB_URI')
+  if (!['legacy', 'invite'].includes(config.ACCOUNT_PROVISIONING_MODE ?? 'legacy'))
     throw new Error('Check account provisioning mode')
-  if (production && (env.AUTH_RATE_KEY?.length ?? 0) < 32)
+  if ((isProduction || invitationMode(config)) && (config.AUTH_RATE_KEY?.trim().length ?? 0) < 32)
     throw new Error('Authentication rate key is required')
-  if (env.RAZORPAY_KEY_ID && !env.RAZORPAY_KEY_ID.startsWith('rzp_test_'))
+  if (config.RAZORPAY_KEY_ID && !config.RAZORPAY_KEY_ID.startsWith('rzp_test_'))
     throw new Error('Only test keys allowed')
+  if (!invitationMode(config)) return
+  if (!emailDeliveryReady(config))
+    throw new Error('Invitation mode requires email delivery and a valid outbox encryption key')
+  if (config.EMAIL_TRANSPORT === 'brevo' && (
+    !senderAddress.safeParse(config.EMAIL_FROM_ADDRESS).success ||
+    !config.EMAIL_FROM_NAME.trim() || /[\x00-\x1f\x7f]/.test(config.EMAIL_FROM_NAME) ||
+    !/^[\x21-\x7e]+$/.test(config.BREVO_API_KEY) ||
+    (!isProduction && !config.EMAIL_TEST_RECIPIENTS.split(',')
+      .every((recipient) => senderAddress.safeParse(recipient.trim()).success))
+  )) throw new Error('Check Brevo sender, credential format and test recipient configuration')
+}
 
+export async function connect() {
+  validateStartupConfiguration()
   const isolatedTest = env.NODE_ENV === 'test' &&
     /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/.test(env.MONGODB_URI)
   await connectTarget(env.MONGODB_URI, env.DB_INDEX_MODE ?? (isolatedTest ? 'local-init' : 'verify'),

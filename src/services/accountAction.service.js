@@ -90,17 +90,27 @@ export async function forgotPassword(input) {
     requireEmailDelivery()
     await enforceAuthQuota('forgot-network', input.network, 10, 900_000)
     if (await takeAuthQuota('forgot-email', input.body.email, 3, 3_600_000)) {
-      await runWrite(input, { action: 'POST /auth/forgot-password', auditMode: 'custom' }, async ({ body }) => {
-        const user = await User.findOne({ email: body.email, ...interactive, emailVerifiedAt: { $type: 'date' } })
-        if (user && emailDeliveryReady(env, user.email)) {
+      let writeStage
+      try {
+        await runWrite(input, { action: 'POST /auth/forgot-password', auditMode: 'custom' }, async ({ body }) => {
+          // A retry starts with a fresh eligibility read. Preserve errors from shared infrastructure.
+          writeStage = undefined
+          const user = await User.findOne({ email: body.email, ...interactive, emailVerifiedAt: { $type: 'date' } })
+          if (!user || !emailDeliveryReady(env, user.email)) return
+          writeStage = 'issue'
           await issueAccountAction(user, 'password-reset', user.email)
+          writeStage = 'audit'
           await audit(null, 'POST /auth/forgot-password', user.id)
-        }
-      })
+          writeStage = 'commit'
+        })
+      } catch (error) {
+        if (!writeStage) throw error
+        console.error('Account recovery write failed', writeStage)
+      }
     }
     return accepted
   } finally {
-    await delay(Math.max(0, 200 + randomInt(0, 41) - (Date.now() - start)))
+    await delay(Math.max(0, 300 + randomInt(0, 51) - (Date.now() - start)))
   }
 }
 

@@ -176,6 +176,22 @@ test('session transactions', { timeout: 90000 }, async (t) => {
     if (rotation.status === 200) await profile(rotation.body.data.accessToken).expect(401)
   })
 
+  await t.test('logout-all requires the rotated bearer and revokes the other device', async () => {
+    const first = await login().expect(200)
+    const other = await login().expect(200)
+    const latest = await refresh(cookieOf(first)).expect(200)
+    const revoke = (response) => api.post(auth + '/logout-all').set('X-Portal', '1')
+      .auth(response.body.data.accessToken, { type: 'bearer' }).send({})
+    const refused = await revoke(first).expect(401)
+    assert.equal(refused.headers['set-cookie'], undefined)
+    await profile(other.body.data.accessToken).expect(200)
+    await revoke(latest).expect(200)
+    await profile(other.body.data.accessToken).expect(401)
+    await refresh(cookieOf(other)).expect(401)
+    await profile(latest.body.data.accessToken).expect(401)
+    assert.equal(await active(), 0)
+  })
+
   await t.test('logout-all revokes a login that commits before its serialization point', async (st) => {
     const first = await login().expect(200)
     const update = User.updateOne

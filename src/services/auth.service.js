@@ -166,9 +166,11 @@ export const revokeSessions = (userId) => Login.updateMany({ userId, ...active }
 
 export async function replacePassword(user, password, eventId = randomUUID()) {
   user.passwordHash = await bcrypt.hash(password, 12)
+  user.pendingEmail = undefined
   await user.save()
   await revokeSessions(user.id)
   await revokeAccountActions(user.id, 'password-reset')
+  await revokeAccountActions(user.id, 'email-change')
   if (user.emailVerifiedAt && emailDeliveryReady(env, user.email)) {
     await enqueueEmail({ eventKey: 'credential-notice/' + eventId, templateKey: 'password-changed',
       recipient: user.email, userId: user.id })

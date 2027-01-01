@@ -11,6 +11,7 @@ Object.assign(process.env, { DOTENV_CONFIG_PATH: devNull, NODE_ENV: 'test', JWT_
   PORTAL: 'http://localhost:5173', SITE: 'http://localhost:3000', ENQUIRY_IDEMPOTENCY_REQUIRED: '1' })
 const { app } = await import('../src/app.js')
 const { Enquiry, Audit } = await import('../src/models/index.js')
+const { digest } = await import('../src/utils/crypto.util.js')
 const api = request(app)
 const path = '/api/v1/public/enquiries'
 
@@ -42,4 +43,16 @@ test('Enquiry creation and replay share a ticket with proof-gated read-only reco
   assert.notEqual(saved.submissionKeyHash, key)
   assert.notEqual(saved.recoveryTokenHash, token)
   assert.ok(!Object.hasOwn(saved.toJSON(), 'recoveryTokenHash'))
+
+  const collisionKey = random()
+  const collisionId = digest('schoolhub/enquiry/key/' + collisionKey).slice(0, 24)
+  const legacyRow = await Enquiry.create({ _id: collisionId, ...body, message: 'Original legacy enquiry' })
+  const collision = (call) => call.set('Idempotency-Key', collisionKey).set('X-Enquiry-Token', random())
+  for (const response of [
+    await collision(api.get(path + '/recovery')).expect(404),
+    await collision(api.post(path)).send(body).expect(404),
+  ]) assert.ok(!JSON.stringify(response.body).includes(collisionId))
+  assert.equal((await Enquiry.findById(collisionId)).message, legacyRow.message)
+  assert.equal(await Enquiry.countDocuments(), 2)
+  assert.equal(await Audit.countDocuments({ action: 'POST /public/enquiries' }), 1)
 })

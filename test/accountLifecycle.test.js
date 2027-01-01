@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import bcrypt from 'bcryptjs'
 import mongoose from 'mongoose'
@@ -30,6 +31,9 @@ const post = (operation, body, bearer) => {
 const profile = (bearer) => api.get(auth + '/me').auth(bearer, { type: 'bearer' })
 const cookie = (response) => response.headers['set-cookie'][0].split(';')[0]
 const refresh = (value) => post('refresh', {}).set('Cookie', value)
+const signIn = async (user) => (await post('login', { email: user.email, password }).expect(200)).body.data.accessToken
+const changeOwn = (bearer) => api.patch(auth + '/password').auth(bearer, { type: 'bearer' })
+  .send({ currentPassword: password, newPassword: replacement })
 
 async function proofFor(userId, purpose) {
   const row = await AccountActionToken.findOne({ userId, purpose, state: 'issued' }).select('+tokenHash')
@@ -128,4 +132,138 @@ test('invitation, mailbox proof, password reset and account revocation on the is
     .send({ reason: 'Test restore' }).expect(200)
   assert.equal(restored.body.data.activationState, 'pending')
   await post('login', { email: 'pending@example.test', password }).expect(401)
+})
+
+test('password replacement invalidates pending mailbox changes as one transaction', { timeout: 90000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri)
+  for (const model of [User, AccountActionToken, EmailOutbox, Login, Audit]) await model.init()
+  const passwordHash = await bcrypt.hash(password, 4)
+  const createUser = (name, role = 'teacher') => User.create({
+    role, name, email: name + '@example.test', passwordHash, emailVerifiedAt: new Date(),
+  })
+  const operator = await signIn(await createUser('operator', 'admin'))
+  const staffReset = (user) => api.patch(admin + '/' + user.id + '/password')
+    .auth(operator, { type: 'bearer' }).send({ newPassword: replacement, reason: 'Synthetic recovery' })
+  const pendingChange = async (label) => {
+    const user = await createUser(label)
+    const bearer = await signIn(user)
+    const newEmail = label + '@destination.example.test'
+    await post('email-change', { newEmail, currentPassword: password }, bearer).expect(200)
+    return { user, bearer, newEmail, ...await proofFor(user.id, 'email-change') }
+  }
+  const confirm = (token) => post('confirm-email-change', { token })
+
+  for (const flow of ['public reset', 'signed-in change', 'staff reset']) {
+    await t.test(flow + ' revokes the previous mailbox proof', async () => {
+      const { user, bearer, row, token } = await pendingChange(flow.replaceAll(' ', '-'))
+      if (flow === 'public reset') {
+        await post('forgot-password', { email: user.email }).expect(200)
+        const reset = await proofFor(user.id, 'password-reset')
+        await post('reset-password', { token: reset.token, newPassword: replacement }).expect(200)
+      } else if (flow === 'signed-in change') {
+        await changeOwn(bearer).expect(200)
+      } else {
+        await staffReset(user).expect(200)
+      }
+      await confirm(token).expect(400)
+      await profile(bearer).expect(401)
+      const saved = await User.findById(user.id).select('+pendingEmail')
+      assert.equal(saved.email, user.email)
+      assert.equal(saved.pendingEmail, undefined)
+      assert.equal((await AccountActionToken.findById(row.id)).state, 'revoked')
+    })
+  }
+
+  await t.test('mailbox confirmation and staff password replacement serialize', async () => {
+    const { user, bearer, newEmail, row, token } = await pendingChange('overlap')
+    const [confirmation, reset] = await Promise.all([confirm(token), staffReset(user)])
+    assert.equal(reset.status, 200)
+    assert.ok([200, 400].includes(confirmation.status))
+    const saved = await User.findById(user.id).select('+passwordHash +pendingEmail')
+    assert.equal(saved.pendingEmail, undefined)
+    assert.equal(saved.email, confirmation.status === 200 ? newEmail : user.email)
+    assert.equal((await AccountActionToken.findById(row.id)).state, confirmation.status === 200 ? 'consumed' : 'revoked')
+    assert.equal(await bcrypt.compare(replacement, saved.passwordHash), true)
+    await confirm(token).expect(400)
+    await profile(bearer).expect(401)
+  })
+
+  await t.test('audit failure rolls back password, pending proof, notice and revocations', async (st) => {
+    const { user, bearer, newEmail, row, token } = await pendingChange('rollback')
+    const create = Audit.create
+    const audit = st.mock.method(Audit, 'create', function (entry) {
+      if (entry.action === 'PATCH /auth/password') throw new Error('Synthetic audit fault')
+      return create.call(this, entry)
+    })
+    const jobs = await EmailOutbox.countDocuments({ userId: user.id })
+    const result = await changeOwn(bearer).expect(500)
+    audit.mock.restore()
+    assert.equal(result.headers['set-cookie'], undefined)
+    assert.equal(await EmailOutbox.countDocuments({ userId: user.id }), jobs)
+    await profile(bearer).expect(200)
+    const saved = await User.findById(user.id).select('+passwordHash +pendingEmail')
+    assert.equal(saved.passwordHash, passwordHash)
+    assert.equal(saved.pendingEmail.email, newEmail)
+    assert.equal((await AccountActionToken.findById(row.id)).state, 'issued')
+    await confirm(token).expect(200)
+    assert.equal((await User.findById(user.id)).email, newEmail)
+  })
+})
+
+test('recovery acknowledgements are uniform across eligibility and scoped write faults', { timeout: 90000 }, async (t) => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri)
+  for (const model of [User, AccountActionToken, EmailOutbox, Login, Audit]) await model.init()
+  const passwordHash = await bcrypt.hash(password, 4)
+  const createUser = (label, verified = true) => User.create({
+    role: 'teacher', name: label, email: label + '@example.test', passwordHash,
+    emailVerifiedAt: verified ? new Date() : undefined,
+  })
+  const requestRecovery = async (email, status = 200) => {
+    const start = Date.now()
+    const { body } = await post('forgot-password', { email }).expect(status)
+    assert.ok(Date.now() - start >= 250, 'Branch should receive the common delay floor')
+    return body
+  }
+  const unknown = await requestRecovery('unknown@example.test')
+  const unverified = await createUser('unverified', false)
+  const eligible = await createUser('eligible')
+  assert.deepEqual(unknown, { success: true, message: 'OK', data: { accepted: true } })
+  assert.deepEqual(await requestRecovery(unverified.email), unknown)
+  assert.deepEqual(await requestRecovery(eligible.email), unknown)
+  assert.equal(await AccountActionToken.countDocuments({ userId: unverified.id }), 0)
+  assert.equal(await AccountActionToken.countDocuments({ userId: eligible.id, state: 'issued' }), 1)
+  assert.equal(await EmailOutbox.countDocuments({ userId: eligible.id }), 1)
+
+  for (const [label, model, stage] of [
+    ['token', AccountActionToken, 'issue'], ['outbox', EmailOutbox, 'issue'], ['audit', Audit, 'audit'],
+  ]) await t.test(label + ' failure rolls back and acknowledges', async (st) => {
+    const user = await createUser('fault-' + label)
+    const fault = st.mock.method(model, 'create', async () => {
+      await delay(25)
+      throw new Error('Synthetic failure with sensitive detail ' + user.email)
+    })
+    const log = st.mock.method(console, 'error', () => {})
+    assert.deepEqual(await requestRecovery(user.email), unknown)
+    assert.equal(fault.mock.callCount(), 1)
+    assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [['Account recovery write failed', stage]])
+    assert.equal(await AccountActionToken.countDocuments({ userId: user.id }), 0)
+    assert.equal(await EmailOutbox.countDocuments({ userId: user.id }), 0)
+    assert.equal(await Audit.countDocuments({ target: user.id }), 0)
+  })
+
+  await t.test('shared account lookup outage remains an infrastructure error', async (st) => {
+    st.mock.method(User, 'findOne', () => { throw new Error('Synthetic shared lookup failure') })
+    const log = st.mock.method(console, 'error', () => {})
+    const outages = await Promise.all([
+      requestRecovery(eligible.email, 500), requestRecovery('unknown@example.test', 500),
+    ])
+    assert.deepEqual(outages[0], outages[1])
+    assert.equal(log.mock.callCount(), 2)
+  })
 })

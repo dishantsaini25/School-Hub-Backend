@@ -126,9 +126,22 @@ test('legacy model fingerprints and the D16 lifecycle schema match their approve
     positive: z.toJSONSchema(positive, { io: 'input' }),
   }))
   const expected = globalThis.structuredClone(baseline.fingerprints)
-  const user = expected.models.find(({ name }) => name === 'User')
-  user.paths = user.paths.filter(({ field }) => field !== 'passwordHash')
-  assert.deepEqual(normalizeEncoded(rawToEncoded(actual)), expected)
+  const encoded = normalizeEncoded(rawToEncoded(actual))
+  const passwordPath = ({ models }) => models.find(({ name }) => name === 'User')
+    .paths.find(({ field }) => field === 'passwordHash')
+  const currentPassword = passwordPath(encoded)
+  const historicalPassword = passwordPath(expected)
+  // The path remains required when the account is interactive. The validator
+  // descriptor and its position, rather than its captured condition, stay in parity.
+  assert.equal(currentPassword.options.required, false)
+  assert.equal(historicalPassword.options.required, true)
+  assert.equal(historicalPassword.originalRequired, true)
+  const requiredCondition = currentPassword.originalRequired[MARKER]
+  assert.equal(requiredCondition.kind, 'function')
+  assert.equal(requiredCondition.name, 'requiresPassword')
+  currentPassword.options.required = historicalPassword.options.required
+  currentPassword.originalRequired = historicalPassword.originalRequired
+  assert.deepEqual(encoded, expected)
 })
 
 function assertLifecycleModels() {
@@ -154,6 +167,7 @@ function assertLifecycleModels() {
   assert.equal(User.schema.path('passwordHash').options.select, false)
   const sample = { name: 'Synthetic', role: 'student', email: 'synthetic@example.invalid' }
   assert.ok(new User(sample).validateSync().errors.passwordHash)
+  assert.ok(new User({ ...sample, activationState: 'active' }).validateSync().errors.passwordHash)
   assert.equal(new User({ ...sample, activationState: 'pending' }).validateSync(), undefined)
   assert.equal(Login.schema.path('rotation').options.min, 0)
   for (const field of lifecycleDelta.paths.Enquiry) assert.equal(Enquiry.schema.path(field).options.select, false)
@@ -369,8 +383,7 @@ function inspectModels(mongoose, baselineRegistry) {
       const paths=Object.entries(s.paths)
         // The approved embedded identity is verified separately before comparing the existing fields.
         .filter(([field]) => name !== 'Media' || field !== 'providerIdentity')
-        .filter(([field]) => !lifecycleDelta.paths[name]?.includes(field) &&
-          (name !== 'User' || field !== 'passwordHash'))
+        .filter(([field]) => !lifecycleDelta.paths[name]?.includes(field))
         .map(([field, path])=>({field,...fp(path,name+'.'+field)}))
       for (const required of ['_id','archived','archiveReason','updatedAt','createdAt','__v']) {
         fail(paths.some(x=>x.field===required),'Missing shared schema path '+name+'.'+required)

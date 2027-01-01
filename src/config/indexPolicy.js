@@ -9,6 +9,7 @@ const deferredEnquiryIndexes = new Set([
 export function requiredIndexes(models) {
   return Object.values(models).map((Model) => ({
     collection: Model.collection.name,
+    ...(Model.modelName === 'EmailOutbox' && { rejectUnexpectedTtl: true }),
     indexes: Model.schema.indexes().flatMap(([key, options]) => {
       const name = options.name ?? Object.entries(key).flat().join('_')
       if (Model.modelName === 'Enquiry' && deferredEnquiryIndexes.has(name)) return []
@@ -29,13 +30,17 @@ function equivalent(actual, expected) {
 export async function enforceIndexes(db, manifest, { create = false } = {}) {
   const collections = new Set((await db.listCollections({}, { nameOnly: true }).toArray())
     .map(({ name }) => name))
-  for (const { collection, indexes } of manifest) {
+  for (const { collection, indexes, rejectUnexpectedTtl } of manifest) {
     if (!collections.has(collection)) {
       if (!create) throw new Error('Required collection missing: ' + collection)
       await db.createCollection(collection)
     }
     const target = db.collection(collection)
     const actual = await target.listIndexes().toArray()
+    if (rejectUnexpectedTtl && actual.some((index) => index.expireAfterSeconds !== undefined &&
+        !indexes.some((expected) => expected.name === index.name && expected.expireAfterSeconds !== undefined))) {
+      throw new Error('Required index policy violation: ' + collection + ' allows TTL only on purgeAt')
+    }
     for (const expected of indexes) {
       const found = actual.find(({ name }) => name === expected.name)
       if (found && equivalent(found, expected)) continue
