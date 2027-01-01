@@ -213,7 +213,7 @@ test('password replacement invalidates pending mailbox changes as one transactio
   })
 })
 
-test('recovery acknowledgements are uniform across eligibility and scoped write faults', { timeout: 90000 }, async (t) => {
+test('recovery distinguishes scoped issuance conflicts from shared transaction failures', { timeout: 90000 }, async (t) => {
   const uri = await startReplica(t)
   if (!uri) return
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
@@ -240,30 +240,125 @@ test('recovery acknowledgements are uniform across eligibility and scoped write 
   assert.equal(await AccountActionToken.countDocuments({ userId: eligible.id, state: 'issued' }), 1)
   assert.equal(await EmailOutbox.countDocuments({ userId: eligible.id }), 1)
 
-  for (const [label, model, stage] of [
-    ['token', AccountActionToken, 'issue'], ['outbox', EmailOutbox, 'issue'], ['audit', Audit, 'audit'],
+  const { ClientSession, MongoNetworkError, MongoServerError } = mongoose.mongo
+  const internal = { success: false, code: 'INTERNAL', message: 'INTERNAL', fieldErrors: {} }
+  const assertRecoveryRows = async (user, count = 0) => {
+    assert.equal(await AccountActionToken.countDocuments({ userId: user.id }), count)
+    assert.equal(await EmailOutbox.countDocuments({ userId: user.id }), count)
+    assert.equal(await Audit.countDocuments({ target: user.id }), count)
+  }
+  t.beforeEach(() => { process.env.AUTH_RATE_KEY = random() })
+  for (const [label, model, uniqueKey] of [
+    ['token', AccountActionToken, ({ userId, purpose }) => ({ userId, purpose })],
+    ['outbox', EmailOutbox, ({ eventKey }) => ({ eventKey })],
   ]) await t.test(label + ' failure rolls back and acknowledges', async (st) => {
     const user = await createUser('fault-' + label)
-    const fault = st.mock.method(model, 'create', async () => {
+    const fault = st.mock.method(model, 'create', async (record) => {
       await delay(25)
-      throw new Error('Synthetic failure with sensitive detail ' + user.email)
+      const keyValue = uniqueKey(record)
+      const keyPattern = Object.fromEntries(Object.keys(keyValue).map((field) => [field, 1]))
+      throw new MongoServerError({ code: 11000, keyPattern, keyValue, message: 'Synthetic detail ' + user.email })
     })
     const log = st.mock.method(console, 'error', () => {})
     assert.deepEqual(await requestRecovery(user.email), unknown)
     assert.equal(fault.mock.callCount(), 1)
-    assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [['Account recovery write failed', stage]])
-    assert.equal(await AccountActionToken.countDocuments({ userId: user.id }), 0)
-    assert.equal(await EmailOutbox.countDocuments({ userId: user.id }), 0)
-    assert.equal(await Audit.countDocuments({ target: user.id }), 0)
+    assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args), [['Account recovery issuance conflict', label]])
+    await assertRecoveryRows(user)
   })
 
-  await t.test('shared account lookup outage remains an infrastructure error', async (st) => {
-    st.mock.method(User, 'findOne', () => { throw new Error('Synthetic shared lookup failure') })
+  async function sharedFailure(st, label, { committed = false } = {}) {
+    const verified = await createUser(label)
     const log = st.mock.method(console, 'error', () => {})
-    const outages = await Promise.all([
-      requestRecovery(eligible.email, 500), requestRecovery('unknown@example.test', 500),
-    ])
-    assert.deepEqual(outages[0], outages[1])
-    assert.equal(log.mock.callCount(), 2)
+    for (const user of [verified, unverified]) {
+      assert.deepEqual(await requestRecovery(user.email, 500), internal)
+      await assertRecoveryRows(user, user === verified && committed ? 1 : 0)
+    }
+    assert.deepEqual(log.mock.calls.map(({ arguments: args }) => args.slice(0, 2)),
+      [['POST', '/auth/forgot-password'], ['POST', '/auth/forgot-password']])
+  }
+
+  function failTransactionWork(st, afterWork) {
+    const withTransaction = ClientSession.prototype.withTransaction
+    return st.mock.method(ClientSession.prototype, 'withTransaction', function (work, ...options) {
+      return withTransaction.call(this, async (session) => {
+        await work(session)
+        assert.ok(session.inTransaction())
+        afterWork(session)
+      }, ...options)
+    })
+  }
+
+  function transactionClock(st) {
+    const now = globalThis.performance.now.bind(globalThis.performance)
+    let offset = 0
+    st.mock.method(globalThis.performance, 'now', () => now() + offset)
+    // Advance the driver's monotonic deadline without altering the endpoint's wall-clock delay.
+    return () => { offset += 121_000 }
+  }
+
+  await t.test('shared account lookup outage remains an infrastructure error', async (st) => {
+    const lookup = st.mock.method(User.collection, 'findOne', (_filter, { session }) => {
+      assert.ok(session.inTransaction())
+      throw new MongoNetworkError('Synthetic shared lookup failure')
+    })
+    await sharedFailure(st, 'lookup')
+    assert.equal(lookup.mock.callCount(), 2)
+  })
+
+  await t.test('shared transaction execution failure rolls back either eligibility path', async (st) => {
+    const fault = failTransactionWork(st, () => { throw new MongoNetworkError('Synthetic execution failure') })
+    await sharedFailure(st, 'execution')
+    assert.equal(fault.mock.callCount(), 2)
+  })
+
+  await t.test('shared commit failure after either lookup uses the same error envelope', async (st) => {
+    const commit = st.mock.method(ClientSession.prototype, 'commitTransaction', async function () {
+      assert.ok(this.inTransaction())
+      await this.abortTransaction()
+      throw new MongoServerError({ code: 251, message: 'Synthetic shared commit failure' })
+    })
+    await sharedFailure(st, 'commit')
+    assert.equal(commit.mock.callCount(), 2)
+  })
+
+  await t.test('exhausting transient retries propagates through the real transaction boundary', async (st) => {
+    const expire = transactionClock(st)
+    const attempts = new WeakMap()
+    let total = 0
+    failTransactionWork(st, (session) => {
+      total++
+      if (attempts.has(session)) expire()
+      attempts.set(session, true)
+      const error = new MongoServerError({ code: 112, message: 'Synthetic transient conflict' })
+      error.addErrorLabel('TransientTransactionError')
+      throw error
+    })
+    await sharedFailure(st, 'transient')
+    assert.equal(total, 4)
+  })
+
+  await t.test('unknown commit outcome retries only commit and reports a shared failure', async (st) => {
+    const expire = transactionClock(st)
+    const commitTransaction = ClientSession.prototype.commitTransaction
+    const attempts = new WeakMap()
+    const commit = st.mock.method(ClientSession.prototype, 'commitTransaction', async function () {
+      if (attempts.has(this)) expire()
+      else await commitTransaction.call(this)
+      attempts.set(this, true)
+      const error = new MongoNetworkError('Synthetic lost commit acknowledgement')
+      error.addErrorLabel('UnknownTransactionCommitResult')
+      throw error
+    })
+    await sharedFailure(st, 'unknown-commit', { committed: true })
+    assert.equal(commit.mock.callCount(), 4)
+  })
+
+  await t.test('an outbox network failure is still infrastructure failure inside issuance', async (st) => {
+    const user = await createUser('outbox-unavailable')
+    const log = st.mock.method(console, 'error', () => {})
+    st.mock.method(EmailOutbox, 'create', () => { throw new MongoNetworkError('Synthetic outbox outage') })
+    assert.deepEqual(await requestRecovery(user.email, 500), internal)
+    await assertRecoveryRows(user)
+    assert.deepEqual(log.mock.calls[0].arguments, ['POST', '/auth/forgot-password', 'MongoNetworkError'])
   })
 })

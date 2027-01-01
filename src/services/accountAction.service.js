@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import bcrypt from 'bcryptjs'
+import mongoose from 'mongoose'
 import { env, invitationMode } from '../config/env.js'
 import { AccountActionToken } from '../models/accountActionToken.model.js'
 import { User } from '../models/user.model.js'
@@ -16,6 +17,29 @@ import { emailDeliveryReady, enqueueEmail } from './emailOutbox.service.js'
 const durations = { invite: 86_400_000, 'password-reset': 900_000, 'email-change': 1_800_000 }
 const invalidLink = () => check(false, 400, 'This link is unavailable')
 const accepted = { accepted: true }
+
+class RecoveryIssuanceConflict extends Error {
+  constructor(part) {
+    super('Account recovery issuance conflict')
+    this.part = part
+  }
+}
+
+async function issueWrite(purpose, part, key, write) {
+  try {
+    return await write()
+  } catch (error) {
+    // Only a collision on this account's issued proof or its exact outbox event.
+    if (purpose === 'password-reset' && error instanceof mongoose.mongo.MongoServerError &&
+        error.code === 11000 && !error.errorLabels.length &&
+        Object.keys(error.keyPattern ?? {}).length === Object.keys(key).length &&
+        Object.entries(key).every(([field, value]) =>
+          error.keyPattern[field] === 1 && String(error.keyValue?.[field]) === value)) {
+      throw new RecoveryIssuanceConflict(part)
+    }
+    throw error
+  }
+}
 
 export function requireEmailDelivery(recipient) {
   check(emailDeliveryReady(env, recipient), 503, 'Email delivery unavailable')
@@ -33,18 +57,21 @@ export async function issueAccountAction(user, purpose, destinationEmail) {
   // Serialize across concurrent issuance, even when the old proof has already expired.
   const locked = await User.updateOne({ _id: user._id, archived: false },
     { $inc: { __v: 1 } }, { timestamps: false })
+  if (purpose === 'password-reset' && locked.modifiedCount !== 1) throw new RecoveryIssuanceConflict('account')
   check(locked.modifiedCount === 1, 409, 'Account unavailable')
   await revokeAccountActions(user.id, purpose)
   const token = secret()
   const expiresAt = new Date(now + durations[purpose])
-  const record = await AccountActionToken.create({
-    userId: user.id, purpose, destinationEmail, identityRevision: user.identityRevision ?? 0,
-    tokenHash: digest(token), state: 'issued', expiresAt, purgeAt: new Date(+expiresAt + 7 * 86_400_000),
-  })
-  await enqueueEmail({
-    eventKey: 'account-action/' + record.id, templateKey: purpose, recipient: destinationEmail,
+  const record = await issueWrite(purpose, 'token', { userId: user.id, purpose }, () =>
+    AccountActionToken.create({
+      userId: user.id, purpose, destinationEmail, identityRevision: user.identityRevision ?? 0,
+      tokenHash: digest(token), state: 'issued', expiresAt, purgeAt: new Date(+expiresAt + 7 * 86_400_000),
+    }))
+  const eventKey = 'account-action/' + record.id
+  await issueWrite(purpose, 'outbox', { eventKey }, () => enqueueEmail({
+    eventKey, templateKey: purpose, recipient: destinationEmail,
     expiresAt, token, userId: user.id, actionTokenId: record.id,
-  })
+  }))
   return expiresAt
 }
 
@@ -90,22 +117,16 @@ export async function forgotPassword(input) {
     requireEmailDelivery()
     await enforceAuthQuota('forgot-network', input.network, 10, 900_000)
     if (await takeAuthQuota('forgot-email', input.body.email, 3, 3_600_000)) {
-      let writeStage
       try {
         await runWrite(input, { action: 'POST /auth/forgot-password', auditMode: 'custom' }, async ({ body }) => {
-          // A retry starts with a fresh eligibility read. Preserve errors from shared infrastructure.
-          writeStage = undefined
           const user = await User.findOne({ email: body.email, ...interactive, emailVerifiedAt: { $type: 'date' } })
           if (!user || !emailDeliveryReady(env, user.email)) return
-          writeStage = 'issue'
           await issueAccountAction(user, 'password-reset', user.email)
-          writeStage = 'audit'
           await audit(null, 'POST /auth/forgot-password', user.id)
-          writeStage = 'commit'
         })
       } catch (error) {
-        if (!writeStage) throw error
-        console.error('Account recovery write failed', writeStage)
+        if (!(error instanceof RecoveryIssuanceConflict)) throw error
+        console.error('Account recovery issuance conflict', error.part)
       }
     }
     return accepted
