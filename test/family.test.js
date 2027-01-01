@@ -563,9 +563,12 @@ test('Family endpoint integration', { timeout: 120_000 }, async (t) => {
     title: 'Practice', description: 'Synthetic published practice',
     maxMarks: 10, dueDate: '2026-06-10', status: 'published',
   })
-  await Invoice.create({
-    ...invoiceFields, studentId: f.child.id, head: 'Books', amountPaise: 12_501, paid: false,
-  })
+  await Invoice.create([
+    { ...invoiceFields, studentId: f.child.id, head: 'Books', amountPaise: 12_501, paid: false },
+    { ...invoiceFields, studentId: f.child.id, head: 'Archived unpaid fee', amountPaise: 5_000, paid: false, archived: true },
+    { ...invoiceFields, studentId: f.noLeaveChild.id, head: 'Archived unpaid fee', amountPaise: 7_000, paid: false, archived: true },
+    { ...invoiceFields, studentId: f.noLeaveChild.id, head: 'Paid fee', amountPaise: 9_000, paid: true },
+  ])
 
   const childDashboard = dashboardPath(f.child.id)
   // Expected values come from the seed data and V4, independently of view().
@@ -580,10 +583,10 @@ test('Family endpoint integration', { timeout: 120_000 }, async (t) => {
     duePaise: 37_501,
   }
 
-  await t.test('dashboard: returns the current session view and only the child’s unpaid total', async () => {
+  await t.test('dashboard: sums only active unpaid invoices in the child’s mixed collection', async () => {
     expectData(await read(childDashboard, f.parentToken), currentDashboard)
   })
-  await t.test('dashboard: enrolled child with no unpaid invoices owes zero paise', async () => {
+  await t.test('dashboard: a child with only archived unpaid and paid invoices owes zero paise', async () => {
     expectData(await read(dashboardPath(f.noLeaveChild.id), f.parentToken), {
       name: 'Child Without Leaves', section: 'Synthetic Section', rollNo: 'CUR-02',
       attendancePercent: null, latestResult: null, assignments: 1, duePaise: 0,
@@ -1061,6 +1064,43 @@ async function admission(t, f, alternateSession, alternateSection) {
       assert.equal(Object.hasOwn(json(record), 'submissionKeyHash'), false)
       assert.equal(await Audit.countDocuments({ action: applicationAction, target: applicationId }), 1)
     })
+    await st.test('known and unknown guardian emails follow the same public flow without associating accounts', () =>
+      isolatedRate('POST', '/public/applications', async () => {
+        const related = [User, ParentLink, Enrollment, Invoice]
+        const before = await snapshot(related)
+        const fresh = newBody()
+        const receipts = []
+        for (const email of [f.parent.email, fresh.email]) {
+          const headers = credentials()
+          const body = { ...fresh, email: email.toUpperCase() }
+          const response = await submit(body, 201, headers)
+          const { applicationId } = response.body.data
+          assert.match(applicationId, /^[a-f0-9]{24}$/)
+          expectData(response.body, { applicationId })
+          const record = await Application.findById(applicationId).lean()
+          assert.equal(record.email, email)
+          assert.equal(record.status, 'submitted')
+          assert.equal(record.studentId, undefined)
+          assert.ok(!JSON.stringify(record).includes(f.parent.id))
+          receipts.push({ applicationId, body, headers })
+        }
+        assert.notEqual(receipts[0].applicationId, receipts[1].applicationId)
+        assert.deepEqual(await snapshot(related), before)
+
+        await noWrites(async () => {
+          const recoveryPath = publicApplications + '/recovery'
+          for (const [index, { applicationId, body, headers }] of receipts.entries()) {
+            const otherToken = receipts[1 - index].headers['X-Status-Token']
+            expectData((await submit(body, 200, headers)).body, { applicationId })
+            expectData((await send('get', recoveryPath, 200, { headers })).body, { applicationId })
+            expectData((await track(applicationId, headers['X-Status-Token'])).body, { status: 'submitted', invoice: null })
+            await rejected('get', recoveryPath, 403, 'Invalid tracking details',
+              { headers: { ...headers, 'X-Status-Token': otherToken } })
+            await rejected('get', statusPath(applicationId), 403, 'Invalid tracking details', { tracking: otherToken })
+          }
+        })
+      }))
+
     for (const [field, value, expected] of [
       ...['studentName', 'guardianName', 'email', 'classId'].map((key) => [key, undefined, requiredText]),
       ['studentName', ' ', emptyText], ['guardianName', 99, 'Invalid input: expected string, received number'],
@@ -1077,7 +1117,6 @@ async function admission(t, f, alternateSession, alternateSection) {
     for (const [label, changes, status, message] of [
       ['missing class', { classId: missingId() }, 404, 'Record unavailable'],
       ['archived class', { classId: archivedClass.id }, 404, 'Record unavailable'],
-      ['existing User email', { email: f.parent.email.toUpperCase() }, 409, 'Use a fresh demo email'],
     ]) {
       await st.test('rejects ' + label, () =>
         isolatedRate('POST', '/public/applications', () => noWrites(() =>

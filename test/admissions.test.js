@@ -21,7 +21,9 @@ Object.assign(process.env, {
 const { app } = await import('../src/app.js')
 const { familyRouter } = await import('../src/routers/family.router.js')
 const { Application, Audit, AcademicSession, Class, Invoice, Payment, User } = await import('../src/models/index.js')
+const { createApplication } = await import('../src/services/admission.service.js')
 const { digest } = await import('../src/utils/crypto.util.js')
+const { applicationSubmissionHeaders, createApplicationSchema } = await import('../src/validators/family.validator.js')
 const api = request(app)
 const applications = '/api/v1/public/applications'
 const recovery = applications + '/recovery'
@@ -48,6 +50,71 @@ function resetRate(method, path) {
   const { handle } = route.stack.find(({ handle }) => typeof handle.resetKey === 'function')
   for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) handle.resetKey(key)
 }
+
+test('offline public submission does not look up accounts and preserves its credential-bound replay', async (t) => {
+  const known = 'existing-parent@example.invalid'
+  const session = { id: '2'.repeat(24), isCurrent: true }
+  const rows = new Map()
+  t.mock.method(mongoose.connection, 'transaction', async (work) => work())
+  const accountLookup = t.mock.method(User, 'exists', async ({ email }) => email === known ? { _id: '3'.repeat(24) } : null)
+  t.mock.method(User, 'findOne', () => assert.fail('Public submission must not load an account'))
+  t.mock.method(Class, 'findOne', async ({ _id }) => _id === payload.classId ? { id: _id } : null)
+  t.mock.method(Class, 'findOneAndUpdate', async () => ({ id: payload.classId }))
+  t.mock.method(AcademicSession, 'findOne', async () => ({ _id: session.id }))
+  t.mock.method(AcademicSession, 'findOneAndUpdate', async () => session)
+  t.mock.method(Application, 'findOne', ({ submissionKeyHash }) => ({
+    select: async () => rows.get(submissionKeyHash),
+  }))
+  const create = t.mock.method(Application, 'create', async (fields) => {
+    const application = new Application(fields)
+    await application.validate()
+    rows.set(fields.submissionKeyHash, application)
+    return application
+  })
+  const audits = t.mock.method(Audit, 'create', async () => {})
+
+  const ids = []
+  for (const email of [known, 'new-parent@example.invalid']) {
+    const body = createApplicationSchema.body.parse({ ...payload, email: email.toUpperCase() })
+    const input = { body, submissionKey: randomHex(), statusToken: randomHex() }
+    const { data } = await createApplication(input)
+    const { applicationId } = data
+    assert.deepEqual(data, { created: true, applicationId })
+    ids.push(applicationId)
+    const stored = rows.get(digest(input.submissionKey))
+    assert.equal(stored.email, email)
+    assert.equal(stored.tokenHash, digest(input.statusToken))
+    assert.equal(stored.studentId, undefined)
+    assert.deepEqual((await createApplication(input)).data, { created: false, applicationId })
+    await assert.rejects(createApplication({ ...input, statusToken: randomHex() }),
+      { http: 403, message: 'Invalid tracking details' })
+    await assert.rejects(createApplication({ ...input, body: { ...body, guardianName: 'Changed name' } }),
+      { http: 409, message: 'Submission details do not match' })
+  }
+  await assert.rejects(createApplication({
+    body: { ...payload, classId: '4'.repeat(24) }, submissionKey: randomHex(), statusToken: randomHex(),
+  }), { http: 404, message: 'Record unavailable' })
+  assert.equal(new Set(ids).size, 2)
+  assert.equal(accountLookup.mock.callCount(), 0)
+  assert.equal(create.mock.callCount(), 2)
+  assert.deepEqual(audits.mock.calls.map(({ arguments: [row] }) => [row.action, row.target]),
+    ids.map((id) => [action, id]))
+})
+
+test('offline admissions validation rejects forged guardian fields and non-independent credentials', () => {
+  const body = createApplicationSchema.body
+  for (const fields of [{ parentId: '3'.repeat(24) }, { guardianId: '4'.repeat(24) }, { email: 'invalid' }]) {
+    assert.equal(body.safeParse({ ...payload, ...fields }).success, false)
+  }
+  assert.equal(createApplicationSchema.query.safeParse({ email: payload.email }).success, false)
+  const key = 'a'.repeat(64)
+  const token = 'b'.repeat(64)
+  const valid = { 'idempotency-key': [key], 'x-status-token': [token] }
+  assert.deepEqual(applicationSubmissionHeaders.parse(valid), valid)
+  for (const invalid of [{ ...valid, 'x-status-token': [key] }, { 'idempotency-key': [key] }]) {
+    assert.equal(applicationSubmissionHeaders.safeParse(invalid).success, false)
+  }
+})
 
 test('admissions credential headers are validated without any credential values in errors', async () => {
   const key = 'a'.repeat(64)
@@ -111,7 +178,13 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
   if (!uri) return
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   await mongoose.connect(uri, { autoCreate: false, autoIndex: false })
+  assert.equal(mongoose.connection.host, '127.0.0.1')
   assert.equal(mongoose.connection.name, 'schoolhub_test')
+  assert.equal(mongoose.connection.db.databaseName, 'schoolhub_test')
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 })
+  assert.equal(hello.setName, 'test')
+  assert.equal(hello.isWritablePrimary, true)
+  assert.deepEqual(hello.hosts, [new URL(uri).host])
   for (const Model of [AcademicSession, Class, User, Application, Audit, Invoice, Payment]) {
     await Model.createCollection()
     await Model.createIndexes()

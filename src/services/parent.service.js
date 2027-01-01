@@ -34,8 +34,8 @@ export async function listChildInvoices({ actor, key }) {
 export async function getChildDashboard({ actor, key, query }) {
   await linked(actor.id, key)
   const dashboard = await view(key, 'dashboard', query)
-  // Session selection changes the academic view. The balance includes all unpaid invoices for this child.
-  const unpaid = await Invoice.find({ studentId: key, paid: false }).select('amountPaise')
+  // Session selection changes the academic view. Active dues remain child-wide.
+  const unpaid = await Invoice.find({ studentId: key, paid: false, ...active }).select('amountPaise')
   const duePaise = unpaid.reduce((total, invoice) => total + invoice.amountPaise, 0)
   return { ...dashboard, duePaise }
 }

@@ -12,7 +12,6 @@ import { Class } from '../models/class.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
 import { ParentLink } from '../models/parentLink.model.js'
-import { User } from '../models/user.model.js'
 import { Application } from '../models/application.model.js'
 import { FeeStructure } from '../models/feeStructure.model.js'
 import { Invoice } from '../models/invoice.model.js'
@@ -64,7 +63,6 @@ export async function createApplication(input) {
       if (existing) return replayApplication(existing, tokenHash, body)
 
       await get(Class, body.classId)
-      check(!(await User.exists({ email: body.email })), 409, 'Use a fresh demo email')
       const currentSession = await current()
       const session = await guardAcademicParents(currentSession._id, body.classId)
       check(session.isCurrent, 409, 'Academic session changed')
