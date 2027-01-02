@@ -11,7 +11,7 @@ import { WebhookEvent } from '../models/webhookEvent.model.js'
 import { check } from '../utils/error.util.js'
 import { active, get, one, same } from '../utils/records.util.js'
 import { text } from '../validators/common.validator.js'
-import { applicant, loadGuardianApplication, requireAdmissionGuardian } from './admission.service.js'
+import { allowsAdmissionProvisioning, applicant, loadGuardianApplication, requireAdmissionGuardian } from './admission.service.js'
 import { admissionClaim, advanceIdentityClaim, completeIdentityClaim, reserveIdentityClaim } from './identityClaim.service.js'
 import { audit } from './audit.service.js'
 import { account } from './identity.service.js'
@@ -92,6 +92,10 @@ function claimMatches(claim, decision) {
       same(claim.guardianParentId, decision.parentId) && claim.guardianIdentityRevision === decision.parentRevision)
 }
 
+function requireOrderProvisioning(guardianMode) {
+  if (guardianMode) check(allowsAdmissionProvisioning(guardianMode), 409, 'Payment unavailable')
+}
+
 async function reserveOrder(input, config, existingOnly = false) {
   const outcome = await runWrite(input, orderAction, async (attempt) => {
     const invoice = await get(Invoice, attempt.body.invoiceId)
@@ -99,8 +103,10 @@ async function reserveOrder(input, config, existingOnly = false) {
     await authorizeInvoice(attempt, invoice, payment)
     check(!invoice.paid, 409, 'Already paid')
     const amount = invoiceAmount(invoice)
-    requireCheckout(config)
     const guardian = invoice.applicationId && await guardOrderGuardian(invoice)
+    const guardianMode = guardian ? guardian.mode : undefined
+    requireOrderProvisioning(guardianMode)
+    requireCheckout(config)
 
     if (payment) {
       check(attempt.body.checkoutIntent !== 'new-only', 409, reconciliationMessage)
@@ -108,7 +114,7 @@ async function reserveOrder(input, config, existingOnly = false) {
         const claim = await admissionClaim(payment, invoice)
         check(claimMatches(claim, guardian) && claim.state === 'order-created', 409, 'Payment unavailable')
       }
-      return existingReservation(payment, amount)
+      return { ...existingReservation(payment, amount), guardianMode }
     }
     check(!existingOnly, 409, reconciliationMessage)
     const reserved = await Payment.create({
@@ -119,7 +125,7 @@ async function reserveOrder(input, config, existingOnly = false) {
     if (!guardian) return { paymentId: reserved.id, amount, reserved: true }
     const claim = await reserveIdentityClaim(guardian, invoice, reserved)
     await reserved.set({ admissionClaimId: claim.id, admissionAssociationVersion: guardian.version }).save()
-    return { paymentId: reserved.id, amount, reserved: true, claimId: claim.id }
+    return { paymentId: reserved.id, amount, reserved: true, claimId: claim.id, guardianMode }
   })
   return outcome.data
 }
@@ -204,6 +210,8 @@ async function markDispatch(input, reservation) {
     } catch (error) {
       if (error.http !== 409) throw error
     }
+    // A provisioning outage does not invalidate the reserved identity or payment.
+    requireOrderProvisioning(reservation.guardianMode)
     if (!launchable) {
       const removed = await Payment.deleteOne({
         _id: payment.id, admissionClaimId: claim.id, status: 'creating', orderId: null, providerId: null,
@@ -233,9 +241,13 @@ export async function createPaymentOrder(input) {
     if (error.code !== 11000 || error.keyPattern?.invoiceId !== 1) throw error
     reservation = await reserveOrder(input, config, true)
   }
-  if (!reservation.reserved) return orderResponse(reservation, config.keyId)
+  if (!reservation.reserved) {
+    requireOrderProvisioning(reservation.guardianMode)
+    return orderResponse(reservation, config.keyId)
+  }
 
   await markDispatch(input, reservation)
+  requireOrderProvisioning(reservation.guardianMode)
   let orderId
   try {
     orderId = await requestProviderOrder(config, reservation)
@@ -248,6 +260,7 @@ export async function createPaymentOrder(input) {
   }
   const confirmed = await finalizeOrder(input, reservation, orderId)
   check(confirmed.launchable, 409, 'Payment unavailable')
+  requireOrderProvisioning(reservation.guardianMode)
   return orderResponse(confirmed, config.keyId)
 }
 

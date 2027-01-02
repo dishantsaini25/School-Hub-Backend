@@ -19,6 +19,7 @@ import { Payment } from '../models/payment.model.js'
 import { User } from '../models/user.model.js'
 import { invitationMode } from '../config/env.js'
 import { guardIdentityReference, provisionPendingAccount } from './accountProvisioning.service.js'
+import { emailDeliveryReady } from './emailOutbox.service.js'
 import { admissionClaim, completeIdentityClaim, fenceIdentityEmail, requireIdentityAddress } from './identityClaim.service.js'
 
 const creationAction = 'POST /public/applications'
@@ -26,6 +27,16 @@ const guardianAction = 'PUT /admin/applications/:id/guardian-association'
 const guardianFields = '+guardianAssociation +guardianNewAuthorization +guardianLegacyPaymentId'
 const guardianValidity = 24 * 60 * 60 * 1000
 const paymentUnavailable = 'Payment unavailable'
+
+function admissionProvisioning() {
+  if (!invitationMode()) return 'legacy'
+  return emailDeliveryReady() ? 'invite' : 'unavailable'
+}
+
+export function allowsAdmissionProvisioning(guardianMode) {
+  const provisioning = admissionProvisioning()
+  return provisioning === 'invite' || (provisioning === 'legacy' && guardianMode === 'new')
+}
 
 function guardianDecision(application) {
   const existing = application.guardianAssociation
@@ -158,11 +169,12 @@ export async function listApplications({ query }) {
     fields: ['sessionId', 'classId'], filter: query.stage ? { status: query.stage } : {},
     projection: guardianFields,
   })
+  const enrollmentProvisioning = admissionProvisioning()
   return { ...result, rows: result.rows.map((application) => ({
     ...application.toJSON(),
     guardianAssociationVersion: application.guardianAssociationVersion ?? 0,
     guardianDecision: guardianDecision(application),
-    enrollmentProvisioning: invitationMode() ? 'invite' : 'legacy',
+    enrollmentProvisioning,
   })) }
 }
 
@@ -172,6 +184,7 @@ export function associateGuardian(input) {
     const version = application.guardianAssociationVersion ?? 0
     check(['submitted', 'approved'].includes(application.status), 409, 'Application is no longer editable')
     check(body.expectedVersion === version && version < Number.MAX_SAFE_INTEGER, 409, 'Guardian decision changed')
+    check(allowsAdmissionProvisioning(body.mode), 409, 'Account provisioning unavailable for this guardian mode')
     const invoice = await Invoice.findOne({ applicationId: application.id })
     const payment = invoice && await Payment.findOne({ invoiceId: invoice.id })
       .select('+admissionClaimId +admissionAssociationVersion')
@@ -277,6 +290,7 @@ export function enrollApplication(input) {
     check(application.status === 'approved', 409, 'Approval and payment required')
     const { payment, invoice } = await requireCapturedAdmissionPayment(application.id)
     const decision = await requireAdmissionGuardian(application)
+    check(allowsAdmissionProvisioning(decision.mode), 409, 'Account provisioning unavailable for this guardian mode')
     const legacyRequest = body.guardianMode === undefined
     check(legacyRequest
       ? decision.mode === 'new' && !invitationMode()

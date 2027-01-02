@@ -535,6 +535,26 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     const existing = await candidate('returning-family')
     await paid(existing)
     await enroll(existing, placement('existing')).expect(409)
+    const originalTransport = process.env.EMAIL_TRANSPORT
+    const provisioning = async () => {
+      const response = await api.get('/api/v1/admin/applications').query({ id: existing.id, limit: 1 })
+        .auth(bearer, { type: 'bearer' }).expect(200)
+      return response.body.data[0].enrollmentProvisioning
+    }
+    try {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+      assert.equal(await provisioning(), 'legacy')
+      await associate(existing, existingBody).expect(409)
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+      process.env.EMAIL_TRANSPORT = ''
+      assert.equal(await provisioning(), 'unavailable')
+      await associate(existing, existingBody).expect(409)
+      assert.equal((await Application.findById(existing.id)).guardianAssociationVersion ?? 0, 0)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+      process.env.EMAIL_TRANSPORT = originalTransport
+    }
+    assert.equal(await provisioning(), 'invite')
     await associate(existing, { ...existingBody, verification: { ...existingBody.verification, evidenceRef: '1234-5678-9012' } }).expect(400)
     const decisions = await Promise.all([associate(existing, existingBody), associate(existing, existingBody)])
     assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 409])
@@ -542,6 +562,16 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     assert.deepEqual(Object.keys(confirmed).sort(), ['mode', 'parentId', 'validUntil', 'verifiedAt', 'version'])
     assert.equal(Date.parse(confirmed.validUntil) - Date.parse(confirmed.verifiedAt), 86_400_000)
     await associate(existing, existingBody).expect(409)
+    process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+    try {
+      const before = await ParentLink.countDocuments({ parentId: parent.id })
+      const denied = await enroll(existing, placement('existing')).expect(409)
+      assert.equal(denied.body.message, 'Account provisioning unavailable for this guardian mode')
+      assert.equal((await Application.findById(existing.id)).status, 'approved')
+      assert.equal(await ParentLink.countDocuments({ parentId: parent.id }), before)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+    }
     const modern = await enroll(existing, placement('existing')).expect(201)
     const child = await User.findById(modern.body.data.studentId)
     assert.equal(child.activationState, 'pending')
@@ -576,5 +606,21 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     assert.equal(await EmailOutbox.countDocuments({ userId: newParent.id, templateKey: 'invite' }), 1)
     assert.equal((await IdentityClaim.findById(claim.id)).state, 'idle')
     assert.equal((await Payment.findById(payment.id)).status, 'paid')
+
+    process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+    try {
+      const legacy = await candidate('legacy-new-family')
+      await paid(legacy)
+      await associate(legacy, newBody).expect(200)
+      const response = await enroll(legacy, { sectionId: section.id, rollNo: 'roll-legacy',
+        studentEmail: 'student-legacy-new@example.invalid',
+        studentPassword: 'synthetic-student-pass', parentPassword: 'synthetic-parent-pass' }).expect(201)
+      const enrolled = await Application.findById(legacy.id)
+      assert.equal(enrolled.status, 'enrolled')
+      assert.ok(await ParentLink.exists({ parentId: enrolled.guardianParentId, studentId: response.body.data.studentId }))
+      assert.equal(await EmailOutbox.countDocuments({ userId: { $in: [enrolled.guardianParentId, enrolled.studentId] } }), 0)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+    }
   })
 })
