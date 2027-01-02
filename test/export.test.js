@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -12,6 +12,11 @@ import { familyContract } from '../src/contracts/family.contract.js'
 
 const creation = contract.find(({ method, path }) => method === 'POST' && path === '/public/enquiries')
 const application = familyContract.find(({ replayStatus }) => replayStatus === 200)
+const exporterUrl = new URL('../export.js', import.meta.url)
+const runNode = promisify(execFile)
+const childOptions = {
+  env: { ...process.env, DOTENV_PATH: devNull, DOTENV_CONFIG_PATH: devNull }, windowsHide: true,
+}
 
 test('export validates known optional metadata alongside required fields', () => {
   assert.ok(extractForms([creation, application]))
@@ -35,12 +40,10 @@ test('export validates known optional metadata alongside required fields', () =>
 })
 
 test('exporter CLI preserves full API order and optional metadata in an isolated directory', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'schoolhub-export-r8-'))
+  const directory = await mkdtemp(join(tmpdir(), 'schoolhub export r10-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const script = fileURLToPath(new URL('../export.js', import.meta.url))
-  const { stdout } = await promisify(execFile)(process.execPath, [script, directory], {
-    env: { ...process.env, DOTENV_PATH: devNull, DOTENV_CONFIG_PATH: devNull }, windowsHide: true,
-  })
+  const script = fileURLToPath(exporterUrl)
+  const { stdout } = await runNode(process.execPath, [script, directory], childOptions)
   const read = async name => JSON.parse(await readFile(join(directory, name + '.json'), 'utf8'))
   const [api, models, forms] = await Promise.all(['api', 'models', 'forms'].map(read))
   assert.match(stdout, /Exported 226 API operations, 39 models/)
@@ -51,4 +54,22 @@ test('exporter CLI preserves full API order and optional metadata in an isolated
   assert.deepEqual(api.find(({ path, method }) => path === creation.path && method === creation.method)
     .alternateSuccessStatuses, [200])
   assert.ok(forms['POST /public/enquiries'])
+})
+
+test('importing the exporter with or without a main script produces no CLI output or files', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'schoolhub export import-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const importer = 'import exporter.mjs'
+  const importCode = 'await import(' + JSON.stringify(exporterUrl.href) + ')'
+  await writeFile(join(directory, importer), importCode)
+
+  for (const args of [
+    [importer, 'unexpected output'],
+    ['--input-type=module', '--eval', 'if (process.argv[1] !== undefined) throw Error("Unexpected entry"); ' + importCode],
+  ]) {
+    const { stdout, stderr } = await runNode(process.execPath, args, { ...childOptions, cwd: directory })
+    assert.equal(stdout, '')
+    assert.equal(stderr, '')
+    assert.deepEqual(await readdir(directory), [importer])
+  }
 })

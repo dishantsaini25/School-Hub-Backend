@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import mongoose from 'mongoose'
 import { contract } from './src/contracts/index.js'
 import './src/models/index.js'
@@ -122,7 +123,17 @@ function extractModels() {
   })
 }
 
-if (import.meta.main) try {
+function isEntryPoint(path) {
+  if (!path) return false
+  if (pathToFileURL(path).href === import.meta.url) return true
+  try {
+    return pathToFileURL(realpathSync(path)).href === import.meta.url
+  } catch {
+    return false
+  }
+}
+
+if (isEntryPoint(process.argv[1])) try {
   const directory = process.argv[2] || 'docs'
   const forms = extractForms(contract)
   const models = extractModels()
