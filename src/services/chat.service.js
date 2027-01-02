@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { env } from '../config/env.js'
 import { Conversation } from '../models/conversation.model.js'
 import { Message } from '../models/message.model.js'
@@ -94,6 +94,8 @@ export async function openConversation(input) {
 
 const parentLinkKey = (parentId, studentId) => `${parentId}:${studentId}`
 const candidateBatchSize = 100
+// At most three database batches, including for a page with no authorized rows.
+const candidateScanBudget = candidateBatchSize * 3
 
 async function authorizedCandidates(actor, rows, sessionId) {
   const participants = rows.filter((row) => isConversationParticipant(actor, row))
@@ -155,7 +157,29 @@ function conversationCursorMac(scope, position) {
     .digest('base64url')
 }
 
+function cursorKey() {
+  return createHmac('sha256', env.JWT_SECRET).update('schoolhub-conversation-position-v2').digest()
+}
+
 function parseConversationCursor(cursor, scope) {
+  if (cursor === undefined) return null
+  if (!cursor.startsWith('v2.')) return parseLegacyCursor(cursor, scope)
+  const encoded = cursor.slice(3)
+  const packed = Buffer.from(encoded, 'base64url')
+  check(packed.length === 48 && packed.toString('base64url') === encoded)
+  let position
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', cursorKey(), packed.subarray(0, 12))
+    decipher.setAAD(Buffer.from(JSON.stringify(scope)))
+    decipher.setAuthTag(packed.subarray(32))
+    position = Buffer.concat([decipher.update(packed.subarray(12, 32)), decipher.final()])
+  } catch {
+    check(false)
+  }
+  return { createdAt: new Date(Number(position.readBigInt64BE())), _id: position.subarray(8).toString('hex') }
+}
+
+function parseLegacyCursor(cursor, scope) {
   if (cursor === undefined) return null
   const [position, signature] = cursor.split('.')
   const expected = conversationCursorMac(scope, position)
@@ -165,8 +189,28 @@ function parseConversationCursor(cursor, scope) {
 }
 
 function encodeConversationCursor(scope, { createdAt, id }) {
-  const position = Buffer.from(JSON.stringify([+createdAt, id])).toString('base64url')
-  return position + '.' + conversationCursorMac(scope, position)
+  const nonce = randomBytes(12)
+  const position = Buffer.alloc(20)
+  position.writeBigInt64BE(BigInt(+createdAt))
+  Buffer.from(id, 'hex').copy(position, 8)
+  const cipher = createCipheriv('aes-256-gcm', cursorKey(), nonce)
+  cipher.setAAD(Buffer.from(JSON.stringify(scope)))
+  const ciphertext = Buffer.concat([cipher.update(position), cipher.final()])
+  return 'v2.' + Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64url')
+}
+
+async function readConversationCandidates(filter, boundary) {
+  const batch = (range, limit) => Conversation.find({ ...filter, ...range })
+    .sort({ createdAt: -1, _id: -1 }).limit(limit)
+  if (!boundary) return batch({}, candidateBatchSize)
+
+  // Separate contiguous index ranges so a continuation does not reread the
+  // earlier part of a large tied timestamp group in the planner's OR branch.
+  const tied = await batch({ createdAt: boundary.createdAt, _id: { $lt: boundary._id } }, candidateBatchSize)
+  const remaining = candidateBatchSize - tied.length
+  if (!remaining) return tied
+  const older = await batch({ createdAt: { $lt: boundary.createdAt } }, remaining)
+  return [...tied, ...older]
 }
 
 export async function listConversationPage({ actor, query }) {
@@ -188,22 +232,27 @@ export async function listConversationPage({ actor, query }) {
   }
   const session = await AcademicSession.findOne({ isCurrent: true, ...active }).select('_id').lean()
   const authorized = []
-  while (session && authorized.length <= limit) {
-    const older = boundary ? {
-      $or: [
-        { createdAt: { $lt: boundary.createdAt } },
-        { createdAt: boundary.createdAt, _id: { $lt: boundary._id } },
-      ],
-    } : {}
-    const candidates = await Conversation.find({ ...filter, ...older })
-      .sort({ createdAt: -1, _id: -1 }).limit(candidateBatchSize)
-    authorized.push(...await authorizedCandidates(actor, candidates, session._id))
+  let scanned = 0
+  let continuation = null
+  while (session && scanned < candidateScanBudget) {
+    const candidates = await readConversationCandidates(filter, boundary)
+    scanned += candidates.length
+    const eligible = await authorizedCandidates(actor, candidates, session._id)
+    const remaining = limit - authorized.length
+    authorized.push(...eligible.slice(0, remaining))
+    if (eligible.length > remaining) {
+      // Revisit the unreturned authorized candidate on the next page.
+      continuation = authorized.at(-1)
+      break
+    }
     if (candidates.length < candidateBatchSize) break
     boundary = candidates.at(-1)
+    if (scanned === candidateScanBudget) continuation = boundary
   }
-  const rows = authorized.slice(0, limit)
-  const hasMore = authorized.length > limit
-  return { rows, pagination: { limit, hasMore, nextCursor: hasMore ? encodeConversationCursor(scope, rows.at(-1)) : null } }
+  return { rows: authorized, pagination: {
+    limit, hasMore: continuation !== null,
+    nextCursor: continuation ? encodeConversationCursor(scope, continuation) : null,
+  } }
 }
 
 export async function listMessages(input) {

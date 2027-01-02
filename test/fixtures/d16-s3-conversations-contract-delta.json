@@ -8,7 +8,7 @@
     },
     "cursor": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{1,96}\\.[A-Za-z0-9_-]{43}$"
+      "pattern": "^(?:v2\\.[A-Za-z0-9_-]{64}|[A-Za-z0-9_-]{1,96}\\.[A-Za-z0-9_-]{43})$"
     },
     "studentId": {
       "type": "string",

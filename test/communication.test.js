@@ -206,6 +206,111 @@ test('Day 4 communication HTTP operations on a disposable replica', { timeout: 1
     await call('get', exact, f.parent).expect(403)
   })
 
+  await scenario('bounded cursors cross empty and short tied pages using participant indexes', async (f, subtest) => {
+    const validPositions = new Set([330, 598, 630])
+    const tiedAt = new Date('2099-01-01T00:00:00.000Z')
+    const candidates = Array.from({ length: 660 }, () => ({ _id: new mongoose.Types.ObjectId() })).reverse()
+    const expected = []
+    for (let i = 0; i < candidates.length; i++) {
+      let studentId = f.student.id
+      let otherId = new mongoose.Types.ObjectId()
+      if (validPositions.has(i)) {
+        studentId = (await user('student')).id
+        otherId = studentId
+        await Enrollment.create({ studentId, sessionId: f.enrollment.sessionId,
+          sectionId: f.enrollment.sectionId, rollNo: String(i) })
+        expected.push(String(candidates[i]._id))
+      }
+      Object.assign(candidates[i], { studentId, otherId, teacherId: f.teacher.id, createdAt: tiedAt })
+    }
+    await Conversation.insertMany(candidates)
+    async function getPage(cursor, limit = 3) {
+      const database = mongoose.connection.getClient()
+      const previousMonitoring = database.monitorCommands
+      const requests = new Set()
+      let reads = 0
+      let candidateReads = 0
+      let fetched = 0
+      function started({ requestId, commandName, command }) {
+        if (!['find', 'getMore'].includes(commandName)) return
+        reads++
+        if ((command.find ?? command.collection) === 'conversations') {
+          requests.add(requestId)
+          candidateReads++
+        }
+      }
+      function succeeded({ requestId, reply }) {
+        if (requests.delete(requestId)) fetched += (reply.cursor?.firstBatch ?? reply.cursor?.nextBatch ?? []).length
+      }
+      database.monitorCommands = true
+      database.on('commandStarted', started)
+      database.on('commandSucceeded', succeeded)
+      try {
+        const body = await success(call('get', chats + '?limit=' + limit + (cursor ? '&cursor=' + cursor : ''), f.teacher), 200)
+        assert.ok(candidateReads <= 6)
+        assert.ok(fetched <= 300)
+        assert.ok(reads <= 32)
+        return body
+      } finally {
+        database.off('commandStarted', started)
+        database.off('commandSucceeded', succeeded)
+        database.monitorCommands = previousMonitoring
+      }
+    }
+
+    const first = await getPage()
+    assert.deepEqual(first.data, [])
+    assert.equal(first.pagination.hasMore, true)
+    const cursor = first.pagination.nextCursor
+    assert.match(cursor, /^v2\.[A-Za-z0-9_-]{64}$/)
+    assert.equal(Buffer.from(cursor.slice(3), 'base64url').includes(candidates[299]._id.id), false)
+    const lastChar = cursor.endsWith('A') ? 'B' : 'A'
+    await call('get', chats + '?cursor=' + cursor.slice(0, -1) + lastChar, f.teacher).expect(400)
+    await call('get', chats + '?cursor=' + cursor, f.parent).expect(400)
+    const middle = await getPage(cursor)
+    assert.deepEqual(middle.data.map(({ _id }) => _id), expected.slice(0, 2))
+    assert.equal(middle.pagination.hasMore, true)
+    const last = await getPage(middle.pagination.nextCursor)
+    assert.deepEqual(last.data.map(({ _id }) => _id), expected.slice(2))
+    assert.deepEqual(last.pagination, { limit: 3, hasMore: false, nextCursor: null })
+    const one = await getPage(cursor, 1)
+    const two = await getPage(one.pagination.nextCursor, 1)
+    assert.deepEqual([...one.data, ...two.data].map(({ _id }) => _id), expected.slice(0, 2))
+
+    const parentRows = Array.from({ length: 260 }, (_, i) => ({
+      _id: new mongoose.Types.ObjectId(),
+      otherId: f.parent.id,
+      studentId: i % 2 ? f.student.id : f.stranger.id,
+      teacherId: new mongoose.Types.ObjectId(),
+      createdAt: tiedAt,
+    })).reverse()
+    await Conversation.insertMany(parentRows)
+    const queries = [
+      ['conversation_teacher_cursor', { teacherId: f.teacher.id }, candidates[299]._id],
+      ['conversation_participant_cursor', { otherId: f.parent.id }, parentRows[29]._id],
+      ['conversation_child_cursor', { otherId: f.parent.id, studentId: f.student.id }, parentRows[29]._id],
+    ]
+    for (const [index, scope, boundaryId] of queries) {
+      const ranges = [
+        ['first', {}],
+        ['tied', { createdAt: tiedAt, _id: { $lt: boundaryId } }],
+        ['older', { createdAt: { $lt: tiedAt } }],
+      ]
+      for (const [range, predicate] of ranges) {
+        const explain = await Conversation.find({ ...scope, archived: false, ...predicate })
+          .sort({ createdAt: -1, _id: -1 }).limit(100).explain('executionStats')
+        const winning = explain.queryPlanner.winningPlan.queryPlan ?? explain.queryPlanner.winningPlan
+        const plan = JSON.stringify(winning)
+        assert.match(plan, new RegExp(index))
+        assert.doesNotMatch(plan, /"stage":"(?:COLLSCAN|SORT)"/)
+        const { totalKeysExamined, totalDocsExamined, nReturned } = explain.executionStats
+        assert.ok(totalKeysExamined <= 101 && totalDocsExamined <= 100)
+        subtest.diagnostic(JSON.stringify({ index, range, totalKeysExamined, totalDocsExamined, nReturned,
+          blockingSort: false, collectionScan: false }))
+      }
+    }
+  })
+
   await scenario('messages replay safely, paginate, and mark incoming messages only', async (f) => {
     const conversation = (await success(open(f), 201)).data
     const path = chats + '/' + conversation._id
