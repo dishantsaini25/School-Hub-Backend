@@ -41,8 +41,17 @@ const { transform } = User.schema.options.toJSON
 User.schema.options.toJSON.transform = (doc, output) => {
   delete output.pendingEmail
   delete output.identityRevision
-  output.activationState ??= 'active'
-  output.emailVerified = Boolean(output.emailVerifiedAt)
+  delete output.activationState
+  delete output.activatedAt
   delete output.emailVerifiedAt
   return transform(doc, output)
+}
+
+// Only callers returning an authorized account profile opt into lifecycle metadata.
+export function accountResponse(user) {
+  return {
+    ...user.toJSON(),
+    activationState: user.activationState ?? 'active',
+    emailVerified: Boolean(user.emailVerifiedAt),
+  }
 }

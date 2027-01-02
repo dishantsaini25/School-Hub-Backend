@@ -16,7 +16,7 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173', SITE: 'http://localhost:3000', RAZORPAY_KEY_ID: '',
 })
 const { app } = await import('../src/app.js')
-const { User, AccountActionToken, EmailOutbox, Login, Audit } = await import('../src/models/index.js')
+const { User, AccountActionToken, EmailOutbox, Login, Audit, ParentLink } = await import('../src/models/index.js')
 const { decryptEmailPayload } = await import('../src/utils/emailPayload.util.js')
 const { digest } = await import('../src/utils/crypto.util.js')
 const { takeAuthQuota } = await import('../src/services/authRateLimit.service.js')
@@ -35,6 +35,13 @@ const refresh = (value) => post('refresh', {}).set('Cookie', value)
 const signIn = async (user) => (await post('login', { email: user.email, password }).expect(200)).body.data.accessToken
 const changeOwn = (bearer) => api.patch(auth + '/password').auth(bearer, { type: 'bearer' })
   .send({ currentPassword: password, newPassword: replacement })
+
+function assertLifecycle(account, expected) {
+  assert.deepEqual({ activationState: account.activationState, emailVerified: account.emailVerified }, expected)
+  for (const key of ['passwordHash', 'activatedAt', 'emailVerifiedAt', 'pendingEmail', 'identityRevision', 'tokenHash', '__v']) {
+    assert.ok(!Object.hasOwn(account, key), 'account response exposes ' + key)
+  }
+}
 
 async function proofFor(userId, purpose) {
   const row = await AccountActionToken.findOne({ userId, purpose, state: 'issued' }).select('+tokenHash')
@@ -135,13 +142,21 @@ test('invitation, mailbox proof, password reset and account revocation on the is
   const endpoint = admin + '/invitations'
   const invitation = { role: 'student', name: 'Synthetic Student', email: 'invitee@example.test' }
   const operatorToken = (await post('login', { email: operator.email, password }).expect(200)).body.data.accessToken
-  const legacyToken = (await post('login', { email: legacy.email, password }).expect(200)).body.data.accessToken
+  const legacyLogin = await post('login', { email: legacy.email, password }).expect(200)
+  const legacyToken = legacyLogin.body.data.accessToken
+  assertLifecycle(legacyLogin.body.data.user, { activationState: 'active', emailVerified: false })
+  assertLifecycle((await profile(legacyToken).expect(200)).body.data, { activationState: 'active', emailVerified: false })
 
   await api.post(endpoint).send(invitation).expect(401)
   await api.post(endpoint).auth(legacyToken, { type: 'bearer' }).send(invitation).expect(403)
   const issued = await api.post(endpoint).auth(operatorToken, { type: 'bearer' }).send(invitation).expect(201)
   const { userId, activationState } = issued.body.data
   assert.equal(activationState, 'pending')
+  const adminBearer = { type: 'bearer' }
+  const account = await api.get(admin + '/' + userId).auth(operatorToken, adminBearer).expect(200)
+  assertLifecycle(account.body.data, { activationState: 'pending', emailVerified: false })
+  const students = await api.get('/api/v1/admin/students').auth(operatorToken, adminBearer).expect(200)
+  assertLifecycle(students.body.data.find(({ _id }) => _id === userId), { activationState: 'pending', emailVerified: false })
   await post('login', { email: invitation.email, password }).expect(401)
   const invitedParent = await api.post(endpoint).auth(operatorToken, { type: 'bearer' })
     .send({ ...invitation, role: 'parent', email: 'guardian@example.test' }).expect(201)
@@ -176,6 +191,9 @@ test('invitation, mailbox proof, password reset and account revocation on the is
   assert.equal(await AccountActionToken.countDocuments({ userId: legacy.id, purpose: 'password-reset' }), 0)
   const reset = await proofFor(userId, 'password-reset')
   const session = await post('login', { email: invitation.email, password }).expect(200)
+  assertLifecycle(session.body.data.user, { activationState: 'active', emailVerified: true })
+  const link = await ParentLink.findOne({ studentId: userId }).populate('studentId', 'name')
+  assert.deepEqual(JSON.parse(JSON.stringify(link)).studentId, { _id: userId, name: invitation.name })
   const rotated = refresh(cookie(session))
   const attempt = () => post('reset-password', { token: reset.token, newPassword: replacement })
   const results = await Promise.all([attempt(), attempt(), rotated])
@@ -198,7 +216,9 @@ test('invitation, mailbox proof, password reset and account revocation on the is
   const change = await proofFor(legacy.id, 'email-change')
   await post('confirm-email-change', { token: change.token }).expect(200)
   await profile(legacyToken).expect(401)
-  await post('login', { email: 'new@example.test', password }).expect(200)
+  const newSession = await post('login', { email: 'new@example.test', password }).expect(200)
+  const renewed = await refresh(cookie(newSession)).expect(200)
+  assertLifecycle(renewed.body.data.user, { activationState: 'active', emailVerified: true })
 
   const pending = await api.post(endpoint).auth(operatorToken, { type: 'bearer' })
     .send({ ...invitation, email: 'pending@example.test' }).expect(201)

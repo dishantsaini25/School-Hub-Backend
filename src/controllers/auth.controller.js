@@ -1,3 +1,4 @@
+import { accountResponse } from '../models/user.model.js'
 import * as authService from '../services/auth.service.js'
 import * as accountAction from '../services/accountAction.service.js'
 import { requestContext } from '../utils/context.util.js'
@@ -8,14 +9,14 @@ export async function login(req, res) {
   const input = requestContext(req, res)
   const outcome = await authService.login(input)
   applyEffects(res, outcome.effects)
-  return sendSuccess(res, 200, outcome.data)
+  return sendSuccess(res, 200, { ...outcome.data, user: accountResponse(outcome.data.user) })
 }
 
 export async function refresh(req, res) {
   const input = requestContext(req, res, { refresh: true })
   const outcome = await authService.refresh(input)
   applyEffects(res, outcome.effects)
-  return sendSuccess(res, 200, outcome.data)
+  return sendSuccess(res, 200, { ...outcome.data, user: accountResponse(outcome.data.user) })
 }
 
 export async function logout(req, res) {
@@ -27,7 +28,7 @@ export async function logout(req, res) {
 
 export async function me(req, res) {
   const input = requestContext(req, res)
-  return sendSuccess(res, 200, await authService.me(input))
+  return sendSuccess(res, 200, accountResponse(await authService.me(input)))
 }
 
 export async function changePassword(req, res) {

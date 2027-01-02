@@ -373,6 +373,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       assert.equal(await active(), 2)
 
       // Order the two real transactions without depending on timing or sleeps.
+      const lookup = t.mock.method(User, 'findOne')
       const compare = bcrypt.compare
       let changed = false
       t.mock.method(
@@ -390,6 +391,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       )
       const pending = await login()
       assert.ok(changed)
+      assert.equal(lookup.mock.calls.filter(({ arguments: [filter] }) => filter.email === user.email).length, 2)
       assert.equal(pending.status, 401)
       assert.ok(!pending.headers['set-cookie'])
       assert.equal(await active(), 0)

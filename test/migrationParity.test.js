@@ -173,8 +173,10 @@ function assertLifecycleModels() {
   for (const field of lifecycleDelta.paths.Enquiry) assert.equal(Enquiry.schema.path(field).options.select, false)
   const internal = { passwordHash: 'synthetic', tokenHash: 'synthetic', __v: 1, vectors: [1] }
   const original = Invoice.schema.options.toJSON.transform
-  assert.deepEqual(User.schema.options.toJSON.transform({}, { ...internal, pendingEmail: {}, identityRevision: 1 }),
-    { ...original({}, { ...internal }), activationState: 'active', emailVerified: false })
+  assert.deepEqual(User.schema.options.toJSON.transform({}, {
+    ...internal, activationState: 'pending', activatedAt: new Date(), emailVerifiedAt: new Date(),
+    pendingEmail: {}, identityRevision: 1,
+  }), original({}, { ...internal }))
   assert.deepEqual(Enquiry.schema.options.toJSON.transform({}, {
     ...internal, submissionKeyHash: 'synthetic', recoveryTokenHash: 'synthetic',
   }), original({}, { ...internal }))
