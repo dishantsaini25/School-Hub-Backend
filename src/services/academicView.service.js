@@ -1,9 +1,7 @@
 import { User } from '../models/user.model.js'
-import { AcademicSession } from '../models/academicSession.model.js'
 import { Allocation } from '../models/allocation.model.js'
 import { Attendance } from '../models/attendance.model.js'
 import { Class } from '../models/class.model.js'
-import { Enrollment } from '../models/enrollment.model.js'
 import { Exam } from '../models/exam.model.js'
 import { Mark } from '../models/mark.model.js'
 import { Section } from '../models/section.model.js'
@@ -11,42 +9,45 @@ import { Timetable } from '../models/timetable.model.js'
 import { Assignment } from '../models/assignment.model.js'
 import { Resource } from '../models/resource.model.js'
 import { Submission } from '../models/submission.model.js'
-import { active, get, same } from '../utils/records.util.js'
+import { active, same } from '../utils/records.util.js'
 import { check } from '../utils/error.util.js'
 import { enrolled } from './academicScope.service.js'
 import { linked } from './parentLink.service.js'
 
-async function academicContext(studentId, query) {
+async function academicContext(studentId, query, kind) {
+  // enrolled() already verifies that the selected session is active.
   const enrollment = await enrolled(studentId, query.sessionId)
+  const studentQuery = User.findOne({ _id: studentId, role: 'student', ...active })
+  const sectionQuery = Section.findOne({ _id: enrollment.sectionId, ...active })
+  const profile = kind === 'profile'
   const [student, section] = await Promise.all([
-    User.findOne({ _id: studentId, role: 'student', ...active }),
-    get(Section, enrollment.sectionId),
+    profile ? studentQuery : studentQuery.select(kind === 'dashboard' ? 'name' : '_id').lean(),
+    profile ? sectionQuery : sectionQuery.select('sessionId classId name').lean(),
   ])
+  check(section, 404, 'Record unavailable')
   check(student, 404, 'Student unavailable')
   check(same(section.sessionId, enrollment.sessionId), 400, 'Enrollment session mismatch')
-  const [session, classRecord] = await Promise.all([
-    AcademicSession.findOne({ _id: enrollment.sessionId, ...active }),
-    get(Class, section.classId),
-  ])
-  return { student, enrollment, section, session, classRecord }
+  check(await Class.exists({ _id: section.classId, ...active }), 404, 'Record unavailable')
+  return { student, enrollment, section }
 }
 
-async function attendanceRead(studentId, context) {
-  const filter = {
-    studentId,
-    sectionId: context.section._id,
-    ...active,
-  }
-  const records = await Attendance.find(filter).sort({ date: 1, period: 1, _id: 1 })
-  const dailyRecords = records.filter((record) => record.period === 0)
+function dailyPercentage(dailyRecords) {
   const attended = dailyRecords.filter((record) =>
     ['present', 'late'].includes(record.status),
   ).length
+  return dailyRecords.length ? Math.round((attended / dailyRecords.length) * 10000) / 100 : null
+}
+
+function attendanceFilter(studentId, context) {
+  return { studentId, sectionId: context.section._id, ...active }
+}
+
+async function attendanceRead(studentId, context) {
+  const records = await Attendance.find(attendanceFilter(studentId, context)).sort({ date: 1, period: 1, _id: 1 })
+  const dailyRecords = records.filter((record) => record.period === 0)
   return {
     days: dailyRecords.length,
-    percentage: dailyRecords.length
-      ? Math.round((attended / dailyRecords.length) * 10000) / 100
-      : null,
+    percentage: dailyPercentage(dailyRecords),
     records,
   }
 }
@@ -58,14 +59,17 @@ async function resultsRead(studentId, context) {
     published: true,
     ...active,
   })
+    .select('name subjectId date maxMarks')
     .populate('subjectId', 'name')
     .sort({ date: 1, _id: 1 })
+    .lean()
+  if (!exams.length) return []
   const marks = await Mark.find({
     studentId,
     examId: { $in: exams.map((exam) => exam._id) },
     ...active,
-  })
-  const byExam = new Map(marks.map((mark) => [String(mark.examId?._id), mark]))
+  }).select('examId marksObtained isAbsent -_id').lean()
+  const byExam = new Map(marks.map((mark) => [String(mark.examId), mark]))
   const results = exams.flatMap((exam) => {
     const mark = byExam.get(String(exam._id))
     if (!mark) return []
@@ -97,13 +101,18 @@ function grade(percentage) {
   return 'F'
 }
 
-async function assignmentsRead(studentId, context) {
-  const assignments = await Assignment.find({
+function assignmentFilter(context) {
+  return {
     sectionId: context.section._id,
     status: 'published',
     ...active,
-  })
+  }
+}
+
+async function assignmentsRead(studentId, context) {
+  const assignments = await Assignment.find(assignmentFilter(context))
     .sort({ dueDate: 1, _id: 1 })
+  if (!assignments.length) return []
   const submissions = await Submission.find({
     studentId,
     assignmentId: { $in: assignments.map((assignment) => assignment._id) },
@@ -127,11 +136,9 @@ async function teachersRead(context) {
 
 async function monthlyAttendanceRead(studentId, context) {
   const records = await Attendance.find({
-    studentId,
-    sectionId: context.section._id,
+    ...attendanceFilter(studentId, context),
     period: 0,
-    ...active,
-  }).sort({ date: 1, _id: 1 })
+  }).select('date status -_id').sort({ date: 1, _id: 1 }).lean()
   const months = new Map()
   for (const record of records) {
     const month = record.date.slice(0, 7)
@@ -155,7 +162,7 @@ async function progressRead(studentId, context) {
 }
 
 export async function view(studentId, kind, query = {}) {
-  const context = await academicContext(studentId, query)
+  const context = await academicContext(studentId, query, kind)
   const { student, enrollment, section } = context
   switch (kind) {
     case 'profile':
@@ -192,18 +199,18 @@ export async function view(studentId, kind, query = {}) {
       return Resource.find({ sectionId: section._id, ...active })
         .sort({ createdAt: -1, _id: -1 })
     case 'dashboard': {
-      const [attendance, results, assignments] = await Promise.all([
-        attendanceRead(studentId, context),
+      const [dailyAttendance, results, assignments] = await Promise.all([
+        Attendance.find({ ...attendanceFilter(studentId, context), period: 0 }).select('status -_id').lean(),
         resultsRead(studentId, context),
-        assignmentsRead(studentId, context),
+        Assignment.countDocuments(assignmentFilter(context)),
       ])
       return {
         name: student.name,
         section: section.name,
         rollNo: enrollment.rollNo,
-        attendancePercent: attendance.percentage,
+        attendancePercent: dailyPercentage(dailyAttendance),
         latestResult: results.at(-1) || null,
-        assignments: assignments.length,
+        assignments,
       }
     }
     case 'progress':
