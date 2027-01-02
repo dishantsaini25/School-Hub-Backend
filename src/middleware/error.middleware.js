@@ -9,6 +9,7 @@ const errorCodes = {
   409: 'CONFLICT',
   429: 'LIMIT',
   500: 'INTERNAL',
+  503: 'UNAVAILABLE',
 }
 
 // Duplicate keys and stale document versions both signal a conflict the client must resolve.

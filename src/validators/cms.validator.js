@@ -192,6 +192,14 @@ export const submitEnquirySchema = {
   query: z.strictObject({}),
 }
 
+const enquiryProof = z.string().regex(/^[a-f0-9]{64}$/)
+export const enquiryHeadersSchema = z.strictObject({
+  'idempotency-key': z.tuple([enquiryProof]),
+  'x-enquiry-token': z.tuple([enquiryProof]),
+}).refine((headers) => headers['idempotency-key'][0] !== headers['x-enquiry-token'][0])
+
+export const recoverEnquirySchema = publicReadSchema()
+
 export const listEnquiriesSchema = {
   body: z.strictObject({}),
   query: z.strictObject({

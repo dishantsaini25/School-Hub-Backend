@@ -1,10 +1,15 @@
 import * as studentService from '../services/student.service.js'
 import { requestContext } from '../utils/context.util.js'
-import { applyEffects, sendSuccess } from '../utils/response.util.js'
+import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
 
 export async function getStudentAcademicSessions(req, res) {
   const input = requestContext(req, res)
   return sendSuccess(res, 200, await studentService.getStudentAcademicSessions(input))
+}
+
+export async function listStudentLeaves(req, res) {
+  const input = requestContext(req, res)
+  return sendList(res, 200, await studentService.listStudentLeaves(input))
 }
 
 export async function getStudentDashboard(req, res) {

@@ -1,0 +1,22 @@
+{
+  "models": {
+    "added": ["AccountActionToken", "EmailOutbox", "AuthRateBucket"],
+    "paths": {
+      "User": ["activationState", "activatedAt", "emailVerifiedAt", "identityRevision", "pendingEmail"],
+      "Login": ["rotation"],
+      "Enquiry": ["submissionKeyHash", "recoveryTokenHash"]
+    }
+  },
+  "operations": [
+    ["GET", "/ready", "public", 200, "status", "health", "ready", {}, [], "GET /health"],
+    ["POST", "/auth/accept-invitation", "public", 200, "null", "auth", "acceptInvitation", {"token":"token","newPassword":"password"}, ["token","newPassword"], "PATCH /auth/password", "requirePortalMarker"],
+    ["POST", "/auth/forgot-password", "public", 200, "accepted", "auth", "forgotPassword", {"email":"email"}, ["email"], "POST /auth/accept-invitation", "requirePortalMarker"],
+    ["POST", "/auth/reset-password", "public", 200, "null", "auth", "resetPassword", {"token":"token","newPassword":"password"}, ["token","newPassword"], "POST /auth/forgot-password", "requirePortalMarker"],
+    ["POST", "/auth/email-change", "any", 200, "accepted", "auth", "requestEmailChange", {"newEmail":"email","currentPassword":"password"}, ["newEmail","currentPassword"], "POST /auth/reset-password", "requirePortalMarker"],
+    ["POST", "/auth/confirm-email-change", "public", 200, "null", "auth", "confirmEmailChange", {"token":"token"}, ["token"], "POST /auth/email-change", "requirePortalMarker"],
+    ["POST", "/auth/logout-all", "any", 200, "null", "auth", "logoutAll", {}, [], "POST /auth/confirm-email-change", "requirePortalMarker"],
+    ["POST", "/admin/users/invitations", "admin", 201, "userId, activationState, invitationExpiresAt", "identity", "inviteAccount", {"name":"text","email":"email","code":"text","phone":"phone","role":"role"}, ["name","email","role"], "PATCH /admin/users/:id/password"],
+    ["POST", "/admin/users/:id/invitations/resend", "admin", 200, "userId, activationState, invitationExpiresAt", "identity", "resendInvitation", {}, [], "POST /admin/users/invitations"],
+    ["GET", "/public/enquiries/recovery", "public", 200, "ticketId", "cms", "recoverEnquiry", {}, [], "POST /public/enquiries", "<rate-limit>"]
+  ]
+}

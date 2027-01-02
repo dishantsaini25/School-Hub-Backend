@@ -10,4 +10,5 @@ export const healthContract = [
     output: 'status',
     schema: healthSchema,
   }),
+  entry({ method: 'GET', path: '/ready', access: 'public', status: 200, output: 'status', schema: healthSchema }),
 ]

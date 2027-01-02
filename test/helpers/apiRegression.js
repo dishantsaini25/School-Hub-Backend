@@ -225,7 +225,7 @@ export function loadRegression() {
   checkMiddleware(recovery.runtime, recoveryKey)
   ordered.splice(creationIndex + 1, 0, recovery)
 
-  // Day 14–15 approved delta. Keep the original inventory fixtures frozen.
+  // Approved additive routes. Keep the original inventory fixtures frozen.
   const enquiry = ordered.find(({ contract }) => operationKey(contract) === 'GET /admin/enquiries').contract
   Object.assign(enquiry.query.properties, {
     reference: { type: 'string', pattern: '^[a-f0-9]{24}$' },
@@ -248,18 +248,45 @@ export function loadRegression() {
       'student', 'getStudentAcademicSessions', objectSchema(),
       objectSchema({ page: { default: 1, type: 'integer', minimum: 1, maximum: 10000 },
         limit: { default: 25, type: 'integer', minimum: 1, maximum: 50 } })],
+    ['GET', '/student/leaves', 'student',
+      'Leave history [{ _id, fromDate, toDate, reason, status }]', 'student', 'listStudentLeaves',
+      objectSchema(), objectSchema({ page: { default: 1, type: 'integer', minimum: 1, maximum: 10000 },
+        limit: { default: 25, type: 'integer', minimum: 1, maximum: 50 },
+        sessionId: { type: 'string', pattern: '^[a-f0-9]{24}$' } }), 'GET /student/academic-sessions', true],
     ['GET', '/payments/invoices/:invoiceId/status', 'payer',
       'invoiceId, amountPaise, currency, state, paymentId (nullable)', 'family', 'readPaymentStatus',
       objectSchema(), objectSchema(), 'GET /payments/:id/receipt'],
   ]
-  for (const [method, path, access, output, group, handler, body, query, after] of delta) {
-    const contract = { method, path, access, status: 200, output, body, query, list: false }
+  for (const [method, path, access, output, group, handler, body, query, after, list = false] of delta) {
+    const contract = { method, path, access, status: 200, output, body, query, list }
     const runtime = { group, middleware: ['<anonymous>', '<anonymous>', handler], middlewareCount: 3, rateLimitPositions: [] }
     const anchor = after ?? 'GET /student/dashboard'
     const index = ordered.findIndex(({ contract: entry }) => operationKey(entry) === anchor)
-    assert.ok(index >= 0, 'Day 14–15 placement anchor: ' + anchor)
+    assert.ok(index >= 0, 'Additive route placement anchor: ' + anchor)
     ordered.splice(index + Number(Boolean(after)), 0, { contract, runtime, after })
   }
+  const identityBody = entries.get('POST /admin/users').body.properties
+  const fields = {
+    email: identityBody.email, phone: identityBody.phone, role: identityBody.role,
+    password: identityBody.password, text, token: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+  }
+  for (const [method, path, access, status, output, group, handler, parameters, required, after, first]
+    of read('../fixtures/d16-s1-contract-delta.json').operations) {
+    const key = method + ' ' + path
+    assert.ok(!ordered.some(({ contract }) => operationKey(contract) === key))
+    const body = objectSchema(Object.fromEntries(Object.entries(parameters).map(([name, type]) => [name, fields[type]])), required)
+    checkSchema(body, key + ' body')
+    const contract = { method, path, access, status, output, body, query: objectSchema(), list: false }
+    const middleware = [...(first ? [first] : []), '<anonymous>', '<anonymous>', handler]
+    const runtime = { group, middleware, middlewareCount: middleware.length,
+      rateLimitPositions: first === '<rate-limit>' ? [1] : [] }
+    const index = ordered.findIndex(({ contract }) => operationKey(contract) === after)
+    assert.ok(index >= 0, 'D16 placement anchor: ' + after)
+    ordered.splice(index + 1, 0, { contract, runtime, after })
+  }
+  // The approved Enquiry replay adds a success status to the original metadata.
+  const enquirySubmission = ordered.find(({ contract }) => operationKey(contract) === 'POST /public/enquiries')
+  enquirySubmission.contract = { ...enquirySubmission.contract, alternateSuccessStatuses: [200] }
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

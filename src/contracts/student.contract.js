@@ -1,5 +1,6 @@
 import {
   getStudentAcademicSessionsSchema,
+  listStudentLeavesSchema,
   getStudentDashboardSchema,
   getStudentAttendanceSchema,
   getStudentTimetableSchema,
@@ -35,6 +36,15 @@ export const studentContract = [
     status: 200,
     output: 'currentSessionId, sessions[{ _id, name, startDate, endDate, isCurrent }], pagination',
     schema: getStudentAcademicSessionsSchema,
+  }),
+  entry({
+    method: 'GET',
+    path: '/student/leaves',
+    access: 'student',
+    status: 200,
+    output: 'Leave history [{ _id, fromDate, toDate, reason, status }]',
+    schema: listStudentLeavesSchema,
+    list: true,
   }),
   entry({
     method: 'GET',

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import mongoose from 'mongoose'
 
@@ -22,6 +23,9 @@ Object.assign(process.env, {
 
 
 const { baseline, additions } = loadRegression()
+const { models: lifecycleDelta } = JSON.parse(readFileSync(
+  new URL('./fixtures/d16-s1-contract-delta.json', import.meta.url), 'utf8',
+))
 // Import metadata first so an accidental model import cannot hide behind an already populated registry.
 const { contract } = await import('../src/contracts/index.js')
 const { app } = await import('../src/app.js')
@@ -50,7 +54,7 @@ test('one API mount serves eight ordered native groups with V4 paths and limiter
   assertRuntimeParity(routes, contract, baseline, additions)
 })
 
-test('model fingerprints match V4 plus the approved D1, F1 and admissions additions', () => {
+test('legacy model fingerprints and the D16 lifecycle schema match their approved deltas', () => {
   const providerIdentity = mongoose.models.Media.schema.path('providerIdentity')
   assert.equal(providerIdentity.options.required, false)
   assert.equal(providerIdentity.options.select, false)
@@ -67,6 +71,7 @@ test('model fingerprints match V4 plus the approved D1, F1 and admissions additi
   for (const name of ['accountScope', 'assetId'])
     assert.deepEqual(providerIdentity.schema.path(name).options.match, /^[a-zA-Z0-9_-]{1,128}$/)
 
+  assertLifecycleModels()
   const actual = inspectModels(mongoose, baseline.fingerprints)
   const { Application, Invoice } = mongoose.models
   const application = actual.models.find(({ name }) => name === 'Application')
@@ -120,8 +125,70 @@ test('model fingerprints match V4 plus the approved D1, F1 and admissions additi
     date: z.toJSONSchema(date, { io: 'input' }),
     positive: z.toJSONSchema(positive, { io: 'input' }),
   }))
-  assert.deepEqual(normalizeEncoded(rawToEncoded(actual)), baseline.fingerprints)
+  const expected = globalThis.structuredClone(baseline.fingerprints)
+  const encoded = normalizeEncoded(rawToEncoded(actual))
+  const passwordPath = ({ models }) => models.find(({ name }) => name === 'User')
+    .paths.find(({ field }) => field === 'passwordHash')
+  const currentPassword = passwordPath(encoded)
+  const historicalPassword = passwordPath(expected)
+  // The path remains required when the account is interactive. The validator
+  // descriptor and its position, rather than its captured condition, stay in parity.
+  assert.equal(currentPassword.options.required, false)
+  assert.equal(historicalPassword.options.required, true)
+  assert.equal(historicalPassword.originalRequired, true)
+  const requiredCondition = currentPassword.originalRequired[MARKER]
+  assert.equal(requiredCondition.kind, 'function')
+  assert.equal(requiredCondition.name, 'requiresPassword')
+  currentPassword.options.required = historicalPassword.options.required
+  currentPassword.originalRequired = historicalPassword.originalRequired
+  assert.deepEqual(encoded, expected)
 })
+
+function assertLifecycleModels() {
+  const { User, Login, Enquiry, AccountActionToken, EmailOutbox, AuthRateBucket, Invoice } = mongoose.models
+  assert.deepEqual(Object.keys(mongoose.models), [...baseline.fingerprints.modelOrder, ...lifecycleDelta.added])
+  const schemas = {
+    User: { activationState: 'String', activatedAt: 'Date', emailVerifiedAt: 'Date',
+      pendingEmail: 'Embedded', identityRevision: 'Number' },
+    Login: { rotation: 'Number' },
+    Enquiry: { submissionKeyHash: 'String', recoveryTokenHash: 'String' },
+  }
+  for (const [name, fields] of Object.entries(lifecycleDelta.paths)) {
+    assert.deepEqual(Object.keys(schemas[name]).sort(), [...fields].sort())
+    for (const field of fields) {
+      const path = mongoose.models[name].schema.path(field)
+      assert.equal(path.instance, schemas[name][field])
+      assert.equal(path.options.required, false)
+    }
+  }
+  assert.deepEqual(User.schema.path('activationState').enumValues, ['pending', 'active'])
+  assert.equal(User.schema.path('pendingEmail').options.select, false)
+  assert.equal(User.schema.path('passwordHash').instance, 'String')
+  assert.equal(User.schema.path('passwordHash').options.select, false)
+  const sample = { name: 'Synthetic', role: 'student', email: 'synthetic@example.invalid' }
+  assert.ok(new User(sample).validateSync().errors.passwordHash)
+  assert.ok(new User({ ...sample, activationState: 'active' }).validateSync().errors.passwordHash)
+  assert.equal(new User({ ...sample, activationState: 'pending' }).validateSync(), undefined)
+  assert.equal(Login.schema.path('rotation').options.min, 0)
+  for (const field of lifecycleDelta.paths.Enquiry) assert.equal(Enquiry.schema.path(field).options.select, false)
+  const internal = { passwordHash: 'synthetic', tokenHash: 'synthetic', __v: 1, vectors: [1] }
+  const original = Invoice.schema.options.toJSON.transform
+  assert.deepEqual(User.schema.options.toJSON.transform({}, {
+    ...internal, activationState: 'pending', activatedAt: new Date(), emailVerifiedAt: new Date(),
+    pendingEmail: {}, identityRevision: 1,
+  }), original({}, { ...internal }))
+  assert.deepEqual(Enquiry.schema.options.toJSON.transform({}, {
+    ...internal, submissionKeyHash: 'synthetic', recoveryTokenHash: 'synthetic',
+  }), original({}, { ...internal }))
+  assert.deepEqual(AccountActionToken.schema.path('purpose').enumValues, ['invite', 'password-reset', 'email-change'])
+  assert.ok(AccountActionToken.schema.indexes().some(([key, options]) =>
+    key.userId === 1 && key.purpose === 1 && options.unique && options.partialFilterExpression?.state === 'issued'))
+  assert.equal(EmailOutbox.schema.path('payload').options.select, false)
+  assert.deepEqual(EmailOutbox.schema.indexes().filter(([, options]) => options.expireAfterSeconds !== undefined)
+    .map(([key]) => key), [{ purgeAt: 1 }])
+  assert.deepEqual(AuthRateBucket.schema.indexes().filter(([, options]) => options.expireAfterSeconds === 0)
+    .map(([key]) => key), [{ expiresAt: 1 }])
+}
 
 // Use the frozen capture format for non-JSON model values and ordered index keys.
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0
@@ -272,7 +339,8 @@ function selectedRecord(value,path) {
 }
 function inspectModels(mongoose, baselineRegistry) {
   const actual=mongoose.models
-  orderedEqual(sorted(Object.keys(actual)),sorted(baselineRegistry.models.map(x=>x.name)),'Mongoose registry names')
+  const legacyNames = Object.keys(actual).filter(name => !lifecycleDelta.added.includes(name))
+  orderedEqual(sorted(legacyNames),sorted(baselineRegistry.models.map(x=>x.name)),'Mongoose legacy registry names')
   const settings = [
     'strict','strictQuery','optimisticConcurrency','timestamps','versionKey',
     'toJSON','toObject','id','_id','autoIndex','autoCreate','autoSearchIndex',
@@ -305,7 +373,7 @@ function inspectModels(mongoose, baselineRegistry) {
     }
   }
   return {
-    modelOrder:Object.keys(actual),
+    modelOrder:legacyNames,
     models:baselineRegistry.models.map(mapping=>{
       const {name,collection}=mapping
       const m=actual[name], s=m.schema
@@ -317,6 +385,7 @@ function inspectModels(mongoose, baselineRegistry) {
       const paths=Object.entries(s.paths)
         // The approved embedded identity is verified separately before comparing the existing fields.
         .filter(([field]) => name !== 'Media' || field !== 'providerIdentity')
+        .filter(([field]) => !lifecycleDelta.paths[name]?.includes(field))
         .map(([field, path])=>({field,...fp(path,name+'.'+field)}))
       for (const required of ['_id','archived','archiveReason','updatedAt','createdAt','__v']) {
         fail(paths.some(x=>x.field===required),'Missing shared schema path '+name+'.'+required)
@@ -325,7 +394,11 @@ function inspectModels(mongoose, baselineRegistry) {
         fail(k && typeof k==='object' && o && typeof o==='object','Incomplete index descriptor '+name)
         return { keys:Object.entries(k), options:o }
       })
-      return {name, collection, paths, schemaOptions:Object.fromEntries(settings.map(k=>[k,s.options[k]])), indexes}
+      const schemaOptions = Object.fromEntries(settings.map(k=>[k,s.options[k]]))
+      if (name === 'User' || name === 'Enquiry') {
+        schemaOptions.toJSON = { ...schemaOptions.toJSON, transform: actual.Invoice.schema.options.toJSON.transform }
+      }
+      return {name, collection, paths, schemaOptions, indexes}
     }),
   }
 }

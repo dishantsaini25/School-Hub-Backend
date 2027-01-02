@@ -91,6 +91,8 @@ test('Enquiry discovery with an isolated replica', { timeout: 90000 }, async (t)
   await connect()
   assert.equal(Enquiry.db.name, 'schoolhub_test')
   assert.equal(Enquiry.db.host, '127.0.0.1')
+  // Exercise the deferred query indexes explicitly on this owned replica only.
+  await Enquiry.createIndexes()
 
   async function signIn(role) {
     const credentials = { email: secret() + '@school.test', password: secret() }

@@ -7,6 +7,9 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "db:indexes": "node src/commands/databaseIndexes.js",
+    "admin:bootstrap": "node src/commands/bootstrapAdmin.js",
+    "email:drain": "node src/commands/drainEmailOutbox.js",
     "dev": "node --watch src/server.js",
     "test": "node --test test/*.test.js",
     "seed": "node src/seeds/seed.js",

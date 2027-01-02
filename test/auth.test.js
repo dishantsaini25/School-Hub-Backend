@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
 import bcrypt from 'bcryptjs'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { startReplica } from './replica.js'
@@ -26,6 +27,7 @@ const { env } = await import('../src/config/env.js')
 const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
+const { digest } = await import('../src/utils/crypto.util.js')
 const api = request(app)
 const auth = '/api/v1/auth'
 const profile = (token) => api.get(auth + '/me').auth(token, { type: 'bearer' })
@@ -41,6 +43,49 @@ const cookieOf = (response) => {
   assert.ok(cookies[0].includes('HttpOnly'))
   return cookies[0].split(';')[0]
 }
+
+test('durable login quotas bound concurrent comparisons across normalized networks', { timeout: 45000 }, async t => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d*\/schoolhub_test\?replicaSet=test$/)
+  Object.assign(env, { MONGODB_URI: uri, AUTH_RATE_KEY: secret(),
+    PORTAL_PROXY_REQUIRED: '1', PORTAL_PROXY_SECRET: secret() })
+  t.after(() => {
+    for (const key of ['AUTH_RATE_KEY', 'PORTAL_PROXY_REQUIRED', 'PORTAL_PROXY_SECRET']) delete env[key]
+  })
+  await connect()
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const password = 'Synthetic-correct-password'
+  const wrong = 'Synthetic-wrong-password'
+  const passwordHash = await bcrypt.hash(password, 12)
+  const user = await User.create({ role: 'student', name: 'Synthetic Student', email: 'victim@example.test', passwordHash })
+  await User.create({ role: 'student', name: 'Pending Student', email: 'pending@example.test', activationState: 'pending', passwordHash })
+  await User.create({ role: 'student', name: 'Archived Student', email: 'archived@example.test', archived: true, passwordHash })
+  const signIn = (network, email = user.email, input = wrong) =>
+    api.post(auth + '/login').set('Origin', env.PORTAL).set('X-Portal', '1')
+      .set('X-SchoolHub-Proxy-Secret', env.PORTAL_PROXY_SECRET).set('X-SchoolHub-Client-IP', network)
+      .set('X-Forwarded-For', '198.51.100.1').send({ email, password: input })
+  const compare = t.mock.method(bcrypt, 'compare')
+  const first = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+    signIn(index % 2 ? '192.0.2.1' : '::ffff:192.0.2.1').expect(401)))
+  assert.equal(compare.mock.callCount(), 5)
+  const distributed = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+    signIn('198.51.100.' + (index + 1)).expect(401)))
+  assert.equal(compare.mock.callCount(), 10)
+  const denied = await signIn('203.0.113.1', user.email, password).expect(401)
+  assert.equal(compare.mock.callCount(), 10)
+  assert.deepEqual(denied.body, first[0].body)
+  for (const response of distributed) assert.deepEqual(response.body, first[0].body)
+  await Promise.all(Array.from({ length: 7 }, (_, index) =>
+    signIn(index % 2 ? '2001:db8:1234:ab00::1' : '2001:db8:1234:abff::2', 'ipv6@example.test').expect(401)))
+  assert.equal(compare.mock.callCount(), 15)
+  for (const email of ['unknown@example.test', 'pending@example.test', 'archived@example.test']) {
+    const denied = await signIn('192.0.2.5', email, password).expect(401)
+    assert.deepEqual(denied.body, first[0].body)
+  }
+  assert.equal(compare.mock.callCount(), 18)
+})
 
 test('health is registered once and all academic operations require admin', async () => {
   const keys = contract.map((r) => r.method + ' ' + r.path)
@@ -145,6 +190,69 @@ test('session transactions', { timeout: 90000 }, async (t) => {
     },
   )
 
+  await t.test('rotation zero is compatible and earlier bearers can revoke only their own device', async () => {
+    const oldCookie = secret()
+    const legacy = await Login.create({ userId: user.id, tokenHash: digest(oldCookie),
+      expiresAt: new Date(Date.now() + 60_000) })
+    const bearer = jwt.sign({ sub: user.id, sid: legacy.id }, env.JWT_SECRET, { expiresIn: '1m' })
+    await profile(bearer).expect(200)
+    const rotated = await refresh('school=' + oldCookie).expect(200)
+    assert.equal(jwt.decode(rotated.body.data.accessToken).sid, legacy.id)
+    await profile(bearer).expect(401)
+    await change(bearer, password).expect(401)
+    await api.post(auth + '/logout-all').set('X-Portal', '1').auth(bearer, { type: 'bearer' }).send({}).expect(401)
+    const other = await login().expect(200)
+    await api.post(auth + '/logout').auth(bearer, { type: 'bearer' }).send({}).expect(200)
+    await profile(rotated.body.data.accessToken).expect(401)
+    await profile(other.body.data.accessToken).expect(200)
+  })
+
+  await t.test('concurrent rotation and logout leave no usable successor', async () => {
+    const session = await login().expect(200)
+    const bearer = session.body.data.accessToken
+    const [rotation] = await Promise.all([
+      refresh(cookieOf(session)),
+      api.post(auth + '/logout').auth(bearer, { type: 'bearer' }).send({}).expect(200),
+    ])
+    assert.ok([200, 401].includes(rotation.status))
+    assert.equal(await active(), 0)
+    if (rotation.status === 200) await profile(rotation.body.data.accessToken).expect(401)
+  })
+
+  await t.test('logout-all requires the rotated bearer and revokes the other device', async () => {
+    const first = await login().expect(200)
+    const other = await login().expect(200)
+    const latest = await refresh(cookieOf(first)).expect(200)
+    const revoke = (response) => api.post(auth + '/logout-all').set('X-Portal', '1')
+      .auth(response.body.data.accessToken, { type: 'bearer' }).send({})
+    const refused = await revoke(first).expect(401)
+    assert.equal(refused.headers['set-cookie'], undefined)
+    await profile(other.body.data.accessToken).expect(200)
+    await revoke(latest).expect(200)
+    await profile(other.body.data.accessToken).expect(401)
+    await refresh(cookieOf(other)).expect(401)
+    await profile(latest.body.data.accessToken).expect(401)
+    assert.equal(await active(), 0)
+  })
+
+  await t.test('logout-all revokes a login that commits before its serialization point', async (st) => {
+    const first = await login().expect(200)
+    const update = User.updateOne
+    let second
+    let logoutWrites = 0
+    st.mock.method(User, 'updateOne', async function (filter, ...args) {
+      if (filter.passwordHash && ++logoutWrites === 1) second = await login().expect(200)
+      return update.call(this, filter, ...args)
+    })
+    await api.post(auth + '/logout-all').set('X-Portal', '1')
+      .auth(first.body.data.accessToken, { type: 'bearer' }).send({}).expect(200)
+    assert.ok(logoutWrites >= 2)
+    assert.equal(await active(), 0)
+    await profile(second.body.data.accessToken).expect(401)
+    await refresh(cookieOf(second)).expect(401)
+    await login().expect(200)
+  })
+
   await t.test(
     'failed auditing rolls back login and discards the cookie',
     async (t) => {
@@ -178,6 +286,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
   await t.test(
     'a retried login only sends the committed refresh cookie',
     async (t) => {
+      const compare = t.mock.method(bcrypt, 'compare')
       t.mock.method(
         Audit,
         'create',
@@ -191,6 +300,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
         { times: 1 },
       )
       const session = await login().expect(200)
+      assert.equal(compare.mock.callCount(), 1)
       assert.equal(await active(), 1)
       const next = await refresh(cookieOf(session)).expect(200)
       await api
@@ -263,6 +373,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       assert.equal(await active(), 2)
 
       // Order the two real transactions without depending on timing or sleeps.
+      const lookup = t.mock.method(User, 'findOne')
       const compare = bcrypt.compare
       let changed = false
       t.mock.method(
@@ -280,6 +391,7 @@ test('session transactions', { timeout: 90000 }, async (t) => {
       )
       const pending = await login()
       assert.ok(changed)
+      assert.equal(lookup.mock.calls.filter(({ arguments: [filter] }) => filter.email === user.email).length, 2)
       assert.equal(pending.status, 401)
       assert.ok(!pending.headers['set-cookie'])
       assert.equal(await active(), 0)

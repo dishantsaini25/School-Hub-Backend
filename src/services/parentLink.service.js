@@ -4,7 +4,8 @@ import { ParentLink } from '../models/parentLink.model.js'
 import { check } from '../utils/error.util.js'
 import { active, get } from '../utils/records.util.js'
 import { discover } from './resourceDiscovery.service.js'
-import { account, guardActiveAccount } from './identity.service.js'
+import { account } from './identity.service.js'
+import { guardIdentityReference } from './accountProvisioning.service.js'
 
 // An active link alone cannot grant access after the student account is archived or changes role.
 export async function linked(parentId, studentId) {
@@ -22,7 +23,7 @@ async function guardLinkAccounts({ parentId, studentId }, status) {
     { id: String(studentId), role: 'student' },
   ].sort((a, b) => a.id.localeCompare(b.id))
   for (const { id, role } of targets) {
-    check(await guardActiveAccount(id, role), status, 'Check both roles')
+    check(await guardIdentityReference({ userId: id, role, allowPending: true }), status, 'Check both roles')
   }
 }
 
