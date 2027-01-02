@@ -2,10 +2,8 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { Server } from 'socket.io'
 import { identifyForRealtime } from '../services/auth.service.js'
 import { requireConversationAccess } from '../services/chat.service.js'
-import { validOrigin } from '../config/env.js'
-import { exactPayload, realtimeEvents as events, realtimeId } from './events.js'
-
-const connectedLimit = 128
+import { realtimeCapacity, validOrigin } from '../config/env.js'
+import { createSaturationReporter, exactPayload, realtimeEvents as events, realtimeId } from './events.js'
 const subscriptionLimit = 8
 const revalidateMs = 20_000
 const userRoom = (id) => 'user:' + id
@@ -14,12 +12,16 @@ const unavailable = () => Object.assign(new Error('Realtime unavailable'), { dat
 const unauthorized = () => Object.assign(new Error('Realtime authorization failed'), { data: { code: 'UNAUTHORIZED' } })
 const deny = (ack, code) => ack({ ok: false, code })
 
-export function attachRealtime(server, { origin, reportFailure = () => console.warn('Realtime operation failed') }) {
+export function attachRealtime(server, {
+  origin, config, identify = identifyForRealtime, reportFailure = () => console.warn('Realtime operation failed'),
+}) {
+  const capacity = realtimeCapacity(config)
   if (!validOrigin(origin)) throw new TypeError('Realtime requires an exact portal origin')
   const acceptsOrigin = (req) => req.headers.origin === origin
   const io = new Server(server, {
     path: '/socket.io',
-    allowRequest: (req, done) => done(null, acceptsOrigin(req)),
+    allowRequest: (req, done) => done(null, acceptsOrigin(req) &&
+      io.engine.clientsCount < capacity.global + capacity.handshakes),
     cors: { origin },
     maxHttpBufferSize: 8192,
     connectTimeout: 8000,
@@ -27,30 +29,74 @@ export function attachRealtime(server, { origin, reportFailure = () => console.w
   // Engine.IO runs this on the handshake and the subsequent polling and upgrade requests.
   io.engine.use((req, _res, next) => next(acceptsOrigin(req) ? undefined : new Error('Origin denied')))
   const identities = new Map()
-  let handshakes = 0
+  const accounts = new Map()
+  const sessions = new Map()
+  let authentications = 0
+
+  function increment(counts, key) {
+    const total = (counts.get(key) ?? 0) + 1
+    counts.set(key, total)
+  }
+
+  function decrement(counts, key) {
+    const total = counts.get(key)
+    if (total === 1) counts.delete(key)
+    else counts.set(key, total - 1)
+  }
+
+  function reserve(socket, identity, bearer) {
+    const { userId, sessionId } = identity
+    if (identities.size >= capacity.global || (accounts.get(userId) ?? 0) >= capacity.account ||
+      (sessions.get(sessionId) ?? 0) >= capacity.session) return false
+    increment(accounts, userId)
+    increment(sessions, sessionId)
+    function release() {
+      if (!identities.delete(socket.id)) return
+      socket.conn.off('close', release)
+      decrement(accounts, userId)
+      decrement(sessions, sessionId)
+    }
+    identities.set(socket.id, { bearer, identity, subscriptions: new Set(), socket, release })
+    socket.conn.once('close', release)
+    return true
+  }
 
   io.use(async (socket, next) => {
-    if (identities.size + handshakes >= connectedLimit) return next(unavailable())
+    if (identities.size >= capacity.global || authentications >= capacity.handshakes)
+      return next(unavailable())
     const auth = socket.handshake.auth
     if (!exactPayload(auth, ['accessToken']) || typeof auth.accessToken !== 'string' ||
       auth.accessToken.length < 1 || auth.accessToken.length > 4096) return next(unauthorized())
 
-    handshakes++
+    authentications++
     const bearer = auth.accessToken
     delete auth.accessToken
+    let settled = false
+    function closeHandshake() {
+      if (settled) return false
+      settled = true
+      clearTimeout(deadline)
+      socket.conn.off('close', closeHandshake)
+      return true
+    }
+    const deadline = setTimeout(() => {
+      if (closeHandshake()) next(unavailable())
+    }, capacity.timeoutMs)
+    deadline.unref()
+    socket.conn.once('close', closeHandshake)
     try {
-      const identity = await identifyForRealtime(bearer)
-      if (+identity.expiresAt <= Date.now() || !socket.conn || socket.conn.readyState !== 'open')
-        return next(unauthorized())
-      const state = { bearer, identity, subscriptions: new Set(), socket }
-      identities.set(socket.id, state)
-      socket.conn.once('close', () => identities.delete(socket.id))
+      const identity = await identify(bearer)
+      if (!closeHandshake() || socket.conn.readyState !== 'open') return
+      if (+identity.expiresAt <= Date.now()) return next(unauthorized())
+      if (!reserve(socket, identity, bearer)) return next(unavailable())
       next()
     } catch (error) {
+      if (!closeHandshake()) return
       if (error.http !== 401) reportFailure()
       next(error.http === 401 ? unauthorized() : unavailable())
     } finally {
-      handshakes--
+      // A timed-out read may still be running. Retain its work permit until it settles.
+      authentications--
     }
   })
 
@@ -68,7 +114,7 @@ export function attachRealtime(server, { origin, reportFailure = () => console.w
     }
     if (state.identityCheck) return state.identityCheck
     const previous = state.identity
-    const result = identifyForRealtime(state.bearer).then((current) => {
+    const result = identify(state.bearer).then((current) => {
       if (!state.socket.connected) return false
       if (current.userId !== previous.userId || current.sessionId !== previous.sessionId || current.role !== previous.role) {
         invalidate(state)
@@ -219,7 +265,7 @@ export function attachRealtime(server, { origin, reportFailure = () => console.w
       closed = true
       clearTimeout(expires)
       clearTimeout(sweep)
-      identities.delete(socket.id)
+      state.release()
     })
     state.scheduleExpiry = scheduleExpiry
     scheduleExpiry()
@@ -227,12 +273,13 @@ export function attachRealtime(server, { origin, reportFailure = () => console.w
   })
 
   let deliveries = 0
+  const reportDeliverySaturation = createSaturationReporter('socket-delivery')
   async function publish(name, payload, recipient) {
-    if (deliveries >= 8) return
     const isMessage = name === events.message
     const fields = isMessage ? ['conversationId', 'messageId'] : ['notificationId']
     if ((!isMessage && name !== events.notification) || !exactPayload(payload, fields) ||
       !fields.every((field) => realtimeId(payload[field])) || (!isMessage && !realtimeId(recipient))) return
+    if (deliveries >= 8) return reportDeliverySaturation()
     deliveries++
     try {
       const room = isMessage ? conversationRoom(payload.conversationId) : userRoom(recipient)

@@ -395,3 +395,42 @@ test('realtime publication discards retried or failed effects and cannot fail a 
   await nextTurn()
   assert.equal(calls.length, 1)
 })
+
+test('saturated winning attempts report aggregate counts without affecting committed responses', async (t) => {
+  stubLifecycle(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const delivered = []
+  const done = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  setCommittedEventPublisher(async (_name, payload) => {
+    delivered.push(payload)
+    if (delivered.length === 256) done.resolve()
+  })
+  t.after(() => { release.resolve(); setCommittedEventPublisher(undefined) })
+  const recipient = 'f'.repeat(24)
+  const enqueue = (i) => deferCommittedEvent('notification:committed',
+    { notificationId: i.toString(16).padStart(24, '0') }, recipient)
+  const result = await runWrite({}, { action }, () => {
+    for (let i = 0; i < 259; i++) enqueue(i)
+    enqueue(1)
+    return 'committed'
+  })
+  assert.deepEqual(result, { data: 'committed', effects: [] })
+  await done.promise
+  await nextTurn()
+  assert.equal(delivered.length, 256)
+  assert.deepEqual(warn.mock.calls[0].arguments, ['Realtime hints dropped due to capacity', { stage: 'transaction-effects', dropped: 3 }])
+
+  let started = 0
+  setCommittedEventPublisher(async () => { started++; await release.promise })
+  for (let i = 0; i < 10; i++) {
+    const saved = await runWrite({}, { action }, () => { enqueue(i); return i })
+    assert.deepEqual(saved, { data: i, effects: [] })
+  }
+  assert.equal(started, 8)
+  assert.deepEqual(warn.mock.calls[1].arguments, ['Realtime hints dropped due to capacity', { stage: 'post-commit-publication', dropped: 1 }])
+  assert.equal(warn.mock.callCount(), 2)
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(({ arguments: args }) => args)), /ffffffff/)
+  release.resolve()
+  await nextTurn()
+})

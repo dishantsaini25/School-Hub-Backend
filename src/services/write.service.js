@@ -1,33 +1,44 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { exactPayload, realtimeEvents, realtimeId } from '../realtime/events.js'
+import { createSaturationReporter, exactPayload, realtimeEvents, realtimeId } from '../realtime/events.js'
 import { transaction } from '../config/database.js'
 import { audit } from './audit.service.js'
 
 const realtimeAttempt = new AsyncLocalStorage()
 let publisher
 let activePublications = 0
+const reportEffectSaturation = createSaturationReporter('transaction-effects')
+const reportPublicationSaturation = createSaturationReporter('post-commit-publication')
 
 export function setCommittedEventPublisher(publish) {
   publisher = publish
 }
 
 export function deferCommittedEvent(name, payload, recipient) {
-  const events = realtimeAttempt.getStore()
-  if (!events || events.size >= 256) return
+  const attempt = realtimeAttempt.getStore()
+  if (!attempt) return
   const message = name === realtimeEvents.message
   const notification = name === realtimeEvents.notification
   const keys = message ? ['conversationId', 'messageId'] : ['notificationId']
   if ((!message && !notification) || !exactPayload(payload, keys) ||
     !keys.every((key) => realtimeId(payload[key])) || (notification && !realtimeId(recipient))) return
-  events.set(name + ':' + (message ? payload.messageId : payload.notificationId), { name, payload, recipient })
+  const key = name + ':' + (message ? payload.messageId : payload.notificationId)
+  if (attempt.events.has(key)) return
+  if (attempt.events.size >= 256) {
+    attempt.dropped = Math.min(Number.MAX_SAFE_INTEGER, attempt.dropped + 1)
+    return
+  }
+  attempt.events.set(key, { name, payload, recipient })
 }
 
-function publishCommitted(events) {
+function publishCommitted(attempt) {
   const publish = publisher
-  if (!publish || !events.length || activePublications >= 8) return
+  if (!publish || !attempt) return
+  if (attempt.dropped) reportEffectSaturation(attempt.dropped)
+  if (!attempt.events.size) return
+  if (activePublications >= 8) return reportPublicationSaturation(attempt.events.size)
   activePublications++
   void Promise.resolve().then(async () => {
-    for (const event of events) {
+    for (const event of attempt.events.values()) {
       try {
         await publish(event.name, event.payload, event.recipient)
       } catch {
@@ -47,7 +58,7 @@ export async function runWrite(input, { action, auditMode = 'standard' }, work) 
   const outcome = await transaction(async () => {
     // MongoDB may rerun this callback. Only the winning attempt's deferred effects reach the controller.
     const effects = []
-    const realtime = new Map()
+    const realtime = { events: new Map(), dropped: 0 }
     function defer(effect) {
       if (
         !effect ||
@@ -79,9 +90,9 @@ export async function runWrite(input, { action, auditMode = 'standard' }, work) 
       )
     }
     const result = { data, effects }
-    staged.set(result, [...realtime.values()])
+    staged.set(result, realtime)
     return result
   })
-  publishCommitted(staged.get(outcome) ?? [])
+  publishCommitted(staged.get(outcome))
   return outcome
 }

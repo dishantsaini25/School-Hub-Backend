@@ -20,7 +20,8 @@ Object.assign(process.env, {
 const { app } = await import('../src/app.js')
 const { connect } = await import('../src/config/database.js')
 const { attachRealtime } = await import('../src/realtime/socket.js')
-const { realtimeEvents: events } = await import('../src/realtime/events.js')
+const { createSaturationReporter, realtimeEvents: events } = await import('../src/realtime/events.js')
+const { realtimeCapacity } = await import('../src/config/env.js')
 const { setCommittedEventPublisher } = await import('../src/services/write.service.js')
 const {
   User, Login, AcademicSession, Class, Section, Enrollment, Subject, Allocation, ParentLink, Conversation,
@@ -161,6 +162,31 @@ test('local sockets enforce origin, live identity, commit visibility and recipie
     assert.deepEqual(unrelated, [])
   })
 
+  await t.test('saturated post-commit hints leave the committed notification available through REST', async (subtest) => {
+    const release = Promise.withResolvers()
+    const warn = subtest.mock.method(console, 'warn', () => {})
+    let started = 0
+    setCommittedEventPublisher(async () => { started++; await release.promise })
+    try {
+      const announce = (text) => httpClient.post('/api/v1/admin/announcements').set('Authorization', auth(admin))
+        .send({ role: 'parent', text }).expect(201)
+      for (let i = 0; i < 8; i++) await announce('Synthetic occupied publisher ' + i)
+      assert.equal(started, 8)
+      await announce('Synthetic recovered notification')
+      const inbox = await httpClient.get('/api/v1/notifications').set('Authorization', auth(parent)).expect(200)
+      assert.ok(inbox.body.data.some(({ text }) => text === 'Synthetic recovered notification'))
+      const foreign = await httpClient.get('/api/v1/notifications').set('Authorization', auth(other)).expect(200)
+      assert.ok(foreign.body.data.every(({ text }) => text !== 'Synthetic recovered notification'))
+      assert.deepEqual(warn.mock.calls[0].arguments, [
+        'Realtime hints dropped due to capacity', { stage: 'post-commit-publication', dropped: 1 },
+      ])
+    } finally {
+      release.resolve()
+      await delay(0)
+      setCommittedEventPublisher(realtime.publish)
+    }
+  })
+
   await t.test('a revoked link is rechecked before delivery and rotated bearers disconnect', async () => {
     await link.set({ archived: true }).save()
     const revoked = once(parentSocket, events.revoked)
@@ -201,4 +227,152 @@ test('local sockets enforce origin, live identity, commit visibility and recipie
     assert.deepEqual(unrelated, [])
   })
   assert.deepEqual(problems, [])
+})
+
+const capacityTest = {
+  REALTIME_CONNECTION_LIMIT: '4', REALTIME_ACCOUNT_LIMIT: '2',
+  REALTIME_SESSION_LIMIT: '1', REALTIME_HANDSHAKE_LIMIT: '2', REALTIME_HANDSHAKE_TIMEOUT_MS: '350',
+}
+const socketId = (value) => value.toString(16).padStart(24, '0')
+const socketIdentity = (user, session) => ({ userId: socketId(user), sessionId: socketId(session),
+  role: 'student', rotation: 0, expiresAt: new Date(Date.now() + 60_000) })
+
+async function capacityHarness(t, identify, config = capacityTest) {
+  const http = createServer()
+  const server = attachRealtime(http, { origin: portal, config, identify })
+  const clients = []
+  http.listen(0, '127.0.0.1')
+  await once(http, 'listening')
+  const url = 'http://127.0.0.1:' + http.address().port
+  function socket(token) {
+    const client = io(url, { autoConnect: false, reconnection: false, transports: ['websocket'],
+      extraHeaders: { Origin: portal }, auth: { accessToken: token } })
+    clients.push(client)
+    return client
+  }
+  async function connectAs(token, accepted = true) {
+    const client = socket(token)
+    const outcome = once(client, accepted ? 'connect' : 'connect_error')
+    client.connect()
+    const [error] = await outcome
+    if (!accepted) client.disconnect()
+    return accepted ? client : error.data?.code
+  }
+  t.after(async () => {
+    for (const client of clients) client.disconnect()
+    await server.io.close()
+    assert.equal(server.io.sockets.sockets.size, 0)
+  })
+  return { ...server, socket, connectAs }
+}
+
+test('realtime capacity settings require bounded canonical values and safe relationships', () => {
+  assert.deepEqual(realtimeCapacity({}), { global: 128, account: 4, session: 2, handshakes: 16, timeoutMs: 5000 })
+  assert.deepEqual(realtimeCapacity(capacityTest), { global: 4, account: 2, session: 1, handshakes: 2, timeoutMs: 350 })
+  for (const override of [{ REALTIME_CONNECTION_LIMIT: 'Infinity' }, { REALTIME_ACCOUNT_LIMIT: '04' },
+    { REALTIME_ACCOUNT_LIMIT: '4' }, { REALTIME_SESSION_LIMIT: '3' },
+    { REALTIME_HANDSHAKE_LIMIT: '5' }, { REALTIME_HANDSHAKE_TIMEOUT_MS: '7001' }])
+    assert.throws(() => realtimeCapacity({ ...capacityTest, ...override }), /Invalid realtime capacity/)
+})
+
+test('concurrent reservations enforce session, account and global limits and release on disconnect', { timeout: 15000 }, async (t) => {
+  const h = await capacityHarness(t, async (token) => socketIdentity(...token.split('-').map(Number)))
+  const first = await h.connectAs('11-1')
+  assert.equal(await h.connectAs('11-1', false), 'UNAVAILABLE')
+
+  const sameAccountA = h.socket('11-2')
+  const sameAccountB = h.socket('11-3')
+  function result(socket) {
+    return new Promise((resolve) => {
+      socket.once('connect', () => resolve('connected'))
+      socket.once('connect_error', ({ data }) => resolve(data?.code))
+      socket.connect()
+    })
+  }
+  const results = await Promise.all([result(sameAccountA), result(sameAccountB)])
+  assert.deepEqual([...results].sort(), ['UNAVAILABLE', 'connected'])
+  await h.connectAs('12-4')
+  await h.connectAs('13-5')
+  assert.equal(await h.connectAs('14-6', false), 'UNAVAILABLE')
+  const serverDisconnect = once(h.io.sockets.sockets.get(first.id), 'disconnect')
+  first.disconnect()
+  await serverDisconnect
+  await h.connectAs('14-6')
+})
+
+test('handshake rejection and timeout cannot create ghost reservations or exceed running auth limits', { timeout: 15000 }, async (t) => {
+  const held = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  let active = 0
+  let peak = 0
+  const h = await capacityHarness(t, async (token) => {
+    active++
+    peak = Math.max(peak, active)
+    try {
+      if (token.startsWith('slow')) {
+        if (active === 2) entered.resolve()
+        await held.promise
+      }
+      if (token === 'invalid') throw Object.assign(new Error('Synthetic denial'), { http: 401 })
+      return socketIdentity(31, Number(token.at(-1)))
+    } finally {
+      active--
+    }
+  })
+  t.after(() => held.resolve())
+  const first = h.socket('slow1')
+  const second = h.socket('slow2')
+  const timeout = once(second, 'connect_error')
+  first.connect()
+  second.connect()
+  await entered.promise
+  assert.equal(await h.connectAs('good3', false), 'UNAVAILABLE')
+  first.disconnect()
+  assert.equal((await timeout)[0].data.code, 'UNAVAILABLE')
+  assert.equal(await h.connectAs('good3', false), 'UNAVAILABLE')
+  held.resolve()
+  await delay(20)
+  assert.equal(h.io.sockets.sockets.size, 0)
+  assert.equal(await h.connectAs('invalid', false), 'UNAUTHORIZED')
+  await h.connectAs('good3')
+  assert.equal(peak, 2)
+  assert.equal(active, 0)
+})
+
+test('delivery saturation and rate-limited telemetry report aggregate counts only', { timeout: 15000 }, async (t) => {
+  const entered = Promise.withResolvers()
+  const unblock = Promise.withResolvers()
+  let verifySlowly = false
+  const warn = t.mock.method(console, 'warn', () => {})
+  const h = await capacityHarness(t, async () => {
+    if (verifySlowly) {
+      entered.resolve()
+      await unblock.promise
+    }
+    return socketIdentity(32, 4)
+  })
+  t.after(() => unblock.resolve())
+  await h.connectAs('recipient')
+  verifySlowly = true
+  const recipient = socketId(32)
+  const first = Array.from({ length: 8 }, (_, i) => h.publish(events.notification, { notificationId: socketId(100 + i) }, recipient))
+  await entered.promise
+  await h.publish(events.notification, { notificationId: socketId(109) }, recipient)
+  await h.publish(events.notification, { notificationId: socketId(110) }, recipient)
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [
+    ['Realtime hints dropped due to capacity', { stage: 'socket-delivery', dropped: 1 }],
+  ])
+  unblock.resolve()
+  await Promise.all(first)
+
+  let now = 1000
+  const output = []
+  const report = createSaturationReporter('test-stage', { now: () => now, warn: (...args) => output.push(args) })
+  report()
+  report(3)
+  now += 60_000
+  report()
+  assert.deepEqual(output.map(([, detail]) => detail), [
+    { stage: 'test-stage', dropped: 1 }, { stage: 'test-stage', dropped: 4 },
+  ])
 })
