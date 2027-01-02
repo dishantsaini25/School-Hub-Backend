@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
@@ -463,4 +464,69 @@ test('Day 4 communication HTTP operations on a disposable replica', { timeout: 1
     assert.deepEqual((await success(call('get', knowledge, f.admin), 200)).data, [])
     assert.equal(provider.mock.calls.length, 0)
   })
+})
+
+test('conversation list preserves authorization and creation order across candidate counts', { timeout: 60000 }, async (t) => {
+  const uri = await startReplica(t)
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri, { monitorCommands: true })
+  const { listConversations } = await import('../src/services/chat.service.js')
+  const f = await fixture()
+  const actor = { id: f.parent.id, role: 'parent' }
+  const sessionId = f.enrollment.sessionId
+  const sectionId = f.enrollment.sectionId
+  const subjectId = f.allocation.subjectId
+  const matched = []
+  const client = mongoose.connection.getClient()
+  const rows = []
+
+  for (const candidates of [1, 25, 100]) {
+    for (let index = rows.length; index < candidates; index++) {
+      const student = index % 3 === 0 ? f.student : await user('student')
+      const teacher = index === 0 || index % 3 === 1 ? f.teacher : await user('teacher')
+      if (student !== f.student) {
+        const enrollment = { studentId: student.id, sessionId, sectionId, rollNo: String(index + 2) }
+        await Enrollment.create(enrollment)
+        await ParentLink.create({
+          studentId: student.id, parentId: f.parent.id, relation: 'guardian', archived: index % 5 === 3,
+        })
+      }
+      if (teacher !== f.teacher) {
+        await Allocation.create({ teacherId: teacher.id, sectionId, subjectId, archived: index % 5 === 2 })
+      }
+      const row = await Conversation.create({
+        studentId: student.id, teacherId: teacher.id, otherId: f.parent.id,
+        createdAt: new Date(Date.UTC(2026, 0, Math.floor(index / 2) + 1)),
+      })
+      rows.push(row)
+      const linked = student === f.student || index % 5 !== 3
+      const allocated = teacher === f.teacher || index % 5 !== 2
+      if (linked && allocated) matched.unshift(row.id)
+    }
+
+    await listConversations({ actor })
+    const reads = {}
+    const observe = ({ commandName, command }) => {
+      const collection = commandName === 'find' ? command.find : command.collection
+      if (collection && ['find', 'getMore'].includes(commandName)) {
+        reads[collection] = (reads[collection] ?? 0) + 1
+      }
+    }
+    client.on('commandStarted', observe)
+    const start = performance.now()
+    let actual
+    try {
+      actual = await listConversations({ actor })
+    } finally {
+      client.off('commandStarted', observe)
+    }
+    const elapsed = performance.now() - start
+    assert.deepEqual(actual.map(({ id }) => id), matched)
+    const total = Object.values(reads).reduce((sum, count) => sum + count, 0)
+    assert.ok(total <= 10, `Expected at most 10 database reads, measured ${total}`)
+    t.diagnostic(JSON.stringify({
+      candidates, authorized: actual.length, denied: candidates - actual.length, total, reads,
+      elapsedMs: Number(elapsed.toFixed(2)),
+    }))
+  }
 })

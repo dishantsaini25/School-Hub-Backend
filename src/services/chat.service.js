@@ -1,5 +1,9 @@
 import { Conversation } from '../models/conversation.model.js'
 import { Message } from '../models/message.model.js'
+import { AcademicSession } from '../models/academicSession.model.js'
+import { Enrollment } from '../models/enrollment.model.js'
+import { ParentLink } from '../models/parentLink.model.js'
+import { User } from '../models/user.model.js'
 import { check } from '../utils/error.util.js'
 import { page } from '../utils/pagination.util.js'
 import { active, get, same } from '../utils/records.util.js'
@@ -8,7 +12,7 @@ import { audit } from './audit.service.js'
 import { account } from './identity.service.js'
 import { notify } from './notification.service.js'
 import { linked } from './parentLink.service.js'
-import { teacherAcademicScope } from './teacherScope.service.js'
+import { allocationKey, teacherAcademicScope, teacherAllocationKeys } from './teacherScope.service.js'
 import { runWrite } from './write.service.js'
 
 const conversationFields = ['studentId', 'teacherId', 'otherId']
@@ -21,14 +25,18 @@ function isIdentityDuplicate(error, fields) {
     fields.every((field) => pattern[field] === 1)
 }
 
-async function authorizeConversation(actor, { studentId, teacherId, otherId }) {
-  const isTeacher = actor.role === 'teacher' && same(actor.id, teacherId)
-  const isStudent = same(studentId, otherId)
-  const otherRole = isStudent ? 'student' : 'parent'
-  const isOther = actor.role === otherRole && same(actor.id, otherId)
-  check(isTeacher || isOther, 403, 'Conversation membership required')
+const counterpartRole = ({ studentId, otherId }) => same(studentId, otherId) ? 'student' : 'parent'
+
+function isConversationParticipant(actor, conversation) {
+  return (actor.role === 'teacher' && same(actor.id, conversation.teacherId)) ||
+    (actor.role === counterpartRole(conversation) && same(actor.id, conversation.otherId))
+}
+
+async function authorizeConversation(actor, conversation) {
+  const { studentId, teacherId, otherId } = conversation
+  check(isConversationParticipant(actor, conversation), 403, 'Conversation membership required')
   check(await account(teacherId, 'teacher'), 403, 'Teacher unavailable')
-  if (isStudent) {
+  if (counterpartRole(conversation) === 'student') {
     check(await account(studentId, 'student'), 403, 'Student unavailable')
   } else {
     check(await account(otherId, 'parent'), 403, 'Parent unavailable')
@@ -43,7 +51,7 @@ async function authorizeConversation(actor, { studentId, teacherId, otherId }) {
     403,
     'Teacher allocation required',
   )
-  return isTeacher ? otherId : teacherId
+  return actor.role === 'teacher' ? otherId : teacherId
 }
 
 async function conversationFor({ actor, key }) {
@@ -77,17 +85,59 @@ export async function openConversation(input) {
   }
 }
 
+const parentLinkKey = (parentId, studentId) => `${parentId}:${studentId}`
+const candidateBatchSize = 100
+
+async function authorizedCandidates(actor, rows, sessionId) {
+  const participants = rows.filter((row) => isConversationParticipant(actor, row))
+  if (!participants.length) return []
+
+  const userIds = new Set(participants.flatMap(({ teacherId, studentId, otherId }) =>
+    [String(teacherId), String(studentId), String(otherId)]))
+  const users = await User.find({ _id: { $in: [...userIds] }, ...active }).select('role').lean()
+  const roles = new Map(users.map(({ _id, role }) => [String(_id), role]))
+  const available = participants.filter(({ teacherId, studentId, otherId }) =>
+    roles.get(String(teacherId)) === 'teacher' && roles.get(String(studentId)) === 'student' &&
+      (same(studentId, otherId) || roles.get(String(otherId)) === 'parent'))
+
+  const pairs = new Map()
+  for (const { studentId, otherId } of available) {
+    if (!same(studentId, otherId)) pairs.set(parentLinkKey(otherId, studentId), { parentId: otherId, studentId })
+  }
+  const links = pairs.size
+    ? await ParentLink.find({ ...active, $or: [...pairs.values()] }).select('parentId studentId').lean()
+    : []
+  const linkedPairs = new Set(links.map(({ parentId, studentId }) => parentLinkKey(parentId, studentId)))
+  const related = available.filter(({ studentId, otherId }) =>
+    same(studentId, otherId) || linkedPairs.has(parentLinkKey(otherId, studentId)))
+  if (!related.length) return []
+
+  const studentIds = new Set(related.map(({ studentId }) => String(studentId)))
+  const enrollments = await Enrollment.find({
+    studentId: { $in: [...studentIds] }, sessionId, ...active,
+  }).select('studentId sectionId').lean()
+  const sectionsByStudent = new Map(enrollments.map(({ studentId, sectionId }) => [String(studentId), sectionId]))
+  if (!sectionsByStudent.size) return []
+
+  const teacherIds = new Set(related.map(({ teacherId }) => String(teacherId)))
+  const sectionIds = new Set(enrollments.map(({ sectionId }) => String(sectionId)))
+  const allocations = await teacherAllocationKeys([...teacherIds], [...sectionIds], sessionId)
+  return related.filter(({ studentId, teacherId }) =>
+    sectionsByStudent.has(String(studentId)) &&
+    allocations.has(allocationKey(teacherId, sectionsByStudent.get(String(studentId)))))
+}
+
 export async function listConversations({ actor }) {
   const participant = actor.role === 'teacher' ? { teacherId: actor.id } : { otherId: actor.id }
   const rows = await Conversation.find({ ...active, ...participant }).sort({ createdAt: -1, _id: -1 })
+  if (!rows.length) return []
+
+  const session = await AcademicSession.findOne({ isCurrent: true, ...active }).select('_id').lean()
+  if (!session) return []
+
   const authorized = []
-  for (const conversation of rows) {
-    try {
-      await authorizeConversation(actor, conversation)
-      authorized.push(conversation)
-    } catch (error) {
-      if (![403, 404].includes(error.http)) throw error
-    }
+  for (let offset = 0; offset < rows.length; offset += candidateBatchSize) {
+    authorized.push(...await authorizedCandidates(actor, rows.slice(offset, offset + candidateBatchSize), session._id))
   }
   return authorized
 }
