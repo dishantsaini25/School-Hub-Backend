@@ -698,6 +698,39 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 1)
   })
 
+  await t.test('pending Students can compete for the last seat without gaining interactive access', async () => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 1 })
+    const candidates = [f.student, f.sibling]
+    await User.updateMany({ _id: { $in: candidates.map(({ user }) => user.id) } }, {
+      $set: { activationState: 'pending' }, $unset: { passwordHash: 1 },
+    })
+    const other = await User.create({
+      name: 'Archived invitee', email: 'archived-invitee@school.test', role: 'student',
+      activationState: 'pending', archived: true,
+    })
+    await enroll(f, { user: other }, 'A-03').expect(400)
+    await enroll(f, f.mathTeacher, 'A-04').expect(400)
+    await Class.updateOne({ _id: f.classA.id }, { archived: true })
+    await enroll(f, f.student, 'A-01').expect(404)
+    await Class.updateOne({ _id: f.classA.id }, { archived: false })
+
+    const responses = await Promise.all(candidates.map((candidate, index) => enroll(f, candidate, `A-0${index + 1}`)))
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409])
+    assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id, archived: false }), 1)
+    const winner = candidates[responses.findIndex(({ status }) => status === 201)]
+    const row = await Enrollment.findOne({ studentId: winner.user.id, sessionId: f.session.id })
+    assert.equal(String(row.sectionId), f.section.id)
+    const committed = await User.findById(winner.user.id).select('+passwordHash')
+    assert.equal(committed.activationState, 'pending')
+    assert.equal(committed.passwordHash, undefined)
+    const duplicate = await enroll(f, winner, 'A-05').expect(409)
+    assert.match(duplicate.body.message, /already enrolled/i)
+    await api.post('/api/v1/auth/login')
+      .send({ email: winner.user.email, password: 'Synthetic-only-123!' }).expect(401)
+    await api.get('/api/v1/student/attendance').auth(winner.token, { type: 'bearer' }).expect(401)
+  })
+
   await t.test('failed enrollment audit rolls back the seat reservation and enrollment', async (t) => {
     await clearDatabase()
     const f = await fixture({ capacity: 1 })
