@@ -590,7 +590,7 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
     )
     assert.deepEqual(
       studentRoutes.map(({ method, path }) => `${method} ${path}`).sort(),
-      [...reads.map((kind) => `GET /student/${kind}`), 'GET /student/academic-sessions'].sort(),
+      [...reads.map((kind) => `GET /student/${kind}`), 'GET /student/academic-sessions', 'GET /student/leaves'].sort(),
     )
     assert.ok(studentRoutes.every(({ access }) => access === 'student'))
   })
@@ -696,6 +696,39 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       [201, 409],
     )
     assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id }), 1)
+  })
+
+  await t.test('pending Students can compete for the last seat without gaining interactive access', async () => {
+    await clearDatabase()
+    const f = await fixture({ capacity: 1 })
+    const candidates = [f.student, f.sibling]
+    await User.updateMany({ _id: { $in: candidates.map(({ user }) => user.id) } }, {
+      $set: { activationState: 'pending' }, $unset: { passwordHash: 1 },
+    })
+    const other = await User.create({
+      name: 'Archived invitee', email: 'archived-invitee@school.test', role: 'student',
+      activationState: 'pending', archived: true,
+    })
+    await enroll(f, { user: other }, 'A-03').expect(400)
+    await enroll(f, f.mathTeacher, 'A-04').expect(400)
+    await Class.updateOne({ _id: f.classA.id }, { archived: true })
+    await enroll(f, f.student, 'A-01').expect(404)
+    await Class.updateOne({ _id: f.classA.id }, { archived: false })
+
+    const responses = await Promise.all(candidates.map((candidate, index) => enroll(f, candidate, `A-0${index + 1}`)))
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 409])
+    assert.equal(await Enrollment.countDocuments({ sectionId: f.section.id, archived: false }), 1)
+    const winner = candidates[responses.findIndex(({ status }) => status === 201)]
+    const row = await Enrollment.findOne({ studentId: winner.user.id, sessionId: f.session.id })
+    assert.equal(String(row.sectionId), f.section.id)
+    const committed = await User.findById(winner.user.id).select('+passwordHash')
+    assert.equal(committed.activationState, 'pending')
+    assert.equal(committed.passwordHash, undefined)
+    const duplicate = await enroll(f, winner, 'A-05').expect(409)
+    assert.match(duplicate.body.message, /already enrolled/i)
+    await api.post('/api/v1/auth/login')
+      .send({ email: winner.user.email, password: 'Synthetic-only-123!' }).expect(401)
+    await api.get('/api/v1/student/attendance').auth(winner.token, { type: 'bearer' }).expect(401)
   })
 
   await t.test('failed enrollment audit rolls back the seat reservation and enrollment', async (t) => {
@@ -1340,6 +1373,69 @@ test('V4 academic models and shared workflow integration', { timeout: 120000 }, 
       isAbsent: false, enteredBy: f.mathTeacher.user.id })
     const results = await studentRead(`/api/v1/student/results?sessionId=${past.session.id}`).expect(200)
     assert.deepEqual(results.body.data, [])
+  })
+
+  await t.test('student leave history scopes pagination to the owner and eligible current and former sections', async () => {
+    await clearDatabase()
+    const f = await fixture()
+    await enroll(f, f.student, 'A-01').expect(201)
+    const history = await AcademicSession.create({
+      name: '2025-26', startDate: '2025-04-01', endDate: '2026-03-31', isCurrent: false,
+    })
+    const makeSection = (name, options = {}) => Section.create({
+      name, sessionId: history.id, classId: f.classA.id, capacity: 10,
+      classTeacherId: f.classTeacher.user.id, ...options,
+    })
+    const [former, destination, unrelated, archived, inactiveClass] = await Promise.all([
+      makeSection('Former'), makeSection('Destination'), makeSection('Unrelated'),
+      makeSection('Archived section', { archived: true }),
+      makeSection('Inactive class', { classId: f.wrongClassSubject.classId }),
+    ])
+    await Class.updateOne({ _id: inactiveClass.classId }, { archived: true })
+    await Enrollment.create([destination, former, archived, inactiveClass].map((section, index) => ({
+      studentId: f.student.user.id, sessionId: history.id, sectionId: section.id,
+      rollNo: 'A-' + index, archived: index !== 0,
+    })))
+    const leave = (section, fromDate, reason, extras = {}) => LeaveRequest.create({
+      studentId: f.student.user.id, parentId: f.parent.user.id, sectionId: section.id,
+      fromDate, toDate: fromDate, reason, status: 'approved', note: 'Internal staff decision', ...extras,
+    })
+    const current = await leave(f.section, '2026-08-01', 'Current leave')
+    const old = await leave(former, '2025-05-01', 'Before transfer', { status: 'rejected' })
+    const sameDay = await leave(former, '2025-05-01', 'Second decision', { status: 'pending' })
+    const newest = await leave(destination, '2025-08-01', 'After transfer')
+    await Promise.all([
+      leave(unrelated, '2025-09-01', 'No matching placement'),
+      leave(destination, '2025-09-02', 'Another student', { studentId: f.sibling.user.id }),
+      leave(former, '2025-09-03', 'Archived record', { archived: true }),
+      leave(archived, '2025-09-04', 'Archived section'),
+      leave(inactiveClass, '2025-09-05', 'Archived class'),
+    ])
+    const endpoint = '/api/v1/student/leaves'
+    const read = (query = '', owner = f.student) => api.get(endpoint + query).auth(owner.token, { type: 'bearer' })
+    const payload = ({ id, fromDate, toDate, reason, status }) => ({ _id: id, fromDate, toDate, reason, status })
+    const now = (await read().expect(200)).body
+    assert.deepEqual(now.data, [payload(current)])
+    assert.deepEqual(now.pagination, { page: 1, limit: 25, total: 1, totalPages: 1 })
+    const tied = [old, sameDay].sort((a, b) => b.id.localeCompare(a.id))
+    const query = '?sessionId=' + history.id + '&limit=2'
+    const first = (await read(query).expect(200)).body
+    assert.deepEqual(first.data, [newest, tied[0]].map(payload))
+    assert.deepEqual(first.pagination, { page: 1, limit: 2, total: 3, totalPages: 2 })
+    const next = (await read(query + '&page=2').expect(200)).body
+    assert.deepEqual(next.data, [payload(tied[1])])
+    assert.deepEqual(next.pagination, { page: 2, limit: 2, total: 3, totalPages: 2 })
+
+    await api.get(endpoint).expect(401)
+    for (const account of [f.parent, f.classTeacher, f.admin]) await read('', account).expect(403)
+    for (const invalid of ['?page=0', '?limit=51', '?sessionId=invalid', `?studentId=${f.sibling.user.id}`]) {
+      await read(invalid).expect(400)
+    }
+    await read(`?sessionId=${history.id}`, f.sibling).expect(404)
+    await enroll(f, f.sibling, 'A-02').expect(201)
+    assert.deepEqual((await read('', f.sibling).expect(200)).body.data, [])
+    await Enrollment.updateOne({ sectionId: destination.id, studentId: f.student.user.id }, { archived: true })
+    await read(`?sessionId=${history.id}`).expect(404)
   })
 
   await t.test('student reads are scoped and hide unpublished exams and results', async () => {

@@ -8,6 +8,11 @@ export const getStudentAcademicSessionsSchema = {
   query: z.strictObject({ ...pages, limit: z.coerce.number().int().min(1).max(50).default(25) }),
 }
 
+export const listStudentLeavesSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({ ...pages, ...readQuery, limit: z.coerce.number().int().min(1).max(50).default(25) }),
+}
+
 export const getStudentDashboardSchema = {
   body: z.strictObject({}),
   query: z.strictObject(readQuery),
