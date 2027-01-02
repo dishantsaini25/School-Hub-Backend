@@ -1,6 +1,8 @@
 import { view } from './academicView.service.js'
 import { Assignment } from '../models/assignment.model.js'
+import { Class } from '../models/class.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
+import { LeaveRequest } from '../models/leaveRequest.model.js'
 import { Submission } from '../models/submission.model.js'
 import { Section } from '../models/section.model.js'
 import { active, get, same } from '../utils/records.util.js'
@@ -8,10 +10,33 @@ import { check } from '../utils/error.util.js'
 import { current, discoverStudentSessions, enrolled } from './academicScope.service.js'
 import { runWrite } from './write.service.js'
 import { today } from '../utils/date.util.js'
+import { page } from '../utils/pagination.util.js'
 
 // Student views take identity from the authenticated actor. Session selection only changes the academic scope.
 export function getStudentAcademicSessions(input) {
   return discoverStudentSessions(input.actor.id, input.query)
+}
+
+export async function listStudentLeaves({ actor, query }) {
+  const studentId = actor.id
+  const enrollment = await enrolled(studentId, query.sessionId)
+  const sessionId = enrollment.sessionId
+  const section = await get(Section, enrollment.sectionId)
+  check(same(section.sessionId, sessionId), 400, 'Enrollment session mismatch')
+  await get(Class, section.classId)
+
+  // An active placement grants access to the session. Earlier placements only identify
+  // the sections the student actually attended before a same-session transfer.
+  const placedSectionIds = await Enrollment.distinct('sectionId', { studentId, sessionId })
+  const sections = await Section.find({ _id: { $in: placedSectionIds }, sessionId, ...active })
+    .select('classId').lean()
+  const classIds = await Class.distinct('_id', { _id: { $in: sections.map(({ classId }) => classId) }, ...active })
+  const eligibleClasses = new Set(classIds.map(String))
+  const eligibleSectionIds = sections.filter(({ classId }) => eligibleClasses.has(String(classId)))
+    .map(({ _id }) => _id)
+  const records = LeaveRequest.find({ studentId, sectionId: { $in: eligibleSectionIds }, ...active })
+    .select('_id fromDate toDate reason status').lean()
+  return page(records, query, { fromDate: -1, _id: -1 })
 }
 
 export function getStudentDashboard(input) {

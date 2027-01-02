@@ -4,6 +4,7 @@ import { authorize } from '../middleware/auth.middleware.js'
 import { validateRequest } from '../middleware/validate.middleware.js'
 import {
   getStudentAcademicSessionsSchema,
+  listStudentLeavesSchema,
   getStudentDashboardSchema,
   getStudentAttendanceSchema,
   getStudentTimetableSchema,
@@ -23,6 +24,13 @@ studentRouter.get(
   authorize('student'),
   validateRequest(getStudentAcademicSessionsSchema),
   studentController.getStudentAcademicSessions,
+)
+
+studentRouter.get(
+  '/student/leaves',
+  authorize('student'),
+  validateRequest(listStudentLeavesSchema),
+  studentController.listStudentLeaves,
 )
 
 studentRouter.get(
