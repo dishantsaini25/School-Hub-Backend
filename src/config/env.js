@@ -15,3 +15,25 @@ export function validOrigin(origin, isProduction = production) {
     (url.protocol === 'https:' || (!isProduction && url.protocol === 'http:'))
   )
 }
+
+const realtimeLimits = {
+  REALTIME_CONNECTION_LIMIT: [128, 2, 1024],
+  REALTIME_ACCOUNT_LIMIT: [4, 1, 32],
+  REALTIME_SESSION_LIMIT: [2, 1, 16],
+  REALTIME_HANDSHAKE_LIMIT: [16, 1, 128],
+  REALTIME_HANDSHAKE_TIMEOUT_MS: [5000, 100, 7000],
+}
+
+export function realtimeCapacity(config = env) {
+  const values = Object.entries(realtimeLimits).map(([key, [fallback, min, max]]) => {
+    const raw = config[key] ?? String(fallback)
+    const value = Number(raw)
+    if (!/^[1-9][0-9]*$/.test(raw) || !Number.isInteger(value) || value < min || value > max)
+      throw new Error('Invalid realtime capacity setting: ' + key)
+    return value
+  })
+  const [global, account, session, handshakes, timeoutMs] = values
+  if (session > account || account >= global || handshakes > global)
+    throw new Error('Invalid realtime capacity relationship')
+  return { global, account, session, handshakes, timeoutMs }
+}

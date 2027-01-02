@@ -38,6 +38,35 @@ export async function classTeacherSections(teacherId) {
   }))
 }
 
+function allocationMatchesSection(allocation, section, subjectsById) {
+  const subject = subjectsById.get(String(allocation.subjectId))
+  return subject && same(subject.classId, section.classId)
+}
+
+export async function teacherAllocationKeys(teacherIds, sectionIds, sessionId) {
+  const sections = await Section.find({
+    _id: { $in: sectionIds }, sessionId, ...active,
+  }).select('classId').lean()
+  const classes = await Class.find({
+    _id: { $in: sections.map(({ classId }) => classId) }, ...active,
+  }).select('_id').lean()
+  const activeClasses = new Set(classes.map(({ _id }) => String(_id)))
+  const sectionsById = new Map(sections.filter(({ classId }) => activeClasses.has(String(classId)))
+    .map((section) => [String(section._id), section]))
+  const allocations = await Allocation.find({
+    teacherId: { $in: teacherIds }, sectionId: { $in: [...sectionsById.keys()] }, ...active,
+  }).select('teacherId sectionId subjectId').lean()
+  const subjects = await Subject.find({
+    _id: { $in: allocations.map(({ subjectId }) => subjectId) }, ...active,
+  }).select('classId').lean()
+  const subjectsById = new Map(subjects.map((subject) => [String(subject._id), subject]))
+  return new Set(allocations.filter((allocation) =>
+    allocationMatchesSection(allocation, sectionsById.get(String(allocation.sectionId)), subjectsById),
+  ).map(({ teacherId, sectionId }) => allocationKey(teacherId, sectionId)))
+}
+
+export const allocationKey = (teacherId, sectionId) => `${teacherId}:${sectionId}`
+
 // Class leadership and subject allocation grant different access. Keep both relationships scoped to current sections.
 export async function teacherAcademicScope(teacherId) {
   const session = await current()
@@ -85,10 +114,7 @@ export async function teacherAcademicScope(teacherId) {
 
     const sectionKey = String(section._id)
     const validAllocations = (allocationsBySection.get(sectionKey) ?? []).filter(
-      (allocation) => {
-        const subject = subjectsById.get(String(allocation.subjectId))
-        return subject && same(subject.classId, section.classId)
-      },
+      (allocation) => allocationMatchesSection(allocation, section, subjectsById),
     )
     if (validAllocations.length) {
       validAllocationsBySection.set(sectionKey, validAllocations)

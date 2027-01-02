@@ -18,6 +18,15 @@ test('startup policy refuses production auto-creation, out-of-scope names and no
   assert.throws(() => databasePolicy('mongodb://127.0.0.1/admin', 'verify', 'admin', false))
   assert.equal(databasePolicy('mongodb://127.0.0.1/demo', 'verify', 'demo', false).create, false)
   assert.deepEqual(manifest.find(({ collection }) => collection === models.Enquiry.collection.name).indexes, [])
+  const conversationIndexes = manifest.find(({ collection }) => collection === models.Conversation.collection.name).indexes
+  assert.deepEqual(conversationIndexes.map(({ name, key }) => [name, key]), [
+    ['studentId_1_teacherId_1_otherId_1', { studentId: 1, teacherId: 1, otherId: 1 }],
+    ['conversation_teacher_cursor', { teacherId: 1, createdAt: -1, _id: -1 }],
+    ['conversation_participant_cursor', { otherId: 1, createdAt: -1, _id: -1 }],
+    ['conversation_child_cursor', { otherId: 1, studentId: 1, createdAt: -1, _id: -1 }],
+  ])
+  assert.equal(conversationIndexes.filter(({ unique }) => unique).length, 1)
+  assert.ok(conversationIndexes.every(({ partialFilterExpression }) => partialFilterExpression.archived === false))
   assert.deepEqual(manifest.find(({ collection }) => collection === models.EmailOutbox.collection.name)
     .indexes.filter(index => index.expireAfterSeconds !== undefined).map(index => index.key), [{ purgeAt: 1 }])
 })

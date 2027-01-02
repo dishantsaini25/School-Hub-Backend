@@ -59,3 +59,10 @@ test('normal app startup registers all 39 Mongoose models', () => {
   ]
   assert.deepEqual(mongoose.modelNames().sort(), expected.sort())
 })
+
+test('conversation pagination metadata is accepted by the existing exporter', async () => {
+  const { extractForms } = await import('../export.js')
+  const entry = contract.find(({ method, path }) => method === 'GET' && path === '/chat/conversations')
+  assert.deepEqual(Object.keys(entry.query.properties), ['limit', 'cursor', 'studentId', 'teacherId'])
+  assert.doesNotThrow(() => extractForms(contract))
+})
