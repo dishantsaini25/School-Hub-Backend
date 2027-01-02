@@ -260,6 +260,28 @@ export function loadRegression() {
     assert.ok(index >= 0, 'Day 14–15 placement anchor: ' + anchor)
     ordered.splice(index + Number(Boolean(after)), 0, { contract, runtime, after })
   }
+  const identityBody = entries.get('POST /admin/users').body.properties
+  const fields = {
+    email: identityBody.email, phone: identityBody.phone, role: identityBody.role,
+    password: identityBody.password, text, token: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+  }
+  for (const [method, path, access, status, output, group, handler, parameters, required, after, first]
+    of read('../fixtures/d16-s1-contract-delta.json').operations) {
+    const key = method + ' ' + path
+    assert.ok(!ordered.some(({ contract }) => operationKey(contract) === key))
+    const body = objectSchema(Object.fromEntries(Object.entries(parameters).map(([name, type]) => [name, fields[type]])), required)
+    checkSchema(body, key + ' body')
+    const contract = { method, path, access, status, output, body, query: objectSchema(), list: false }
+    const middleware = [...(first ? [first] : []), '<anonymous>', '<anonymous>', handler]
+    const runtime = { group, middleware, middlewareCount: middleware.length,
+      rateLimitPositions: first === '<rate-limit>' ? [1] : [] }
+    const index = ordered.findIndex(({ contract }) => operationKey(contract) === after)
+    assert.ok(index >= 0, 'D16 placement anchor: ' + after)
+    ordered.splice(index + 1, 0, { contract, runtime, after })
+  }
+  // The approved Enquiry replay adds a success status to the original metadata.
+  const enquirySubmission = ordered.find(({ contract }) => operationKey(contract) === 'POST /public/enquiries')
+  enquirySubmission.contract = { ...enquirySubmission.contract, alternateSuccessStatuses: [200] }
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

@@ -267,7 +267,7 @@ test('AI query HTTP integration on a disposable replica', { timeout: 120_000 }, 
   const expiredSession = await Login.create({
     userId: actors.parent.id, tokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() - 1000),
   })
-  const expiredToken = jwt.sign({ sub: actors.parent.id, sid: expiredSession.id }, process.env.JWT_SECRET)
+  const expiredToken = jwt.sign({ sub: actors.parent.id, sid: expiredSession.id }, process.env.JWT_SECRET, { expiresIn: '15m' })
   const submitQuery = (payload = { question }, token = actors.parent.token, status = 200, query = '') => {
     const req = request(app).post(queryPath + query).send(payload)
     if (token) req.auth(token, { type: 'bearer' })

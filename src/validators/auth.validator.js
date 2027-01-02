@@ -27,3 +27,11 @@ export const changePasswordSchema = {
   body: z.strictObject({ currentPassword: password, newPassword: password }),
   query: z.strictObject({}),
 }
+
+const actionToken = z.string().regex(/^[a-f0-9]{64}$/)
+const actionSchema = (fields) => ({ body: z.strictObject(fields), query: z.strictObject({}) })
+export const acceptInvitationSchema = actionSchema({ token: actionToken, newPassword: password })
+export const forgotPasswordSchema = actionSchema({ email })
+export const resetPasswordSchema = acceptInvitationSchema
+export const emailChangeSchema = actionSchema({ newEmail: email, currentPassword: password })
+export const confirmEmailChangeSchema = actionSchema({ token: actionToken })

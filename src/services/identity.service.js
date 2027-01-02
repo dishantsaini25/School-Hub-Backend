@@ -3,12 +3,13 @@ import { Allocation } from '../models/allocation.model.js'
 import { Enrollment } from '../models/enrollment.model.js'
 import { Section } from '../models/section.model.js'
 import { ParentLink } from '../models/parentLink.model.js'
-import { Login } from '../models/login.model.js'
 import { check } from '../utils/error.util.js'
 import { page } from '../utils/pagination.util.js'
 import { archiveRecord, saveRecord } from './crud.service.js'
 import { audit } from './audit.service.js'
-import { replacePassword } from './auth.service.js'
+import { replacePassword, revokeSessions } from './auth.service.js'
+import { revokeAccountActions } from './accountAction.service.js'
+import { invitationMode } from '../config/env.js'
 import { runWrite } from './write.service.js'
 import { User } from '../models/user.model.js'
 import { active, same } from '../utils/records.util.js'
@@ -91,16 +92,18 @@ async function findAccount({ key, query }, role) {
   )
 }
 
-const revokeSessions = (userId) =>
-  Login.updateMany({ userId, ...active }, { archived: true })
-
 function archiveAccount(input, collection, role) {
   return runWrite(input, { action: 'DELETE /admin/' + collection + '/:id' }, async (attempt) => {
     const doc = await archiveRecord(User, attempt, {
       scope: scopeForRole(role),
-      remove: guardAccountArchive,
+      remove: async (user, context) => {
+        await guardAccountArchive(user, context)
+        user.pendingEmail = undefined
+        user.identityRevision = (user.identityRevision ?? 0) + 1
+      },
     })
     await revokeSessions(doc._id)
+    await revokeAccountActions(doc.id)
     return doc
   })
 }
@@ -108,8 +111,17 @@ function archiveAccount(input, collection, role) {
 function validateAccountCreate(fixedRole) {
   return async (doc, ctx) => {
     if (!ctx.key) {
+      check(!invitationMode(), 409, 'Create an invitation instead')
       doc.role = fixedRole ?? ctx.body.role
       doc.passwordHash = await bcrypt.hash(ctx.body.password, 12)
+    } else if (doc.isModified('email') || doc.isModified('name')) {
+      const changedEmail = doc.isModified('email')
+      check(!changedEmail || (!invitationMode() && !doc.emailVerifiedAt &&
+        doc.activationState !== 'pending'), 409, 'Use verified email change')
+      doc.identityRevision = (doc.identityRevision ?? 0) + 1
+      doc.pendingEmail = undefined
+      await revokeAccountActions(doc.id)
+      if (changedEmail) await revokeSessions(doc.id)
     }
   }
 }
@@ -151,8 +163,11 @@ export function restoreUser(input) {
     check(doc.archived, 409, 'Account is already active')
     doc.archived = false
     doc.archiveReason = undefined
+    doc.pendingEmail = undefined
+    doc.identityRevision = (doc.identityRevision ?? 0) + 1
     await doc.save()
     await revokeSessions(doc._id)
+    await revokeAccountActions(doc.id)
     await audit(actor, action, key, body.reason, JSON.stringify({ archived: true }))
     return doc
   })
@@ -162,7 +177,7 @@ export function resetUserPassword(input) {
   let expected
   return runWrite(input, { action: 'PATCH /admin/users/:id/password' }, async ({ key, body }) => {
     const user = check(
-      await User.findOne({ _id: key, ...active }).select('+passwordHash'),
+      await User.findOne({ _id: key, ...active, activationState: { $ne: 'pending' } }).select('+passwordHash'),
       404,
       'Record unavailable',
     )

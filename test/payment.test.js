@@ -193,7 +193,7 @@ test('receipt registration preserves the five S4 additive operations and read-on
 test('offline payment status registers exactly one strict payer read', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
-  assert.equal(contract.length, 216)
+  assert.equal(contract.length, 226)
   assert.equal(familyContract.length, 33)
   const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
   assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])

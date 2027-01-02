@@ -37,6 +37,13 @@ export const createUserSchema = {
   query: z.strictObject({}),
 }
 
+export const inviteAccountSchema = {
+  body: z.strictObject({ ...profile, role }),
+  query: z.strictObject({}),
+}
+
+export const resendInvitationSchema = { body: z.strictObject({}), query: z.strictObject({}) }
+
 export const updateUserSchema = {
   body: z.strictObject(z.object(profile).partial().shape),
   query: z.strictObject({}),

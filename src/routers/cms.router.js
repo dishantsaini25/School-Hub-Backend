@@ -53,6 +53,7 @@ import {
   restoreResourceSchema,
   archiveMediaSchema,
   submitEnquirySchema,
+  recoverEnquirySchema,
   listEnquiriesSchema,
   listAuditLogsSchema,
   readAdminDashboardSchema,
@@ -433,6 +434,9 @@ cmsRouter.post(
   validateRequest(submitEnquirySchema),
   cmsController.submitEnquiry,
 )
+
+cmsRouter.get('/public/enquiries/recovery', limiter(30), authorize('public'),
+  validateRequest(recoverEnquirySchema), cmsController.recoverEnquiry)
 
 cmsRouter.get(
   '/admin/enquiries',

@@ -273,8 +273,13 @@ export async function archiveMedia(req, res) {
 }
 
 export async function submitEnquiry(req, res) {
-  const { data } = await enquiryService.submitEnquiry(requestContext(req, res))
-  return sendSuccess(res, 201, data)
+  const { data } = await enquiryService.submitEnquiry(requestContext(req, res, { enquiry: true }))
+  return sendSuccess(res, data.created ? 201 : 200, { ticketId: data.ticketId })
+}
+
+export async function recoverEnquiry(req, res) {
+  const data = await enquiryService.recoverEnquiry(requestContext(req, res, { enquiry: true }))
+  return sendSuccess(res, 200, data)
 }
 
 export async function listEnquiries(req, res) {

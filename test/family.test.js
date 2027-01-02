@@ -76,6 +76,38 @@ const enrollPath = (key) => adminApplications + '/' + key + '/enroll'
 const hashToken = (token) => createHash('sha256').update(token).digest('hex')
 let requestCount = 0
 
+test('pending Student cannot authenticate while a linked Parent retains eligible access', { timeout: 45000 }, async t => {
+  const uri = await startReplica(t)
+  if (!uri) return
+  assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d*\/schoolhub_test\?replicaSet=test$/)
+  await mongoose.connect(uri)
+  const f = await fixtures()
+  const child = await User.create({ name: 'Pending Student', role: 'student',
+    email: 'pending-student@example.invalid', activationState: 'pending' })
+  const link = await ParentLink.create({ parentId: f.parent.id, studentId: child.id, relation: 'guardian' })
+  await Enrollment.create({ studentId: child.id, sessionId: f.session.id, sectionId: f.section.id, rollNo: 'P01' })
+  const invoice = await Invoice.create({ studentId: child.id, head: 'Synthetic tuition',
+    amountPaise: 1500, dueDate: '2026-06-01', paid: false })
+  const paymentStatus = '/api/v1/payments/invoices/' + invoice.id + '/status'
+  const login = await api.post('/api/v1/auth/login').send({ email: child.email, password: 'Synthetic-password' }).expect(401)
+  assert.equal(login.headers['set-cookie'], undefined)
+  await read('/api/v1/student/dashboard', await sessionFor(child), 401)
+  assert.ok((await read(childrenPath, f.parentToken)).data.some(({ studentId }) => studentId._id === child.id))
+  assert.equal((await read(dashboardPath(child.id), f.parentToken)).data.duePaise, 1500)
+  assert.equal((await read(invoicesPath(child.id), f.parentToken)).data[0]._id, invoice.id)
+  assert.equal((await read(paymentStatus, f.parentToken)).data.invoiceId, invoice.id)
+  await read(invoicesPath(child.id), f.otherToken, 403)
+  await read(paymentStatus, f.otherToken, 404)
+  await read(dashboardPath(child.id), f.teacherToken, 403)
+  await ParentLink.updateOne({ _id: link.id }, { archived: true })
+  await read(invoicesPath(child.id), f.parentToken, 403)
+  await ParentLink.updateOne({ _id: link.id }, { archived: false })
+  await User.updateOne({ _id: child.id }, { role: 'teacher' })
+  await read(invoicesPath(child.id), f.parentToken, 403)
+  await User.updateOne({ _id: child.id }, { role: 'student', archived: true })
+  await read(invoicesPath(child.id), f.parentToken, 403)
+})
+
 function user(name, role, archived = false) {
   return User.create({
     name,
