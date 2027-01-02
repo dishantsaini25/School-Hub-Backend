@@ -10,6 +10,7 @@ import { ParentLink } from '../models/parentLink.model.js'
 import { User } from '../models/user.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { LeaveRequest } from '../models/leaveRequest.model.js'
+import { invoiceTotals, readChildInvoicePage } from './billing.service.js'
 
 export async function listChildren({ actor }) {
   const links = await ParentLink.find({ parentId: actor.id, ...active }).populate({
@@ -26,7 +27,10 @@ export async function listChildLeaves({ actor, key }) {
   return LeaveRequest.find({ parentId: actor.id, studentId: key })
 }
 
-export async function listChildInvoices({ actor, key }) {
+export async function listChildInvoices({ actor, key, query = {} }) {
+  if (query.page !== undefined || query.limit !== undefined) {
+    return readChildInvoicePage({ key, query }, () => linked(actor.id, key))
+  }
   await linked(actor.id, key)
   return Invoice.find({ studentId: key })
 }
@@ -35,9 +39,8 @@ export async function getChildDashboard({ actor, key, query }) {
   await linked(actor.id, key)
   const dashboard = await view(key, 'dashboard', query)
   // Session selection changes the academic view. Active dues remain child-wide.
-  const unpaid = await Invoice.find({ studentId: key, paid: false, ...active }).select('amountPaise')
-  const duePaise = unpaid.reduce((total, invoice) => total + invoice.amountPaise, 0)
-  return { ...dashboard, duePaise }
+  const { activeOutstandingPaise } = await invoiceTotals(key)
+  return { ...dashboard, duePaise: activeOutstandingPaise }
 }
 
 export async function getChildAttendance({ actor, key, query }) {

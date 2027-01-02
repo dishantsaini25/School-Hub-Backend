@@ -170,12 +170,13 @@ test('receipt registration preserves the five S4 additive operations and read-on
   assert.deepEqual(recovery.map(({ contract }) => [contract.method, contract.path, contract.access, contract.status]), [
     ['GET', '/public/applications/recovery', 'applicant', 200],
   ])
-  assert.deepEqual(familyAdditions.filter((entry) => !recovery.includes(entry) && entry.contract.path !== statusRoute)
+  assert.deepEqual(familyAdditions.filter(({ contract }) => [statusRoute, '/public/applications/recovery',
+    '/admin/invoices/issuance'].every((path) => contract.path !== path))
     .map(({ contract }) => contract.method + ' ' + contract.path), [
     'POST /ai/query', 'POST /payments/orders', 'POST /payments/verify',
     'POST /payments/webhook', 'GET /payments/:id/receipt',
   ])
-  assert.equal(familyContract.length, 33)
+  assert.equal(familyContract.length, 34)
   const matches = familyContract.filter(({ method, path }) => method === 'GET' && path === '/payments/:id/receipt')
   assert.equal(matches.length, 1)
   assert.deepEqual([matches[0].access, matches[0].status, matches[0].output, matches[0].list],
@@ -193,8 +194,8 @@ test('receipt registration preserves the five S4 additive operations and read-on
 test('offline payment status registers exactly one strict payer read', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
-  assert.equal(contract.length, 226)
-  assert.equal(familyContract.length, 33)
+  assert.equal(contract.length, 228)
+  assert.equal(familyContract.length, 34)
   const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
   assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])
   const routes = familyRouter.stack.filter(({ route }) => route?.path === statusRoute)
@@ -413,6 +414,20 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       token: null, statusToken: other.statusToken, status: 403,
     }), 'FORBIDDEN', 'Invalid tracking details'))
     assert.equal(provider.mock.calls.length, 1)
+  })
+
+  await scenario('new-only checkout creates once and does not replay an existing order', async (st) => {
+    const invoice = await invoiceFor()
+    const provider = stubOrders(st)
+    const body = { invoiceId: invoice.id, checkoutIntent: 'new-only' }
+    const results = await Promise.all([submit(body, { status: null }), submit(body, { status: null })])
+    assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409])
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    expectOrder(results.find(({ status }) => status === 201), payment, invoice)
+    expectError(await submit(body, { status: 409 }), 'CONFLICT', 'Check provider order before retry')
+    expectOrder(await submit({ invoiceId: invoice.id }), payment, invoice)
+    assert.equal(provider.mock.calls.length, 1)
+    assert.equal((await orderAudits(payment)).length, 1)
   })
 
   await scenario('an archived or inconsistent existing payment requires reconciliation', async (st) => {

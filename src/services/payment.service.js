@@ -82,7 +82,10 @@ async function reserveOrder(input, config, existingOnly = false) {
     const amount = invoiceAmount(invoice)
     requireCheckout(config)
 
-    if (payment) return existingReservation(payment, amount)
+    if (payment) {
+      check(attempt.body.checkoutIntent !== 'new-only', 409, reconciliationMessage)
+      return existingReservation(payment, amount)
+    }
     check(!existingOnly, 409, reconciliationMessage)
     const reserved = await Payment.create({
       invoiceId: invoice.id,
@@ -154,7 +157,7 @@ export async function createPaymentOrder(input) {
   } catch (error) {
     // A competing unique invoice reservation can commit before this attempt inserts.
     // Re-read in a fresh authorized transaction; never initiate another provider order.
-    if (error.code !== 11000) throw error
+    if (error.code !== 11000 || error.keyPattern?.invoiceId !== 1) throw error
     reservation = await reserveOrder(input, config, true)
   }
   if (!reservation.reserved) return orderResponse(reservation, config.keyId)

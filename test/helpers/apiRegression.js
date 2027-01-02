@@ -237,6 +237,26 @@ export function loadRegression() {
     ...(required.length && { required }), additionalProperties: false,
   })
   const text = { type: 'string', minLength: 1, maxLength: 180 }
+  const adminInvoiceQuery = entries.get('GET /admin/invoices').query.properties
+  const financePage = {
+    page: { type: 'integer', minimum: 1, maximum: 10000 },
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+  }
+  const visibility = { type: 'string', enum: ['active', 'archived', 'all'] }
+  const financeSort = (...extra) => ({ type: 'string', enum: ['newest', 'oldest', ...extra] })
+  entries.get('GET /parent/children/:id/invoices').query = objectSchema({
+    ...financePage, id: adminInvoiceQuery.id, status: visibility, paid: adminInvoiceQuery.paid,
+    dueFrom: adminInvoiceQuery.dueFrom, dueTo: adminInvoiceQuery.dueTo, sort: financeSort('dueAsc'),
+  })
+  entries.get('GET /parent/payments').query = objectSchema({
+    ...financePage, status: visibility, state: { type: 'string', enum: ['creating', 'created', 'paid'] },
+    createdFrom: adminInvoiceQuery.dueFrom, createdTo: adminInvoiceQuery.dueTo, sort: financeSort(),
+  })
+  Object.assign(entries.get('POST /admin/invoices'), {
+    replayStatus: 200, headers: { 'Idempotency-Key': 'optional 64 lowercase hexadecimal characters' },
+  })
+  const orders = ordered.find(({ contract: entry }) => operationKey(entry) === 'POST /payments/orders').contract
+  orders.body.properties.checkoutIntent = { type: 'string', const: 'new-only' }
   const delta = [
     ['PATCH', '/admin/parent-links/:id', 'admin', 'ParentLink', 'identity', 'updateParentLink',
       objectSchema({ relation: text, expectedRelation: text, reason: text }, ['relation', 'expectedRelation', 'reason']),
@@ -256,9 +276,12 @@ export function loadRegression() {
     ['GET', '/payments/invoices/:invoiceId/status', 'payer',
       'invoiceId, amountPaise, currency, state, paymentId (nullable)', 'family', 'readPaymentStatus',
       objectSchema(), objectSchema(), 'GET /payments/:id/receipt'],
+    ['GET', '/admin/invoices/issuance', 'admin', 'Invoice', 'family', 'recoverInvoiceIssuance',
+      objectSchema(), objectSchema(), 'POST /admin/invoices'],
   ]
   for (const [method, path, access, output, group, handler, body, query, after, list = false] of delta) {
     const contract = { method, path, access, status: 200, output, body, query, list }
+    if (handler === 'recoverInvoiceIssuance') contract.headers = { 'Idempotency-Key': '64 lowercase hexadecimal characters' }
     const runtime = { group, middleware: ['<anonymous>', '<anonymous>', handler], middlewareCount: 3, rateLimitPositions: [] }
     const anchor = after ?? 'GET /student/dashboard'
     const index = ordered.findIndex(({ contract: entry }) => operationKey(entry) === anchor)

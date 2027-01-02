@@ -15,10 +15,24 @@ export const listChildLeavesSchema = {
   query: z.strictObject({}),
 }
 
-export const listChildInvoicesSchema = {
-  body: z.strictObject({}),
-  query: z.strictObject({}),
+const financePage = {
+  page: z.coerce.number().int().min(1).max(10000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
 }
+const financeVisibility = z.enum(['active', 'archived', 'all']).optional()
+const optInPage = (schema) => schema.refine(
+  (query) => !Object.keys(query).length || query.page !== undefined || query.limit !== undefined,
+  { path: ['page'], message: 'Include a page or limit to use finance filters' },
+)
+
+export const listChildInvoicesSchema = dateRange({
+  body: z.strictObject({}),
+  query: optInPage(z.strictObject({
+    ...financePage, id: exactId, status: financeVisibility, paid: booleanFilter,
+    dueFrom: date.optional(), dueTo: date.optional(),
+    sort: z.enum(['newest', 'oldest', 'dueAsc']).optional(),
+  })),
+}, 'dueFrom', 'dueTo')
 
 export const getChildDashboardSchema = {
   body: z.strictObject({}),
@@ -65,10 +79,15 @@ export const createChildLeaveSchema = {
   query: z.strictObject({}),
 }
 
-export const listParentPaymentsSchema = {
+export const listParentPaymentsSchema = dateRange({
   body: z.strictObject({}),
-  query: z.strictObject({}),
-}
+  query: optInPage(z.strictObject({
+    ...financePage, status: financeVisibility,
+    state: z.enum(['creating', 'created', 'paid']).optional(),
+    createdFrom: date.optional(), createdTo: date.optional(),
+    sort: z.enum(['newest', 'oldest']).optional(),
+  })),
+}, 'createdFrom', 'createdTo')
 
 export const listFeeStructuresSchema = discoverySchema({
   ...visibility, id: exactId, sessionId: exactId, classId: exactId, q: prefix,
@@ -117,6 +136,11 @@ export const createApplicationSchema = {
 
 const submissionCredential = z.string().length(64).regex(/^[a-f0-9]{64}$/)
 const submissionHeader = z.tuple([submissionCredential])
+export const invoiceIssuanceHeader = submissionHeader
+export const recoverInvoiceIssuanceSchema = {
+  body: z.strictObject({}),
+  query: z.strictObject({}),
+}
 export const applicationSubmissionHeaders = z.strictObject({
   'idempotency-key': submissionHeader,
   'x-status-token': submissionHeader,
@@ -162,7 +186,7 @@ export const queryPolicySchema = {
 }
 
 export const createPaymentOrderSchema = {
-  body: z.strictObject({ invoiceId: id }),
+  body: z.strictObject({ invoiceId: id, checkoutIntent: z.literal('new-only').optional() }),
   query: z.strictObject({}),
 }
 

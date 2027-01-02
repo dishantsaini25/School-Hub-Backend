@@ -9,4 +9,4 @@ export const Payment = model('Payment', {
   'providerId?': { type: String, unique: true, sparse: true },
   status: choice(['creating', 'created', 'paid']),
   'paidAt?': Date,
-})
+}, [], [[{ payerId: 1, createdAt: -1, _id: -1 }, { name: 'payment_payer_created' }]])

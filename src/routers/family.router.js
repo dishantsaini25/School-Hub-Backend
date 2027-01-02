@@ -24,6 +24,7 @@ import {
   archiveFeeStructureSchema,
   listInvoicesSchema,
   createInvoiceSchema,
+  recoverInvoiceIssuanceSchema,
   listPublicClassesSchema,
   createApplicationSchema,
   recoverApplicationSchema,
@@ -180,6 +181,13 @@ familyRouter.post(
   authorize('admin'),
   validateRequest(createInvoiceSchema),
   familyController.createInvoice,
+)
+
+familyRouter.get(
+  '/admin/invoices/issuance',
+  authorize('admin'),
+  validateRequest(recoverInvoiceIssuanceSchema),
+  familyController.recoverInvoiceIssuance,
 )
 
 familyRouter.get(

@@ -338,6 +338,11 @@ test('normal app startup registers the complete family route contract', () => {
     page: z.coerce.number().int().min(1).max(10000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(25),
   }
+  const financeQuery = {
+    page: z.coerce.number().int().min(1).max(10000).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    status: z.enum(['active', 'archived', 'all']).optional(),
+  }
   const feeFields = { sessionId: id, classId: id, head: text, amountPaise: positive }
   const sorts = (...fields) => z.enum(['newest', 'oldest', ...fields]).default('newest')
   const feeBrowse = { ...listQuery, status: z.enum(['active', 'archived', 'all']).default('active'),
@@ -349,14 +354,20 @@ test('normal app startup registers the complete family route contract', () => {
   const expected = [
     ['GET', '/parent/children', 'parent', 200, 'ParentLink[] with student name'],
     ['GET', childPath + 'leaves', 'parent', 200, 'LeaveRequest[]'],
-    ['GET', childPath + 'invoices', 'parent', 200, 'Invoice[]'],
+    ['GET', childPath + 'invoices', 'parent', 200, 'Invoice[]', {}, {
+      ...financeQuery, id: id.optional(), paid: z.enum(['true', 'false']).optional(),
+      dueFrom: date.optional(), dueTo: date.optional(), sort: z.enum(['newest', 'oldest', 'dueAsc']).optional(),
+    }],
     ['GET', childPath + 'dashboard', 'parent', 200,
       'name, section, rollNo, attendancePercent, latestResult, assignments, duePaise', {}, { sessionId: id.optional() }],
     ...Object.entries(shapes).map(([kind, shape]) =>
       ['GET', childPath + kind, 'parent', 200, shape, {}, { sessionId: id.optional() }],
     ),
     ['POST', childPath + 'leaves', 'parent', 201, 'LeaveRequest', { fromDate: date, toDate: date, reason: text }],
-    ['GET', '/parent/payments', 'parent', 200, 'Payment[]'],
+    ['GET', '/parent/payments', 'parent', 200, 'Payment[]', {}, {
+      ...financeQuery, state: z.enum(['creating', 'created', 'paid']).optional(),
+      createdFrom: date.optional(), createdTo: date.optional(), sort: z.enum(['newest', 'oldest']).optional(),
+    }],
     ['GET', '/admin/fee-structures', 'admin', 200, 'FeeStructure[]', {}, feeBrowse, true],
     ['POST', '/admin/fee-structures', 'admin', 201, 'FeeStructure', feeFields],
     ['GET', '/admin/fee-structures/:id', 'admin', 200, 'FeeStructure'],
@@ -383,7 +394,10 @@ test('normal app startup registers the complete family route contract', () => {
   assert.deepEqual(familyOperations.sort(),
     expected.map(([method, path]) => method + ' ' + path).sort())
   for (const [method, path, access, status, output, body = {}, query = {}, list = false, limit] of expected) {
-    const submission = method === 'POST' && path === '/public/applications' ? {
+    const submission = method === 'POST' && path === '/admin/invoices' ? {
+      headers: { 'Idempotency-Key': 'optional 64 lowercase hexadecimal characters' },
+      replayStatus: 200,
+    } : method === 'POST' && path === '/public/applications' ? {
       headers: {
         'Idempotency-Key': '64 lowercase hexadecimal characters',
         'X-Status-Token': '64 lowercase hexadecimal characters',
@@ -1849,6 +1863,69 @@ async function billing(t, f, alternateSession) {
     const listed = await read(invoicesPath(f.child.id), f.parentToken)
     assert.deepEqual(listed.data.find(({ _id }) => _id === invoice.id), json(invoice))
     assert.equal((await Invoice.findById(invoice.id)).amountPaise, fee.amountPaise)
+  })
+  await scenario('invoice issuance keys serialize retries and recovery is private, including archived invoices', async () => {
+    const issuanceKey = randomBytes(32).toString('hex')
+    const issue = (body = invoiceBody, key = issuanceKey) =>
+      api.post(invoices).auth(adminToken, { type: 'bearer' }).set('Idempotency-Key', key).send(body)
+    const recover = (key = issuanceKey, token = adminToken) =>
+      api.get(invoices + '/issuance').auth(token, { type: 'bearer' }).set('Idempotency-Key', key)
+
+    const replies = await Promise.all([issue(), issue()])
+    assert.deepEqual(replies.map(({ status }) => status).sort(), [200, 201])
+    const invoiceId = replies[0].body.data._id
+    assert.equal(replies[1].body.data._id, invoiceId)
+    await checkAudit(invoiceAction, invoiceId)
+    const hashes = await Invoice.findById(invoiceId).select('+issuedById +issuanceKeyHash +issuanceRequestHash')
+    assert.equal(String(hashes.issuedById), admin.id)
+    assert.equal(hashes.issuanceKeyHash, hashToken(issuanceKey))
+    assert.match(hashes.issuanceRequestHash, /^[a-f0-9]{64}$/)
+    assert.ok(['issuedById', 'issuanceKeyHash', 'issuanceRequestHash'].every((key) => !Object.hasOwn(replies[0].body.data, key)))
+
+    await issue({ ...invoiceBody, dueDate: '2027-01-04' }).expect(409)
+    await issue(invoiceBody, 'invalid').expect(400)
+    const otherAdmin = await User.create({ name: 'Other issuance Admin', email: 'other-issuance@example.invalid',
+      role: 'admin', passwordHash: 'synthetic-only' })
+    const foreign = await recover(issuanceKey, await sessionFor(otherAdmin)).expect(404)
+    const missing = await recover(randomBytes(32).toString('hex')).expect(404)
+    assert.deepEqual(foreign.body, missing.body)
+    await recover(issuanceKey, f.parentToken).expect(403)
+    await Invoice.updateOne({ _id: invoiceId }, { archived: true })
+    const current = (await recover().expect('Cache-Control', 'no-store').expect(200)).body.data
+    assert.equal(current.archived, true)
+    assert.deepEqual((await issue().expect(200)).body.data, current)
+    await checkAudit(invoiceAction, invoiceId)
+    const distinct = await issue(invoiceBody, randomBytes(32).toString('hex')).expect(201)
+    assert.notEqual(distinct.body.data._id, invoiceId)
+  })
+  await scenario('parent finance pages preserve ownership, archived history, totals and legacy reads', async () => {
+    const url = invoicesPath(f.child.id)
+    const legacy = (await read(url, f.parentToken)).data
+    const totalPaise = legacy.reduce((sum, row) => sum + row.amountPaise, 0)
+    const paidPaise = legacy.reduce((sum, row) => sum + (row.paid ? row.amountPaise : 0), 0)
+    const activeOutstandingPaise = legacy.reduce((sum, row) => sum + (!row.paid && !row.archived ? row.amountPaise : 0), 0)
+    const page = await read(url + '?page=1&limit=1&sort=dueAsc', f.parentToken)
+    assert.equal(page.data.length, 1)
+    assert.deepEqual(page.pagination, { page: 1, limit: 1, total: legacy.length, totalPages: legacy.length })
+    assert.deepEqual(page.totals, { totalPaise, paidPaise, activeOutstandingPaise })
+    const second = await read(url + '?page=2&limit=1&sort=dueAsc', f.parentToken)
+    assert.notEqual(second.data[0]._id, page.data[0]._id)
+    await api.get(url + '?limit=1').auth(f.emptyToken, { type: 'bearer' }).expect(403)
+    await api.get(url + '?paid=false').auth(f.parentToken, { type: 'bearer' }).expect(400)
+    await api.get(url + '?limit=1&dueFrom=2027-01-03&dueTo=2027-01-02').auth(f.parentToken, { type: 'bearer' }).expect(400)
+    const paymentInvoice = await Invoice.create({ ...invoiceFixture, studentId: f.child.id })
+    const recorded = await Payment.create({ invoiceId: paymentInvoice.id, payerId: f.parent.id, status: 'created',
+      orderId: 'order_projectionfixture', archived: true })
+    const payerPage = await read('/api/v1/parent/payments?limit=5&state=created&status=archived', f.parentToken)
+    const row = payerPage.data.find(({ _id }) => _id === recorded.id)
+    assert.ok(row)
+    assert.equal(row.payerId, f.parent.id)
+    assert.equal(row.paidAt, null)
+    assert.equal(Object.hasOwn(row, 'orderId'), false)
+    const foreign = await read('/api/v1/parent/payments?limit=5&state=created&status=archived', f.otherToken)
+    assert.ok(foreign.data.every(({ _id }) => _id !== recorded.id))
+    await recorded.deleteOne()
+    await paymentInvoice.deleteOne()
   })
   const wrongClassFee = await FeeStructure.create({ ...feeBody, classId: otherClass.id })
   const otherSessionFee = await FeeStructure.create({ ...feeBody, sessionId: alternateSession.id })
