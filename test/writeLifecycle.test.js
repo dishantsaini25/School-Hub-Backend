@@ -17,7 +17,7 @@ Object.assign(process.env, {
 const { default: mongoose } = await import('mongoose')
 const { Audit } = await import('../src/models/audit.model.js')
 const { audit } = await import('../src/services/audit.service.js')
-const { runWrite } = await import('../src/services/write.service.js')
+const { deferCommittedEvent, runWrite, setCommittedEventPublisher } = await import('../src/services/write.service.js')
 const { applyEffects, sendSuccess } = await import('../src/utils/response.util.js')
 
 const action = 'PATCH /admin/users/:id'
@@ -131,7 +131,7 @@ test('legacy HTTP audit is the same five-argument service and returns the model 
   assert.deepEqual(Object.keys(await import('../src/middleware/error.middleware.js')).sort(), ['errors', 'notFound'])
   assert.deepEqual(Object.keys(await import('../src/middleware/rateLimit.middleware.js')).sort(), ['limiter'])
   assert.deepEqual(Object.keys(await import('../src/utils/pagination.util.js')).sort(), ['page'])
-  assert.deepEqual(Object.keys(await import('../src/services/write.service.js')).sort(), ['runWrite'])
+  assert.deepEqual(Object.keys(await import('../src/services/write.service.js')).sort(), ['deferCommittedEvent', 'runWrite', 'setCommittedEventPublisher'])
   assert.deepEqual(Object.keys(await import('../src/services/crud.service.js')).sort(), [
     'archiveRecord', 'restoreRecord', 'saveRecord', 'scopedFind', 'scopedList',
   ])
@@ -346,4 +346,52 @@ test('caller response failure after successful commit never reruns the write', a
   assert.equal(transaction.mock.callCount(), 1)
   assert.equal(create.mock.callCount(), 1)
   assert.equal(work.mock.callCount(), 1)
+})
+
+test('realtime publication discards retried or failed effects and cannot fail a committed response', async (t) => {
+  const transactionGate = Promise.withResolvers()
+  const commitStarted = Promise.withResolvers()
+  const failure = new Error('Commit failed')
+  const calls = []
+  setCommittedEventPublisher(async (...args) => {
+    calls.push(args)
+    throw new Error('Transport failure')
+  })
+  t.after(() => setCommittedEventPublisher(undefined))
+  const warning = t.mock.method(console, 'warn', () => {})
+  stubLifecycle(t, {
+    async transact(callback) {
+      await callback()
+      const final = await callback()
+      commitStarted.resolve()
+      await transactionGate.promise
+      return final
+    },
+  })
+  const first = 'a'.repeat(24)
+  const winning = 'b'.repeat(24)
+  const conversationId = 'c'.repeat(24)
+  let attempt = 0
+  const work = async ({ defer }) => {
+    const payload = { conversationId, messageId: attempt++ === 0 ? first : winning }
+    deferCommittedEvent('message:committed', payload)
+    deferCommittedEvent('message:committed', payload)
+    defer(setCookie('separate-cookie'))
+    return { saved: true }
+  }
+  const pending = runWrite({}, { action }, work)
+  await commitStarted.promise
+  assert.deepEqual(calls, [])
+  transactionGate.resolve()
+  assert.deepEqual(await pending, { data: { saved: true }, effects: [setCookie('separate-cookie')] })
+  await nextTurn()
+  assert.deepEqual(calls, [['message:committed', { conversationId, messageId: winning }, undefined]])
+  assert.equal(warning.mock.callCount(), 1)
+  mongoose.connection.transaction.mock.mockImplementationOnce(async (callback) => {
+    await callback()
+    throw failure
+  })
+  await assert.rejects(runWrite({}, { action }, work), (error) => error === failure)
+  await nextTurn()
+  assert.equal(calls.length, 1)
 })

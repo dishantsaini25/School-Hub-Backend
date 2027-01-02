@@ -15,7 +15,8 @@ import { account } from './identity.service.js'
 import { notify } from './notification.service.js'
 import { linked } from './parentLink.service.js'
 import { allocationKey, teacherAcademicScope, teacherAllocationKeys } from './teacherScope.service.js'
-import { runWrite } from './write.service.js'
+import { deferCommittedEvent, runWrite } from './write.service.js'
+import { realtimeEvents } from '../realtime/events.js'
 
 const conversationFields = ['studentId', 'teacherId', 'otherId']
 const messageFields = ['conversationId', 'senderId', 'clientMsgId']
@@ -60,6 +61,10 @@ async function conversationFor({ actor, key }) {
   const conversation = await get(Conversation, key)
   const counterpart = await authorizeConversation(actor, conversation)
   return { conversation, counterpart }
+}
+
+export async function requireConversationAccess(actor, key) {
+  await conversationFor({ actor, key })
 }
 
 export async function openConversation(input) {
@@ -219,10 +224,11 @@ export async function sendMessage(input) {
 
   try {
     return await runWrite(input, { action, auditMode: 'custom' }, async () => {
-      const { counterpart } = await conversationFor(input)
+      const { conversation, counterpart } = await conversationFor(input)
       const existing = await find()
       if (existing) return replay(existing, text)
       const message = await Message.create({ ...identity, text, read: false })
+      deferCommittedEvent(realtimeEvents.message, { conversationId: conversation.id, messageId: message.id })
       await notify(counterpart, 'New chat message')
       await audit(actor, action, message.id)
       return message
