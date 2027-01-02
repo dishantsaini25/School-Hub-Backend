@@ -6,6 +6,7 @@ import * as teacherLeaveService from '../services/teacherLeave.service.js'
 import {
   openConversation as openConversationService,
   listConversations as listConversationsService,
+  listConversationPage,
   listMessages as listMessagesService,
   sendMessage as sendMessageService,
   markConversationRead as markConversationReadService,
@@ -181,6 +182,7 @@ export async function openConversation(req, res) {
 
 export async function listConversations(req, res) {
   const input = requestContext(req, res)
+  if (Object.keys(input.query).length) return sendList(res, 200, await listConversationPage(input))
   return sendSuccess(res, 200, await listConversationsService(input))
 }
 

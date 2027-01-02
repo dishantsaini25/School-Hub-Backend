@@ -1,0 +1,22 @@
+{
+  "operation": "GET /chat/conversations",
+  "output": "Conversation[] with optional cursor pagination { limit, hasMore, nextCursor }",
+  "properties": {
+    "limit": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]?|100)$"
+    },
+    "cursor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,96}\\.[A-Za-z0-9_-]{43}$"
+    },
+    "studentId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{24}$"
+    },
+    "teacherId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{24}$"
+    }
+  }
+}

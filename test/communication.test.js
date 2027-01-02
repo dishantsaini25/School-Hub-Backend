@@ -176,6 +176,36 @@ test('Day 4 communication HTTP operations on a disposable replica', { timeout: 1
     assert.equal(await Message.countDocuments(), 0)
   })
 
+  await scenario('conversation pages bind actor and child and recover exact tuples', async (f) => {
+    const older = (await success(open(f, f.student), 201)).data
+    const parentChat = (await success(open(f, f.parent), 201)).data
+    const deniedRows = Array.from({ length: 101 }, () => ({
+      studentId: f.student.id, teacherId: f.teacher.id, otherId: new mongoose.Types.ObjectId(),
+      createdAt: new Date('2099-01-01T00:00:00.000Z'),
+    }))
+    await Conversation.insertMany(deniedRows)
+    const url = chats + '?limit=1'
+    const first = await success(call('get', url, f.teacher), 200)
+    assert.deepEqual(first.data.map(({ _id }) => _id), [parentChat._id])
+    assert.equal(first.pagination.limit, 1)
+    assert.equal(first.pagination.hasMore, true)
+    const { nextCursor } = first.pagination
+    const next = await success(call('get', url + '&cursor=' + nextCursor, f.teacher), 200)
+    assert.deepEqual(next.data.map(({ _id }) => _id), [older._id])
+    assert.deepEqual(next.pagination, { limit: 1, hasMore: false, nextCursor: null })
+    await call('get', url + '&cursor=' + nextCursor, f.parent).expect(400)
+    await call('get', url + '&cursor=' + nextCursor + 'x', f.teacher).expect(400)
+    await call('get', chats + '?limit=101', f.teacher).expect(400)
+    await call('get', chats + '?studentId=' + f.student.id, f.teacher).expect(400)
+    const exact = chats + '?studentId=' + f.student.id + '&teacherId=' + f.teacher.id
+    assert.deepEqual((await success(call('get', exact, f.parent), 200)).data.map(({ _id }) => _id), [parentChat._id])
+    assert.deepEqual((await success(call('get', exact, f.student), 200)).data.map(({ _id }) => _id), [older._id])
+    const legacy = await success(call('get', chats, f.teacher), 200)
+    assert.equal(Object.hasOwn(legacy, 'pagination'), false)
+    await f.link.set({ archived: true }).save()
+    await call('get', exact, f.parent).expect(403)
+  })
+
   await scenario('messages replay safely, paginate, and mark incoming messages only', async (f) => {
     const conversation = (await success(open(f), 201)).data
     const path = chats + '/' + conversation._id

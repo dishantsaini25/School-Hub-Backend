@@ -254,7 +254,7 @@ export const teacherContract = [
     path: '/chat/conversations',
     access: 'student|parent|teacher',
     status: 200,
-    output: 'Conversation[]',
+    output: 'Conversation[] with optional cursor pagination { limit, hasMore, nextCursor }',
     schema: listConversationsSchema,
   }),
   entry({

@@ -282,6 +282,12 @@ export function loadRegression() {
   // The approved Enquiry replay adds a success status to the original metadata.
   const enquirySubmission = ordered.find(({ contract }) => operationKey(contract) === 'POST /public/enquiries')
   enquirySubmission.contract = { ...enquirySubmission.contract, alternateSuccessStatuses: [200] }
+  const { operation, output, properties } = read('../fixtures/d16-s3-conversations-contract-delta.json')
+  const conversations = ordered.find(({ contract }) => operationKey(contract) === operation)
+  assert.equal(operation, 'GET /chat/conversations')
+  assert.ok(conversations)
+  assert.deepEqual(conversations.contract.query.properties, {})
+  conversations.contract = { ...conversations.contract, output, query: objectSchema(properties) }
   return { baseline, additions: ordered.filter(({ runtime }) => runtime) }
 }
 

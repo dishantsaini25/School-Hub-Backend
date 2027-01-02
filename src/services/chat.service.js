@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { env } from '../config/env.js'
 import { Conversation } from '../models/conversation.model.js'
 import { Message } from '../models/message.model.js'
 import { AcademicSession } from '../models/academicSession.model.js'
@@ -140,6 +142,63 @@ export async function listConversations({ actor }) {
     authorized.push(...await authorizedCandidates(actor, rows.slice(offset, offset + candidateBatchSize), session._id))
   }
   return authorized
+}
+
+function conversationCursorMac(scope, position) {
+  return createHmac('sha256', env.JWT_SECRET)
+    .update(JSON.stringify(['schoolhub-conversations-v1', scope, position]))
+    .digest('base64url')
+}
+
+function parseConversationCursor(cursor, scope) {
+  if (cursor === undefined) return null
+  const [position, signature] = cursor.split('.')
+  const expected = conversationCursorMac(scope, position)
+  check(signature?.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected)))
+  const [milliseconds, _id] = JSON.parse(Buffer.from(position, 'base64url').toString('utf8'))
+  return { createdAt: new Date(milliseconds), _id }
+}
+
+function encodeConversationCursor(scope, { createdAt, id }) {
+  const position = Buffer.from(JSON.stringify([+createdAt, id])).toString('base64url')
+  return position + '.' + conversationCursorMac(scope, position)
+}
+
+export async function listConversationPage({ actor, query }) {
+  const { limit = 25, cursor, studentId, teacherId } = query
+  const scope = [actor.id, actor.role, studentId ?? null, teacherId ?? null]
+  let boundary = parseConversationCursor(cursor, scope)
+  check(
+    (!studentId && !teacherId) ||
+    (actor.role === 'parent' && Boolean(studentId)) ||
+    (actor.role === 'student' && same(studentId, actor.id) && Boolean(teacherId)),
+  )
+  if (actor.role === 'parent' && studentId) await linked(actor.id, studentId)
+
+  const filter = {
+    ...active,
+    ...(actor.role === 'teacher' ? { teacherId: actor.id } : { otherId: actor.id }),
+    ...(studentId && { studentId }),
+    ...(teacherId && { teacherId }),
+  }
+  const session = await AcademicSession.findOne({ isCurrent: true, ...active }).select('_id').lean()
+  const authorized = []
+  while (session && authorized.length <= limit) {
+    const older = boundary ? {
+      $or: [
+        { createdAt: { $lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, _id: { $lt: boundary._id } },
+      ],
+    } : {}
+    const candidates = await Conversation.find({ ...filter, ...older })
+      .sort({ createdAt: -1, _id: -1 }).limit(candidateBatchSize)
+    authorized.push(...await authorizedCandidates(actor, candidates, session._id))
+    if (candidates.length < candidateBatchSize) break
+    boundary = candidates.at(-1)
+  }
+  const rows = authorized.slice(0, limit)
+  const hasMore = authorized.length > limit
+  return { rows, pagination: { limit, hasMore, nextCursor: hasMore ? encodeConversationCursor(scope, rows.at(-1)) : null } }
 }
 
 export async function listMessages(input) {

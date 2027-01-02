@@ -192,7 +192,15 @@ export const openConversationSchema = {
   body: z.strictObject({ studentId: id, teacherId: id }),
   query: empty,
 }
-export const listConversationsSchema = { body: empty, query: empty }
+export const listConversationsSchema = {
+  body: empty,
+  query: z.strictObject({
+    limit: z.string().regex(/^(?:[1-9][0-9]?|100)$/).transform(Number).optional(),
+    cursor: z.string().regex(/^[A-Za-z0-9_-]{1,96}\.[A-Za-z0-9_-]{43}$/).optional(),
+    studentId: id.optional(),
+    teacherId: id.optional(),
+  }),
+}
 export const listMessagesSchema = { body: empty, query: pageQuery }
 export const sendMessageSchema = {
   body: z.strictObject({ text: long, clientMsgId: text }),
