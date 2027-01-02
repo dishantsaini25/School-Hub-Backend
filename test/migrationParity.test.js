@@ -41,6 +41,10 @@ const domainRouters = {
   teacher: (await import('../src/routers/teacher.router.js')).teacherRouter,
   family: (await import('../src/routers/family.router.js')).familyRouter,
 }
+const guardianModelPaths = {
+  Application: ['guardianAssociationVersion', 'guardianAssociation', 'guardianNewAuthorization', 'guardianLegacyPaymentId', 'guardianParentId'],
+  Payment: ['admissionClaimId', 'admissionAssociationVersion'],
+}
 
 test('native metadata matches the frozen V4 public contract', () => {
   assert.equal(baseline.contract.length, 163)
@@ -72,8 +76,9 @@ test('legacy model fingerprints and the D16 lifecycle schema match their approve
     assert.deepEqual(providerIdentity.schema.path(name).options.match, /^[a-zA-Z0-9_-]{1,128}$/)
 
   assertLifecycleModels()
+  assertGuardianModels()
   const actual = inspectModels(mongoose, baseline.fingerprints)
-  const { Application, Invoice } = mongoose.models
+  const { Application, FeeStructure } = mongoose.models
   const application = actual.models.find(({ name }) => name === 'Application')
   const submissionKeyHash = Application.schema.path('submissionKeyHash')
   assert.equal(submissionKeyHash.instance, 'String')
@@ -94,7 +99,7 @@ test('legacy model fingerprints and the D16 lifecycle schema match their approve
   }
   sample.submissionKeyHash = 'a'.repeat(64)
   const { transform } = application.schemaOptions.toJSON
-  const sharedTransform = Invoice.schema.options.toJSON.transform
+  const sharedTransform = FeeStructure.schema.options.toJSON.transform
   const internal = { submissionKeyHash: 'a'.repeat(64), tokenHash: 'b'.repeat(64),
     passwordHash: 'synthetic', __v: 1, vectors: [1], note: 'Internal note' }
   assert.deepEqual(transform(sample, { ...internal }), { note: 'Internal note' })
@@ -120,6 +125,34 @@ test('legacy model fingerprints and the D16 lifecycle schema match their approve
     { keys: [['archived', 1], ['createdAt', -1], ['_id', -1]], options: {} },
     { keys: [['createdAt', -1], ['_id', -1]], options: {} },
   ])
+  const invoice = actual.models.find(({ name }) => name === 'Invoice')
+  const issuancePaths = { issuedById: 'ObjectId', issuanceKeyHash: 'String', issuanceRequestHash: 'String' }
+  for (const [field, instance] of Object.entries(issuancePaths)) {
+    const path = invoice.paths.find((item) => item.field === field)
+    assert.equal(path.instance, instance)
+    assert.equal(path.options.select, false)
+    assert.equal(path.options.required, false)
+  }
+  const issuanceFields = Object.fromEntries(Object.keys(issuancePaths).map((field) => [field, 'synthetic']))
+  assert.deepEqual(invoice.schemaOptions.toJSON.transform({}, {
+    ...issuanceFields, passwordHash: 'synthetic', tokenHash: 'synthetic', __v: 1, note: 'Internal note',
+  }), { note: 'Internal note' })
+  invoice.schemaOptions.toJSON = { ...invoice.schemaOptions.toJSON, transform: sharedTransform }
+  invoice.paths = invoice.paths.filter(({ field }) => !Object.hasOwn(issuancePaths, field))
+  assert.deepEqual(invoice.indexes.splice(-4), [
+    { keys: [['issuedById', 1], ['issuanceKeyHash', 1]], options: {
+      name: 'invoice_issuance_key_unique', unique: true,
+      partialFilterExpression: { issuedById: { $type: 'objectId' }, issuanceKeyHash: { $type: 'string' } },
+    } },
+    { keys: [['studentId', 1], ['createdAt', -1], ['_id', -1]], options: { name: 'invoice_student_created' } },
+    { keys: [['studentId', 1], ['dueDate', 1], ['_id', 1]], options: { name: 'invoice_student_due' } },
+    { keys: [['studentId', 1], ['paid', 1], ['archived', 1], ['amountPaise', 1]], options: { name: 'invoice_student_totals' } },
+  ])
+  assert.deepEqual(actual.models.find(({ name }) => name === 'Payment').indexes.pop(), {
+    keys: [['payerId', 1], ['createdAt', -1], ['_id', -1]], options: { name: 'payment_payer_created' },
+  })
+  const payment = actual.models.find(({ name }) => name === 'Payment')
+  payment.schemaOptions.toJSON = { ...payment.schemaOptions.toJSON, transform: sharedTransform }
   // Project Zod metadata to its public JSON form before encoding model values.
   actual.sharedValidatorDependencies = JSON.parse(JSON.stringify({
     date: z.toJSONSchema(date, { io: 'input' }),
@@ -144,9 +177,41 @@ test('legacy model fingerprints and the D16 lifecycle schema match their approve
   assert.deepEqual(encoded, expected)
 })
 
+function assertGuardianModels() {
+  const { Application, Payment, IdentityClaim } = mongoose.models
+  const existing = Application.schema.path('guardianAssociation')
+  assert.equal(existing.options.select, false)
+  assert.equal(existing.schema.options._id, false)
+  assert.deepEqual(Object.keys(existing.schema.paths).sort(),
+    ['evidenceRef', 'method', 'parentId', 'parentIdentityRevision', 'validUntil', 'verifiedAt', 'verifiedBy'].sort())
+  assert.deepEqual(existing.schema.path('method').enumValues, ['in-person', 'school-record'])
+  assert.equal(Application.schema.path('guardianNewAuthorization').options.select, false)
+  assert.equal(Application.schema.path('guardianLegacyPaymentId').options.select, false)
+  assert.equal(Application.schema.path('guardianParentId').options.ref, 'User')
+  assert.equal(Application.schema.path('guardianAssociationVersion').defaultValue, undefined)
+  assert.equal(Payment.schema.path('admissionClaimId').options.select, false)
+  assert.equal(Payment.schema.path('admissionClaimId').options.ref, 'IdentityClaim')
+  assert.equal(Payment.schema.path('admissionAssociationVersion').options.select, false)
+  const fields = { guardianAssociation: {}, guardianNewAuthorization: {}, guardianLegacyPaymentId: 'synthetic' }
+  assert.deepEqual(Application.schema.options.toJSON.transform({}, { ...fields }), {})
+  assert.deepEqual(Payment.schema.options.toJSON.transform({}, {
+    admissionClaimId: 'synthetic', admissionAssociationVersion: 2,
+  }), {})
+  assert.equal(IdentityClaim.schema.path('emailKey').options.select, false)
+  assert.equal(IdentityClaim.schema.path('emailKey').options.immutable, true)
+  assert.deepEqual(IdentityClaim.schema.path('state').enumValues,
+    ['idle', 'reserved', 'dispatching', 'unknown', 'order-created', 'captured'])
+  assert.deepEqual(IdentityClaim.schema.indexes(), [
+    [{ emailKey: 1 }, { unique: true }],
+    ...['applicationId', 'paymentId', 'guardianParentId'].map((field) => [
+      { [field]: 1 }, { unique: true, partialFilterExpression: { [field]: { $type: 'objectId' } } },
+    ]),
+  ])
+}
+
 function assertLifecycleModels() {
   const { User, Login, Enquiry, AccountActionToken, EmailOutbox, AuthRateBucket, Invoice } = mongoose.models
-  assert.deepEqual(Object.keys(mongoose.models), [...baseline.fingerprints.modelOrder, ...lifecycleDelta.added])
+  assert.deepEqual(Object.keys(mongoose.models), [...baseline.fingerprints.modelOrder, ...lifecycleDelta.added, 'IdentityClaim'])
   const schemas = {
     User: { activationState: 'String', activatedAt: 'Date', emailVerifiedAt: 'Date',
       pendingEmail: 'Embedded', identityRevision: 'Number' },
@@ -339,7 +404,7 @@ function selectedRecord(value,path) {
 }
 function inspectModels(mongoose, baselineRegistry) {
   const actual=mongoose.models
-  const legacyNames = Object.keys(actual).filter(name => !lifecycleDelta.added.includes(name))
+  const legacyNames = Object.keys(actual).filter(name => !lifecycleDelta.added.includes(name) && name !== 'IdentityClaim')
   orderedEqual(sorted(legacyNames),sorted(baselineRegistry.models.map(x=>x.name)),'Mongoose legacy registry names')
   const settings = [
     'strict','strictQuery','optimisticConcurrency','timestamps','versionKey',
@@ -386,6 +451,7 @@ function inspectModels(mongoose, baselineRegistry) {
         // The approved embedded identity is verified separately before comparing the existing fields.
         .filter(([field]) => name !== 'Media' || field !== 'providerIdentity')
         .filter(([field]) => !lifecycleDelta.paths[name]?.includes(field))
+        .filter(([field]) => !guardianModelPaths[name]?.includes(field))
         .map(([field, path])=>({field,...fp(path,name+'.'+field)}))
       for (const required of ['_id','archived','archiveReason','updatedAt','createdAt','__v']) {
         fail(paths.some(x=>x.field===required),'Missing shared schema path '+name+'.'+required)
@@ -396,7 +462,7 @@ function inspectModels(mongoose, baselineRegistry) {
       })
       const schemaOptions = Object.fromEntries(settings.map(k=>[k,s.options[k]]))
       if (name === 'User' || name === 'Enquiry') {
-        schemaOptions.toJSON = { ...schemaOptions.toJSON, transform: actual.Invoice.schema.options.toJSON.transform }
+        schemaOptions.toJSON = { ...schemaOptions.toJSON, transform: actual.FeeStructure.schema.options.toJSON.transform }
       }
       return {name, collection, paths, schemaOptions, indexes}
     }),

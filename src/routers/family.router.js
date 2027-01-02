@@ -24,12 +24,14 @@ import {
   archiveFeeStructureSchema,
   listInvoicesSchema,
   createInvoiceSchema,
+  recoverInvoiceIssuanceSchema,
   listPublicClassesSchema,
   createApplicationSchema,
   recoverApplicationSchema,
   getApplicationStatusSchema,
   listApplicationsSchema,
   reviewApplicationSchema,
+  guardianAssociationSchema,
   enrollApplicationSchema,
   queryPolicySchema,
   createPaymentOrderSchema,
@@ -183,6 +185,13 @@ familyRouter.post(
 )
 
 familyRouter.get(
+  '/admin/invoices/issuance',
+  authorize('admin'),
+  validateRequest(recoverInvoiceIssuanceSchema),
+  familyController.recoverInvoiceIssuance,
+)
+
+familyRouter.get(
   '/public/classes',
   authorize('public'),
   validateRequest(listPublicClassesSchema),
@@ -232,6 +241,13 @@ familyRouter.post(
   authorize('admin'),
   validateRequest(enrollApplicationSchema),
   familyController.enrollApplication,
+)
+
+familyRouter.put(
+  '/admin/applications/:id/guardian-association',
+  authorize('admin'),
+  validateRequest(guardianAssociationSchema),
+  familyController.associateGuardian,
 )
 
 familyRouter.post(

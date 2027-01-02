@@ -6,6 +6,7 @@ import { email } from '../validators/identity.validator.js'
 import { audit } from './audit.service.js'
 import { transaction } from '../config/database.js'
 import { check } from '../utils/error.util.js'
+import { requireIdentityAddress } from './identityClaim.service.js'
 
 const firstAdminId = '000000000000000000000001'
 const credentials = z.strictObject({ name: text, email, password: passwordSchema })
@@ -17,6 +18,7 @@ export async function bootstrapAdmin(input) {
   try {
     return await transaction(async () => {
       check(!(await User.exists({ role: 'admin' })), 409, 'An Admin already exists')
+      await requireIdentityAddress(record.email)
       const user = await User.create({
         _id: firstAdminId,
         role: 'admin',

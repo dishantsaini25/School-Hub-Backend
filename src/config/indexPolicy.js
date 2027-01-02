@@ -9,7 +9,7 @@ const deferredEnquiryIndexes = new Set([
 export function requiredIndexes(models) {
   return Object.values(models).map((Model) => ({
     collection: Model.collection.name,
-    ...(Model.modelName === 'EmailOutbox' && { rejectUnexpectedTtl: true }),
+    ...(['EmailOutbox', 'IdentityClaim'].includes(Model.modelName) && { rejectUnexpectedTtl: true }),
     indexes: Model.schema.indexes().flatMap(([key, options]) => {
       const name = options.name ?? Object.entries(key).flat().join('_')
       if (Model.modelName === 'Enquiry' && deferredEnquiryIndexes.has(name)) return []
@@ -39,7 +39,8 @@ export async function enforceIndexes(db, manifest, { create = false } = {}) {
     const actual = await target.listIndexes().toArray()
     if (rejectUnexpectedTtl && actual.some((index) => index.expireAfterSeconds !== undefined &&
         !indexes.some((expected) => expected.name === index.name && expected.expireAfterSeconds !== undefined))) {
-      throw new Error('Required index policy violation: ' + collection + ' allows TTL only on purgeAt')
+      throw new Error('Required index policy violation: ' + collection +
+        (collection === 'emailoutboxes' ? ' allows TTL only on purgeAt' : ' does not allow TTL'))
     }
     for (const expected of indexes) {
       const found = actual.find(({ name }) => name === expected.name)

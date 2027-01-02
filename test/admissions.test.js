@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { startReplica } from './replica.js'
@@ -16,12 +17,20 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173',
   SITE: site,
   RAZORPAY_KEY_ID: '',
+  ACCOUNT_PROVISIONING_MODE: 'invite',
+  EMAIL_TRANSPORT: 'mock',
+  EMAIL_ACTIVE_KEY_ID: 'test',
+  EMAIL_OUTBOX_KEYS: JSON.stringify({ test: randomBytes(32).toString('hex') }),
+  AUTH_RATE_KEY: randomBytes(32).toString('hex'),
 })
 
 const { app } = await import('../src/app.js')
 const { familyRouter } = await import('../src/routers/family.router.js')
-const { Application, Audit, AcademicSession, Class, Invoice, Payment, User } = await import('../src/models/index.js')
+const { Application, Audit, AcademicSession, Class, EmailOutbox, Enrollment, IdentityClaim, Invoice, Login,
+  ParentLink, Payment, Section, User } = await import('../src/models/index.js')
+const { createApplication } = await import('../src/services/admission.service.js')
 const { digest } = await import('../src/utils/crypto.util.js')
+const { applicationSubmissionHeaders, createApplicationSchema } = await import('../src/validators/family.validator.js')
 const api = request(app)
 const applications = '/api/v1/public/applications'
 const recovery = applications + '/recovery'
@@ -48,6 +57,71 @@ function resetRate(method, path) {
   const { handle } = route.stack.find(({ handle }) => typeof handle.resetKey === 'function')
   for (const key of ['127.0.0.1', '::ffff:127.0.0.1', '::/56']) handle.resetKey(key)
 }
+
+test('offline public submission does not look up accounts and preserves its credential-bound replay', async (t) => {
+  const known = 'existing-parent@example.invalid'
+  const session = { id: '2'.repeat(24), isCurrent: true }
+  const rows = new Map()
+  t.mock.method(mongoose.connection, 'transaction', async (work) => work())
+  const accountLookup = t.mock.method(User, 'exists', async ({ email }) => email === known ? { _id: '3'.repeat(24) } : null)
+  t.mock.method(User, 'findOne', () => assert.fail('Public submission must not load an account'))
+  t.mock.method(Class, 'findOne', async ({ _id }) => _id === payload.classId ? { id: _id } : null)
+  t.mock.method(Class, 'findOneAndUpdate', async () => ({ id: payload.classId }))
+  t.mock.method(AcademicSession, 'findOne', async () => ({ _id: session.id }))
+  t.mock.method(AcademicSession, 'findOneAndUpdate', async () => session)
+  t.mock.method(Application, 'findOne', ({ submissionKeyHash }) => ({
+    select: async () => rows.get(submissionKeyHash),
+  }))
+  const create = t.mock.method(Application, 'create', async (fields) => {
+    const application = new Application(fields)
+    await application.validate()
+    rows.set(fields.submissionKeyHash, application)
+    return application
+  })
+  const audits = t.mock.method(Audit, 'create', async () => {})
+
+  const ids = []
+  for (const email of [known, 'new-parent@example.invalid']) {
+    const body = createApplicationSchema.body.parse({ ...payload, email: email.toUpperCase() })
+    const input = { body, submissionKey: randomHex(), statusToken: randomHex() }
+    const { data } = await createApplication(input)
+    const { applicationId } = data
+    assert.deepEqual(data, { created: true, applicationId })
+    ids.push(applicationId)
+    const stored = rows.get(digest(input.submissionKey))
+    assert.equal(stored.email, email)
+    assert.equal(stored.tokenHash, digest(input.statusToken))
+    assert.equal(stored.studentId, undefined)
+    assert.deepEqual((await createApplication(input)).data, { created: false, applicationId })
+    await assert.rejects(createApplication({ ...input, statusToken: randomHex() }),
+      { http: 403, message: 'Invalid tracking details' })
+    await assert.rejects(createApplication({ ...input, body: { ...body, guardianName: 'Changed name' } }),
+      { http: 409, message: 'Submission details do not match' })
+  }
+  await assert.rejects(createApplication({
+    body: { ...payload, classId: '4'.repeat(24) }, submissionKey: randomHex(), statusToken: randomHex(),
+  }), { http: 404, message: 'Record unavailable' })
+  assert.equal(new Set(ids).size, 2)
+  assert.equal(accountLookup.mock.callCount(), 0)
+  assert.equal(create.mock.callCount(), 2)
+  assert.deepEqual(audits.mock.calls.map(({ arguments: [row] }) => [row.action, row.target]),
+    ids.map((id) => [action, id]))
+})
+
+test('offline admissions validation rejects forged guardian fields and non-independent credentials', () => {
+  const body = createApplicationSchema.body
+  for (const fields of [{ parentId: '3'.repeat(24) }, { guardianId: '4'.repeat(24) }, { email: 'invalid' }]) {
+    assert.equal(body.safeParse({ ...payload, ...fields }).success, false)
+  }
+  assert.equal(createApplicationSchema.query.safeParse({ email: payload.email }).success, false)
+  const key = 'a'.repeat(64)
+  const token = 'b'.repeat(64)
+  const valid = { 'idempotency-key': [key], 'x-status-token': [token] }
+  assert.deepEqual(applicationSubmissionHeaders.parse(valid), valid)
+  for (const invalid of [{ ...valid, 'x-status-token': [key] }, { 'idempotency-key': [key] }]) {
+    assert.equal(applicationSubmissionHeaders.safeParse(invalid).success, false)
+  }
+})
 
 test('admissions credential headers are validated without any credential values in errors', async () => {
   const key = 'a'.repeat(64)
@@ -111,8 +185,14 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
   if (!uri) return
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/schoolhub_test\?replicaSet=test$/)
   await mongoose.connect(uri, { autoCreate: false, autoIndex: false })
+  assert.equal(mongoose.connection.host, '127.0.0.1')
   assert.equal(mongoose.connection.name, 'schoolhub_test')
-  for (const Model of [AcademicSession, Class, User, Application, Audit, Invoice, Payment]) {
+  assert.equal(mongoose.connection.db.databaseName, 'schoolhub_test')
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 })
+  assert.equal(hello.setName, 'test')
+  assert.equal(hello.isWritablePrimary, true)
+  assert.deepEqual(hello.hosts, [new URL(uri).host])
+  for (const Model of Object.values(mongoose.models)) {
     await Model.createCollection()
     await Model.createIndexes()
   }
@@ -417,5 +497,130 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     const archived = await financialSnapshot()
     await read(invoice.id, token).expect(404, unavailable)
     assert.deepEqual(await financialSnapshot(), archived)
+  })
+
+  await t.test('staff verification and invitation enrollment preserve existing accounts and transact new accounts', async (st) => {
+    const staff = await User.create({ name: 'Synthetic Admin', role: 'admin', email: 'guardian-review-admin@example.invalid',
+      passwordHash: 'synthetic-test-only' })
+    const parent = await User.create({ name: 'Verified Parent', role: 'parent', email: 'existing-parent@example.invalid',
+      passwordHash: 'synthetic-test-only', identityRevision: 3 })
+    const loginFor = (account) => Login.create({
+      userId: account.id, tokenHash: randomHex(), expiresAt: new Date(Date.now() + 600_000),
+    })
+    const adminLogin = await loginFor(staff)
+    const oldParentLogin = await loginFor(parent)
+    const section = await Section.create({
+      sessionId: session.id, classId: klass.id, capacity: 20, name: 'Synthetic enrollment', classTeacherId: staff.id,
+    })
+    const bearer = jwt.sign({ sub: staff.id, sid: adminLogin.id }, process.env.JWT_SECRET, { expiresIn: '10m' })
+    const candidate = (label) => Application.create({
+      ...applicationBody, email: label + '@example.invalid', sessionId: session.id, tokenHash: digest(randomHex()), status: 'approved',
+    })
+    const paid = async (application) => {
+      const invoice = await Invoice.create({ applicationId: application.id, head: 'Admission', amountPaise: 500,
+        dueDate: '2026-12-30', paid: true })
+      const payment = await Payment.create({ invoiceId: invoice.id, orderId: 'order_' + invoice.id,
+        providerId: 'pay_' + invoice.id, status: 'paid', paidAt: new Date() })
+      return { invoice, payment }
+    }
+    const root = (application) => '/api/v1/admin/applications/' + application.id
+    const associate = (application, body) => api.put(root(application) + '/guardian-association').auth(bearer, { type: 'bearer' }).send(body)
+    const enroll = (application, body) => api.post(root(application) + '/enroll').auth(bearer, { type: 'bearer' }).send(body)
+    const newBody = { mode: 'new', expectedVersion: 0, reason: 'Verified new family from school records' }
+    const existingBody = { mode: 'existing', expectedVersion: 0, parentId: parent.id,
+      verification: { method: 'school-record', evidenceRef: 'SCH-CASE-17' } }
+    const placement = (mode) => ({ sectionId: section.id, rollNo: 'roll-' + mode, studentEmail: 'student-' + mode + '@example.invalid',
+      guardianMode: mode, expectedAssociationVersion: 1 })
+
+    const existing = await candidate('returning-family')
+    await paid(existing)
+    await enroll(existing, placement('existing')).expect(409)
+    const originalTransport = process.env.EMAIL_TRANSPORT
+    const provisioning = async () => {
+      const response = await api.get('/api/v1/admin/applications').query({ id: existing.id, limit: 1 })
+        .auth(bearer, { type: 'bearer' }).expect(200)
+      return response.body.data[0].enrollmentProvisioning
+    }
+    try {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+      assert.equal(await provisioning(), 'legacy')
+      await associate(existing, existingBody).expect(409)
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+      process.env.EMAIL_TRANSPORT = ''
+      assert.equal(await provisioning(), 'unavailable')
+      await associate(existing, existingBody).expect(409)
+      assert.equal((await Application.findById(existing.id)).guardianAssociationVersion ?? 0, 0)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+      process.env.EMAIL_TRANSPORT = originalTransport
+    }
+    assert.equal(await provisioning(), 'invite')
+    await associate(existing, { ...existingBody, verification: { ...existingBody.verification, evidenceRef: '1234-5678-9012' } }).expect(400)
+    const decisions = await Promise.all([associate(existing, existingBody), associate(existing, existingBody)])
+    assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 409])
+    const confirmed = decisions.find(({ status }) => status === 200).body.data
+    assert.deepEqual(Object.keys(confirmed).sort(), ['mode', 'parentId', 'validUntil', 'verifiedAt', 'version'])
+    assert.equal(Date.parse(confirmed.validUntil) - Date.parse(confirmed.verifiedAt), 86_400_000)
+    await associate(existing, existingBody).expect(409)
+    process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+    try {
+      const before = await ParentLink.countDocuments({ parentId: parent.id })
+      const denied = await enroll(existing, placement('existing')).expect(409)
+      assert.equal(denied.body.message, 'Account provisioning unavailable for this guardian mode')
+      assert.equal((await Application.findById(existing.id)).status, 'approved')
+      assert.equal(await ParentLink.countDocuments({ parentId: parent.id }), before)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+    }
+    const modern = await enroll(existing, placement('existing')).expect(201)
+    const child = await User.findById(modern.body.data.studentId)
+    assert.equal(child.activationState, 'pending')
+    assert.equal(await EmailOutbox.countDocuments({ userId: child.id, templateKey: 'invite', state: 'queued' }), 1)
+    assert.equal(await EmailOutbox.countDocuments({ userId: parent.id }), 0)
+    assert.equal((await User.findById(parent.id).select('+passwordHash')).passwordHash, 'synthetic-test-only')
+    assert.equal((await User.findById(parent.id)).identityRevision, 3)
+    assert.equal((await Login.findById(oldParentLogin.id)).archived, false)
+    assert.equal(String((await Application.findById(existing.id)).guardianParentId), parent.id)
+    assert.ok(await ParentLink.exists({ parentId: parent.id, studentId: child.id }))
+
+    const fresh = await candidate('new-family')
+    await associate(fresh, newBody).expect(200)
+    const { invoice, payment } = await paid(fresh)
+    const claim = await IdentityClaim.findOne({ emailKey: fresh.email })
+    await claim.set({
+      state: 'captured', applicationId: fresh.id, invoiceId: invoice.id,
+      paymentId: payment.id, associationVersion: 1, reservedAt: new Date(),
+    }).save()
+    await payment.set({ admissionClaimId: claim.id, admissionAssociationVersion: 1 }).save()
+    const count = async () => Promise.all([User, ParentLink, Enrollment, EmailOutbox, Audit].map((model) => model.countDocuments()))
+    const before = await count()
+    const late = st.mock.method(Enrollment.prototype, 'save', async function () { throw new Error('Synthetic late failure') })
+    const interrupted = await enroll(fresh, placement('new'))
+    assert.equal(interrupted.status, 500, interrupted.body.message)
+    late.mock.restore()
+    assert.deepEqual(await count(), before)
+    assert.equal((await IdentityClaim.findById(claim.id)).state, 'captured')
+    await enroll(fresh, placement('new')).expect(201)
+    const newParent = await User.findOne({ email: fresh.email })
+    assert.equal(newParent.activationState, 'pending')
+    assert.equal(await EmailOutbox.countDocuments({ userId: newParent.id, templateKey: 'invite' }), 1)
+    assert.equal((await IdentityClaim.findById(claim.id)).state, 'idle')
+    assert.equal((await Payment.findById(payment.id)).status, 'paid')
+
+    process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+    try {
+      const legacy = await candidate('legacy-new-family')
+      await paid(legacy)
+      await associate(legacy, newBody).expect(200)
+      const response = await enroll(legacy, { sectionId: section.id, rollNo: 'roll-legacy',
+        studentEmail: 'student-legacy-new@example.invalid',
+        studentPassword: 'synthetic-student-pass', parentPassword: 'synthetic-parent-pass' }).expect(201)
+      const enrolled = await Application.findById(legacy.id)
+      assert.equal(enrolled.status, 'enrolled')
+      assert.ok(await ParentLink.exists({ parentId: enrolled.guardianParentId, studentId: response.body.data.studentId }))
+      assert.equal(await EmailOutbox.countDocuments({ userId: { $in: [enrolled.guardianParentId, enrolled.studentId] } }), 0)
+    } finally {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'invite'
+    }
   })
 })

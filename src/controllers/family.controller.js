@@ -12,7 +12,7 @@ import {
 import { requestContext } from '../utils/context.util.js'
 import { check } from '../utils/error.util.js'
 import { applyEffects, sendList, sendSuccess } from '../utils/response.util.js'
-import { applicationSubmissionHeaders, readPaymentStatusSchema } from '../validators/family.validator.js'
+import { applicationSubmissionHeaders, invoiceIssuanceHeader, readPaymentStatusSchema } from '../validators/family.validator.js'
 
 export async function listChildren(req, res) {
   const input = requestContext(req, res)
@@ -26,7 +26,11 @@ export async function listChildLeaves(req, res) {
 
 export async function listChildInvoices(req, res) {
   const input = requestContext(req, res)
-  return sendSuccess(res, 200, await parentService.listChildInvoices(input))
+  const result = await parentService.listChildInvoices(input)
+  if (Array.isArray(result)) return sendSuccess(res, 200, result)
+  return res.status(200).json({
+    success: true, message: 'OK', data: result.rows, pagination: result.pagination, totals: result.totals,
+  })
 }
 
 export async function getChildDashboard(req, res) {
@@ -78,7 +82,8 @@ export async function createChildLeave(req, res) {
 
 export async function listParentPayments(req, res) {
   const input = requestContext(req, res)
-  return sendSuccess(res, 200, await billingService.listParentPayments(input))
+  const result = await billingService.listParentPayments(input)
+  return Array.isArray(result) ? sendSuccess(res, 200, result) : sendList(res, 200, result)
 }
 
 export async function listFeeStructures(req, res) {
@@ -119,9 +124,21 @@ export async function listInvoices(req, res) {
 
 export async function createInvoice(req, res) {
   const input = requestContext(req, res)
-  const outcome = await billingService.createInvoice(input)
+  const header = req.headersDistinct['idempotency-key']
+  const issuanceKey = header === undefined ? undefined : invoiceIssuanceHeader.parse(header)[0]
+  const outcome = await billingService.createInvoice({ ...input, issuanceKey })
   applyEffects(res, outcome.effects)
-  return sendSuccess(res, 201, outcome.data)
+  return sendSuccess(res, outcome.data.created ? 201 : 200, outcome.data.invoice)
+}
+
+export async function recoverInvoiceIssuance(req, res) {
+  res.set('Cache-Control', 'no-store')
+  const header = invoiceIssuanceHeader.safeParse(req.headersDistinct['idempotency-key'])
+  check(header.success, 404, 'Invoice issuance unavailable')
+  const invoice = await billingService.recoverInvoiceIssuance({
+    ...requestContext(req, res), issuanceKey: header.data[0],
+  })
+  return sendSuccess(res, 200, invoice)
 }
 
 export async function listPublicClasses(req, res) {
@@ -163,6 +180,12 @@ export async function listApplications(req, res) {
 export async function reviewApplication(req, res) {
   const input = requestContext(req, res)
   const outcome = await admissionService.reviewApplication(input)
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
+export async function associateGuardian(req, res) {
+  const outcome = await admissionService.associateGuardian(requestContext(req, res))
   applyEffects(res, outcome.effects)
   return sendSuccess(res, 200, outcome.data)
 }

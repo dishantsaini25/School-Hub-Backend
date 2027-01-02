@@ -15,6 +15,12 @@ const checkout = {
   RAZORPAY_KEY_SECRET: 'synthetic-order-secret',
   RAZORPAY_WEBHOOK_SECRET: 'synthetic-webhook-secret',
 }
+const invitationConfig = {
+  ACCOUNT_PROVISIONING_MODE: 'invite',
+  EMAIL_TRANSPORT: 'mock',
+  EMAIL_ACTIVE_KEY_ID: 'test',
+  EMAIL_OUTBOX_KEYS: JSON.stringify({ test: randomBytes(32).toString('hex') }),
+}
 Object.assign(process.env, {
   DOTENV_PATH: devNull,
   DOTENV_CONFIG_PATH: devNull,
@@ -24,6 +30,8 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173',
   SITE: 'http://localhost:3000',
   ...checkout,
+  ...invitationConfig,
+  ACCOUNT_PROVISIONING_MODE: 'legacy',
 })
 
 const { app } = await import('../src/app.js')
@@ -37,6 +45,7 @@ const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { ParentLink } = await import('../src/models/parentLink.model.js')
 const { Application } = await import('../src/models/application.model.js')
+const { IdentityClaim } = await import('../src/models/identityClaim.model.js')
 const { Invoice } = await import('../src/models/invoice.model.js')
 const { Payment } = await import('../src/models/payment.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
@@ -170,12 +179,13 @@ test('receipt registration preserves the five S4 additive operations and read-on
   assert.deepEqual(recovery.map(({ contract }) => [contract.method, contract.path, contract.access, contract.status]), [
     ['GET', '/public/applications/recovery', 'applicant', 200],
   ])
-  assert.deepEqual(familyAdditions.filter((entry) => !recovery.includes(entry) && entry.contract.path !== statusRoute)
+  assert.deepEqual(familyAdditions.filter(({ contract }) => [statusRoute, '/public/applications/recovery',
+    '/admin/invoices/issuance', '/admin/applications/:id/guardian-association'].every((path) => contract.path !== path))
     .map(({ contract }) => contract.method + ' ' + contract.path), [
     'POST /ai/query', 'POST /payments/orders', 'POST /payments/verify',
     'POST /payments/webhook', 'GET /payments/:id/receipt',
   ])
-  assert.equal(familyContract.length, 33)
+  assert.equal(familyContract.length, 35)
   const matches = familyContract.filter(({ method, path }) => method === 'GET' && path === '/payments/:id/receipt')
   assert.equal(matches.length, 1)
   assert.deepEqual([matches[0].access, matches[0].status, matches[0].output, matches[0].list],
@@ -193,8 +203,8 @@ test('receipt registration preserves the five S4 additive operations and read-on
 test('offline payment status registers exactly one strict payer read', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
-  assert.equal(contract.length, 226)
-  assert.equal(familyContract.length, 33)
+  assert.equal(contract.length, 229)
+  assert.equal(familyContract.length, 35)
   const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
   assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])
   const routes = familyRouter.stack.filter(({ route }) => route?.path === statusRoute)
@@ -298,14 +308,21 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
   const invoiceFor = (changes = {}) => Invoice.create({
     studentId: child.user.id, head: 'Tuition', amountPaise: 123456, dueDate: '2027-01-30', paid: false, ...changes,
   })
-  async function admissionInvoice() {
+  async function admissionInvoice({ authorized = true, existingParent } = {}) {
     const statusToken = randomBytes(32).toString('hex')
+    const verifiedAt = new Date()
     const application = await Application.create({
       sessionId: newId(), classId: newId(), studentName: 'Synthetic Student',
-      guardianName: 'Synthetic Guardian', email: 'applicant@example.invalid',
+      guardianName: 'Synthetic Guardian', email: newId() + '@example.invalid',
       tokenHash: digest(statusToken), status: 'approved',
+      ...(authorized && { guardianAssociationVersion: 1 }),
+      ...(authorized && { [existingParent ? 'guardianAssociation' : 'guardianNewAuthorization']: {
+        verifiedBy: newId(), verifiedAt, validUntil: new Date(+verifiedAt + 86_400_000),
+        ...(existingParent && { parentId: existingParent.id, parentIdentityRevision: existingParent.identityRevision ?? 0,
+          method: 'school-record', evidenceRef: 'SCH-CASE-81' }),
+      } }),
     })
-    const invoice = await invoiceFor({ studentId: undefined, applicationId: application.id })
+    const invoice = await invoiceFor({ studentId: undefined, applicationId: application.id, head: 'Admission' })
     return { invoice, application, statusToken }
   }
   const submit = (body, { token = parent.token, statusToken, status = 201, query = '' } = {}) => {
@@ -323,7 +340,7 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
     try {
       await run(st)
     } finally {
-      Object.assign(process.env, checkout)
+      Object.assign(process.env, checkout, invitationConfig, { ACCOUNT_PROVISIONING_MODE: 'legacy' })
       resetRate()
     }
   })
@@ -413,6 +430,151 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       token: null, statusToken: other.statusToken, status: 403,
     }), 'FORBIDDEN', 'Invalid tracking details'))
     assert.equal(provider.mock.calls.length, 1)
+  })
+
+  await scenario('applicant payment requires staff authorization for legacy and new-only checkout', async (st) => {
+    const { invoice, statusToken } = await admissionInvoice({ authorized: false })
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider call'))
+    for (const optional of [{}, { checkoutIntent: 'new-only' }]) {
+      const response = await submit({ invoiceId: invoice.id, ...optional }, { token: null, statusToken, status: 409 })
+      expectError(response, 'CONFLICT', 'Payment unavailable')
+    }
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 0)
+  })
+
+  await scenario('returning family cannot reserve an order without available invitation provisioning', async (st) => {
+    const { invoice, application, statusToken } = await admissionInvoice({ existingParent: guardian.user })
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider order'))
+    for (const config of [
+      { ACCOUNT_PROVISIONING_MODE: 'legacy' },
+      { ACCOUNT_PROVISIONING_MODE: 'invite', EMAIL_TRANSPORT: '' },
+    ]) {
+      Object.assign(process.env, config)
+      for (const checkoutIntent of [undefined, 'new-only']) {
+        expectError(await submit({ invoiceId: invoice.id, checkoutIntent }, { token: null, statusToken, status: 409 }),
+          'CONFLICT', 'Payment unavailable')
+      }
+    }
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 0)
+    assert.equal(await IdentityClaim.countDocuments({ applicationId: application.id }), 0)
+    assert.equal((await Application.findById(application.id)).guardianAssociationVersion, 1)
+  })
+
+  await scenario('ready invitation provisioning permits a verified returning-family order', async (st) => {
+    Object.assign(process.env, invitationConfig)
+    const candidateParent = await actor('invited-order-parent', 'parent')
+    const { invoice, statusToken } = await admissionInvoice({ existingParent: candidateParent.user })
+    const provider = stubOrders(st)
+    const response = await submit({ invoiceId: invoice.id, checkoutIntent: 'new-only' }, { token: null, statusToken })
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    const claim = await IdentityClaim.findOne({ paymentId: payment.id })
+    expectOrder(response, payment, invoice)
+    assert.equal(claim.state, 'order-created')
+    assert.equal(String(claim.guardianParentId), candidateParent.user.id)
+    assert.equal(provider.mock.calls.length, 1)
+  })
+
+  await scenario('provisioning changes before dispatch keep the original reservation without contacting the provider', async (st) => {
+    Object.assign(process.env, invitationConfig)
+    const candidateParent = await actor('dispatch-parent', 'parent')
+    const { invoice, statusToken } = await admissionInvoice({ existingParent: candidateParent.user })
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider order'))
+    const transact = applicationConnection.transaction
+    let reservedClaim
+    st.mock.method(applicationConnection, 'transaction', async function (...args) {
+      const outcome = await transact.apply(this, args)
+      if (outcome?.data?.reserved && outcome.data.claimId) {
+        reservedClaim = await IdentityClaim.findById(outcome.data.claimId).lean()
+        process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+      }
+      return outcome
+    })
+    const attempt = (checkoutIntent) => submit({ invoiceId: invoice.id, checkoutIntent }, { token: null, statusToken, status: 409 })
+    expectError(await attempt('new-only'), 'CONFLICT', 'Payment unavailable')
+    assert.equal(reservedClaim.state, 'reserved')
+    const payment = await Payment.findById(reservedClaim.paymentId)
+    assertCreating(payment)
+    expectError(await attempt(), 'CONFLICT', 'Payment unavailable')
+    Object.assign(process.env, invitationConfig)
+    await attempt('new-only')
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 1)
+    assert.deepEqual(await IdentityClaim.findById(reservedClaim._id).lean(), reservedClaim)
+    assert.deepEqual(await Payment.findById(payment.id).lean(), payment.toObject())
+  })
+
+  await scenario('eligibility is checked again after the dispatch transaction commits', async (st) => {
+    Object.assign(process.env, invitationConfig)
+    const candidateParent = await actor('post-lock-parent', 'parent')
+    const { invoice, statusToken } = await admissionInvoice({ existingParent: candidateParent.user })
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider order'))
+    const transact = applicationConnection.transaction
+    st.mock.method(applicationConnection, 'transaction', async function (...args) {
+      const outcome = await transact.apply(this, args)
+      if (outcome?.data === true) process.env.EMAIL_TRANSPORT = ''
+      return outcome
+    })
+    expectError(await submit({ invoiceId: invoice.id }, { token: null, statusToken, status: 409 }),
+      'CONFLICT', 'Payment unavailable')
+    assert.equal(provider.mock.calls.length, 0)
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    assertCreating(payment)
+    assert.equal((await IdentityClaim.findOne({ paymentId: payment.id })).state, 'dispatching')
+  })
+
+  await scenario('new guardian address is reserved across provider I/O and expired authorization withholds checkout', async (st) => {
+    const { invoice, application, statusToken } = await admissionInvoice()
+    const admin = await actor('claim-admin', 'admin')
+    const provider = stubOrders(st, async (payload) => {
+      const claim = await IdentityClaim.findOne({ invoiceId: invoice.id })
+      assert.equal(claim.state, 'dispatching')
+      const blocked = await request(app).post('/api/v1/admin/users').auth(admin.token, { type: 'bearer' }).send({
+        email: application.email, name: 'Synthetic competing account', password: 'synthetic-long-password', role: 'student',
+      }).expect(409)
+      assert.equal(blocked.body.message, 'Account address unavailable')
+      await Application.updateOne({ _id: application.id }, { $set: { 'guardianNewAuthorization.validUntil': new Date(0) } })
+      return { ...payload, id: 'order_guardianexpiry', status: 'created' }
+    })
+    const response = await submit({ invoiceId: invoice.id, checkoutIntent: 'new-only' }, { token: null, statusToken, status: 409 })
+    expectError(response, 'CONFLICT', 'Payment unavailable')
+    assert.equal(response.text.includes('order_guardianexpiry'), false)
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    assert.deepEqual([payment.orderId, payment.status, provider.mock.calls.length], ['order_guardianexpiry', 'created', 1])
+    assert.equal((await IdentityClaim.findOne({ invoiceId: invoice.id })).state, 'order-created')
+    assert.equal(await User.exists({ email: application.email }), null)
+  })
+
+  await scenario('a decision expiring before provider dispatch releases only the undispatched reservation', async (st) => {
+    const { invoice, application, statusToken } = await admissionInvoice()
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider call'))
+    const transact = applicationConnection.transaction
+    st.mock.method(applicationConnection, 'transaction', async function (...args) {
+      const outcome = await transact.apply(this, args)
+      if (outcome?.data?.reserved && outcome.data.claimId) {
+        await Application.updateOne({ _id: application.id }, { $set: { 'guardianNewAuthorization.validUntil': new Date(0) } })
+      }
+      return outcome
+    })
+    await submit({ invoiceId: invoice.id }, { token: null, statusToken, status: 409 })
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 0)
+    assert.equal((await IdentityClaim.findOne({ emailKey: application.email })).state, 'idle')
+  })
+
+  await scenario('new-only checkout creates once and does not replay an existing order', async (st) => {
+    const invoice = await invoiceFor()
+    const provider = stubOrders(st)
+    const body = { invoiceId: invoice.id, checkoutIntent: 'new-only' }
+    const results = await Promise.all([submit(body, { status: null }), submit(body, { status: null })])
+    assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409])
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    expectOrder(results.find(({ status }) => status === 201), payment, invoice)
+    expectError(await submit(body, { status: 409 }), 'CONFLICT', 'Check provider order before retry')
+    expectOrder(await submit({ invoiceId: invoice.id }), payment, invoice)
+    assert.equal(provider.mock.calls.length, 1)
+    assert.equal((await orderAudits(payment)).length, 1)
   })
 
   await scenario('an archived or inconsistent existing payment requires reconciliation', async (st) => {
@@ -1667,6 +1829,46 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       data: { invoiceId: invoice.id, amountPaise: invoice.amountPaise, currency: 'INR', state, paymentId: payment?.id ?? null },
     })
   }
+
+  await scenario('previous returning-family orders remain reconcilable after provisioning changes during provider I/O', async (st) => {
+    Object.assign(process.env, invitationConfig)
+    resetVerifyRate()
+    const candidateParent = await actor('prior-order-parent', 'parent')
+    const { invoice, statusToken } = await admissionInvoice({ existingParent: candidateParent.user })
+    const provider = stubOrders(st, async (payload) => {
+      process.env.ACCOUNT_PROVISIONING_MODE = 'legacy'
+      return { ...payload, id: 'order_priorreturning', status: 'created' }
+    })
+    const applicant = { token: null, statusToken }
+    const blocked = await submit({ invoiceId: invoice.id }, { ...applicant, status: 409 })
+    expectError(blocked, 'CONFLICT', 'Payment unavailable')
+    assert.equal(blocked.text.includes('order_priorreturning'), false)
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    assert.equal(payment.orderId, 'order_priorreturning')
+    assert.equal((await IdentityClaim.findOne({ paymentId: payment.id })).state, 'order-created')
+    expectError(await submit({ invoiceId: invoice.id }, { ...applicant, status: 409 }), 'CONFLICT', 'Payment unavailable')
+    assert.equal(provider.mock.calls.length, 1)
+    expectStatus(await readStatus(invoice.id, applicant), invoice, 'created', payment)
+    const providerId = paymentCode()
+    const fixture = { invoice, payment, providerId, body: verificationBody(payment.orderId, providerId) }
+    const verify = stubVerify(st, fixture)
+    expectVerification(await submitVerify(fixture.body, applicant), payment, 'paid')
+    const eventId = eventCode()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expectVerification(await submitWebhook(capturedPayload(fixture), { eventId }), payment, 'paid')
+    }
+    assert.equal(verify.mock.calls.length, 1)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 1)
+    assert.equal((await captureAudits(fixture)).length, 1)
+    await expectEvent(fixture, eventId)
+    assert.equal((await IdentityClaim.findOne({ paymentId: payment.id })).state, 'captured')
+    const paid = await Payment.findById(payment.id)
+    expectStatus(await readStatus(invoice.id, applicant), invoice, 'paid', paid)
+    expectReceipt(await submitReceipt(paid.id, applicant), { invoice, payment: paid })
+    expectError(await submitReceipt(paid.id, { ...applicant, statusToken: 'wrong-token', status: 403 }),
+      'FORBIDDEN', 'Invalid tracking details')
+    resetVerifyRate()
+  })
 
   await receiptScenario('payment status: all four states are minimal, read-only and independent of provider configuration', async () => {
     const none = await invoiceFor()

@@ -2,6 +2,7 @@ import { invitationMode } from '../config/env.js'
 import { User } from '../models/user.model.js'
 import { check } from '../utils/error.util.js'
 import { issueAccountAction, requireEmailDelivery } from './accountAction.service.js'
+import { requireIdentityAddress } from './identityClaim.service.js'
 
 export const interactive = { archived: false, activationState: { $ne: 'pending' }, passwordHash: { $type: 'string' } }
 
@@ -21,11 +22,13 @@ export async function guardIdentityReference({ userId, role, allowPending = fals
   return { userId: user.id, role: user.role, email: user.email, identityRevision: user.identityRevision ?? 0 }
 }
 
-export async function provisionPendingAccount({ actor, role, name, email, code, phone, source }) {
+export async function provisionPendingAccount({ actor, role, name, email, code, phone, source, identityClaimId }) {
   check(actor?.id && actor.role === 'admin' && ['admin-invite', 'admission-enrollment'].includes(source), 403)
   check(source !== 'admission-enrollment' || ['student', 'parent'].includes(role), 403)
   check(invitationMode(), 503, 'Invitations unavailable')
   requireEmailDelivery()
+  check(!identityClaimId || (source === 'admission-enrollment' && role === 'parent'), 403)
+  await requireIdentityAddress(email, identityClaimId)
   const user = await User.create({ role, name, email, code, phone, activationState: 'pending' })
   const invitationExpiresAt = await issueAccountAction(user, 'invite', user.email)
   return { userId: user.id, activationState: user.activationState, invitationExpiresAt }

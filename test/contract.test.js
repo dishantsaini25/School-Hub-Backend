@@ -19,11 +19,11 @@ Object.assign(process.env, {
 await import('../src/app.js')
 const { contract } = await import('../src/contracts/index.js')
 
-test('combined startup API contract matches 227 operations including Student Leave History', () => {
+test('combined startup API contract matches 229 operations including guardian association', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
   const keys = contract.map(({ method, path }) => method + ' ' + path)
-  assert.equal(keys.length, 227)
+  assert.equal(keys.length, 229)
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(keys.filter((key) => key === 'GET /health').length, 1)
   assert.deepEqual(
@@ -45,7 +45,7 @@ test('combined startup API contract matches 227 operations including Student Lea
   )
 })
 
-test('normal app startup registers all 39 Mongoose models', () => {
+test('normal app startup registers all 40 Mongoose models', () => {
   const expected = [
     'User', 'Login', 'ParentLink', 'Audit',
     'Media', 'Enquiry', 'CMS_pages', 'CMS_heroes', 'CMS_gallery',
@@ -55,7 +55,7 @@ test('normal app startup registers all 39 Mongoose models', () => {
     'Assignment', 'Resource', 'Submission', 'Conversation', 'Message',
     'Notification',
     'LeaveRequest', 'Application', 'FeeStructure', 'Invoice', 'Payment',
-    'WebhookEvent', 'Knowledge', 'AccountActionToken', 'EmailOutbox', 'AuthRateBucket',
+    'WebhookEvent', 'Knowledge', 'AccountActionToken', 'EmailOutbox', 'AuthRateBucket', 'IdentityClaim',
   ]
   assert.deepEqual(mongoose.modelNames().sort(), expected.sort())
 })
