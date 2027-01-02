@@ -27,6 +27,7 @@ import {
   getApplicationStatusSchema,
   listApplicationsSchema,
   reviewApplicationSchema,
+  guardianAssociationSchema,
   enrollApplicationSchema,
   queryPolicySchema,
   createPaymentOrderSchema,
@@ -293,6 +294,14 @@ export const familyContract = [
     status: 201,
     output: 'Enrollment',
     schema: enrollApplicationSchema,
+  }),
+  entry({
+    method: 'PUT',
+    path: '/admin/applications/:id/guardian-association',
+    access: 'admin',
+    status: 200,
+    output: 'mode, version, parentId?, verifiedAt?, validUntil?',
+    schema: guardianAssociationSchema,
   }),
   entry({
     method: 'POST',

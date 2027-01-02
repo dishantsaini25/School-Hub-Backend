@@ -184,6 +184,12 @@ export async function reviewApplication(req, res) {
   return sendSuccess(res, 200, outcome.data)
 }
 
+export async function associateGuardian(req, res) {
+  const outcome = await admissionService.associateGuardian(requestContext(req, res))
+  applyEffects(res, outcome.effects)
+  return sendSuccess(res, 200, outcome.data)
+}
+
 export async function enrollApplication(req, res) {
   const input = requestContext(req, res)
   const outcome = await admissionService.enrollApplication(input)

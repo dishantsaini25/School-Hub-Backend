@@ -16,8 +16,48 @@ import { Application } from '../models/application.model.js'
 import { FeeStructure } from '../models/feeStructure.model.js'
 import { Invoice } from '../models/invoice.model.js'
 import { Payment } from '../models/payment.model.js'
+import { User } from '../models/user.model.js'
+import { invitationMode } from '../config/env.js'
+import { guardIdentityReference, provisionPendingAccount } from './accountProvisioning.service.js'
+import { admissionClaim, completeIdentityClaim, fenceIdentityEmail, requireIdentityAddress } from './identityClaim.service.js'
 
 const creationAction = 'POST /public/applications'
+const guardianAction = 'PUT /admin/applications/:id/guardian-association'
+const guardianFields = '+guardianAssociation +guardianNewAuthorization +guardianLegacyPaymentId'
+const guardianValidity = 24 * 60 * 60 * 1000
+const paymentUnavailable = 'Payment unavailable'
+
+function guardianDecision(application) {
+  const existing = application.guardianAssociation
+  const verification = existing ?? application.guardianNewAuthorization
+  const version = application.guardianAssociationVersion ?? 0
+  if (!verification) return null
+  return {
+    mode: existing ? 'existing' : 'new', version,
+    ...(existing && { parentId: String(existing.parentId) }),
+    verifiedAt: verification.verifiedAt,
+    validUntil: verification.validUntil,
+  }
+}
+
+export function loadGuardianApplication(id) {
+  return Application.findOne({ _id: id, ...active }).select(guardianFields)
+}
+
+export async function requireAdmissionGuardian(application) {
+  const decision = application && guardianDecision(application)
+  check(application?.status === 'approved' && decision && +decision.validUntil > Date.now(), 409, paymentUnavailable)
+  if (decision.mode === 'existing') {
+    const parent = await guardIdentityReference({
+      userId: decision.parentId, role: 'parent',
+      expectedIdentityRevision: application.guardianAssociation.parentIdentityRevision,
+    })
+    check(parent, 409, paymentUnavailable)
+    return { ...decision, email: parent.email, parentRevision: parent.identityRevision }
+  }
+  check(!(await User.exists({ email: application.email })), 409, paymentUnavailable)
+  return { ...decision, email: application.email }
+}
 
 function verifyApplicant(application, tokenHash) {
   const expected = Buffer.from(application?.tokenHash ?? '', 'hex')
@@ -113,9 +153,67 @@ export async function getApplicationStatus({ key, statusToken }) {
   return result
 }
 
-export function listApplications({ query }) {
-  return discover(Application, query, {
+export async function listApplications({ query }) {
+  const result = await discover(Application, query, {
     fields: ['sessionId', 'classId'], filter: query.stage ? { status: query.stage } : {},
+    projection: guardianFields,
+  })
+  return { ...result, rows: result.rows.map((application) => ({
+    ...application.toJSON(),
+    guardianAssociationVersion: application.guardianAssociationVersion ?? 0,
+    guardianDecision: guardianDecision(application),
+    enrollmentProvisioning: invitationMode() ? 'invite' : 'legacy',
+  })) }
+}
+
+export function associateGuardian(input) {
+  return runWrite(input, { action: guardianAction, auditMode: 'custom' }, async ({ actor, key, body }) => {
+    const application = check(await loadGuardianApplication(key), 404, 'Application unavailable')
+    const version = application.guardianAssociationVersion ?? 0
+    check(['submitted', 'approved'].includes(application.status), 409, 'Application is no longer editable')
+    check(body.expectedVersion === version && version < Number.MAX_SAFE_INTEGER, 409, 'Guardian decision changed')
+    const invoice = await Invoice.findOne({ applicationId: application.id })
+    const payment = invoice && await Payment.findOne({ invoiceId: invoice.id })
+      .select('+admissionClaimId +admissionAssociationVersion')
+    const claim = payment && await admissionClaim(payment, invoice)
+    if (payment) {
+      if (payment.admissionClaimId) {
+        check(claim && (claim.guardianParentId
+          ? body.mode === 'existing' && same(body.parentId, claim.guardianParentId)
+          : body.mode === 'new'), 409, 'Payment requires guardian reconciliation')
+      } else {
+        // Old unpaid orders remain available to authoritative capture, but staff
+        // cannot assign a payer on an unresolved order.
+        check(payment.status === 'paid', 409, 'Payment requires guardian reconciliation')
+        const captured = await requireCapturedAdmissionPayment(application.id)
+        const previous = guardianDecision(application)
+        check(!application.guardianLegacyPaymentId || (!previous || (previous.mode === body.mode &&
+          (body.mode === 'new' || same(previous.parentId, body.parentId)))), 409, 'Payment requires guardian reconciliation')
+        application.guardianLegacyPaymentId = captured.payment.id
+      }
+    }
+
+    const verifiedAt = new Date()
+    const verification = { verifiedBy: actor.id, verifiedAt, validUntil: new Date(+verifiedAt + guardianValidity) }
+    if (body.mode === 'existing') {
+      const parent = await guardIdentityReference({ userId: body.parentId, role: 'parent' })
+      check(parent, 409, 'Guardian unavailable')
+      await fenceIdentityEmail(parent.email)
+      application.guardianAssociation = {
+        ...verification, ...body.verification, parentId: parent.userId, parentIdentityRevision: parent.identityRevision,
+      }
+      application.guardianNewAuthorization = undefined
+    } else {
+      await requireIdentityAddress(application.email, claim?.id)
+      check(!(await User.exists({ email: application.email })), 409, 'Guardian unavailable')
+      application.guardianAssociation = undefined
+      application.guardianNewAuthorization = verification
+    }
+    application.guardianAssociationVersion = version + 1
+    await application.save()
+    await audit(actor, guardianAction, application.id, body.mode === 'new' ? body.reason : undefined,
+      JSON.stringify({ previousVersion: version, mode: body.mode }))
+    return guardianDecision(application)
   })
 }
 
@@ -144,7 +242,7 @@ export function reviewApplication(input) {
 async function requireCapturedAdmissionPayment(applicationId) {
   const message = 'Approval and payment required'
   const eligibility = { ...active, applicationId, studentId: null, head: 'Admission', paid: true }
-  const invoice = await Invoice.findOne(eligibility).select('amountPaise')
+  const invoice = await Invoice.findOne(eligibility).select('amountPaise applicationId')
   // Capture verifies the exact invoice amount and INR before updating both rows.
   // The invoice is the amount source and Payment stores only capture identifiers and state.
   check(invoice && Number.isSafeInteger(invoice.amountPaise) && invoice.amountPaise > 0, 409, message)
@@ -159,7 +257,8 @@ async function requireCapturedAdmissionPayment(applicationId) {
     orderId: /^order_[a-zA-Z0-9]+$/,
     providerId: /^pay_[a-zA-Z0-9]+$/,
     paidAt: { $type: 'date' },
-  }, { $inc: { __v: 1 } }, { returnDocument: 'after', timestamps: false }).select('paidAt')
+  }, { $inc: { __v: 1 } }, { returnDocument: 'after', timestamps: false })
+    .select('paidAt admissionClaimId admissionAssociationVersion')
   check(payment && Number.isFinite(payment.paidAt?.getTime()), 409, message)
 
   const locked = await Invoice.updateOne(
@@ -168,44 +267,62 @@ async function requireCapturedAdmissionPayment(applicationId) {
     { timestamps: false },
   )
   check(locked.modifiedCount === 1, 409, message)
+  return { payment, invoice }
 }
 
 // Create both accounts, their link and the seat in one transaction so a late conflict rolls back all four.
 export function enrollApplication(input) {
-  return runWrite(input, { action: 'POST /admin/applications/:id/enroll' }, async ({ key, body }) => {
-    const application = await get(Application, key)
+  return runWrite(input, { action: 'POST /admin/applications/:id/enroll' }, async ({ actor, key, body }) => {
+    const application = check(await loadGuardianApplication(key), 404, 'Record unavailable')
     check(application.status === 'approved', 409, 'Approval and payment required')
-    await requireCapturedAdmissionPayment(application.id)
+    const { payment, invoice } = await requireCapturedAdmissionPayment(application.id)
+    const decision = await requireAdmissionGuardian(application)
+    const legacyRequest = body.guardianMode === undefined
+    check(legacyRequest
+      ? decision.mode === 'new' && !invitationMode()
+      : body.guardianMode === decision.mode && body.expectedAssociationVersion === decision.version,
+    409, 'Guardian decision changed')
+    const claim = await admissionClaim(payment, invoice)
+    check(payment.admissionClaimId
+      ? claim && (decision.mode === 'existing' ? same(claim.guardianParentId, decision.parentId) : !claim.guardianParentId)
+      : same(application.guardianLegacyPaymentId, payment.id),
+    409, 'Payment requires guardian reconciliation')
     const section = await get(Section, body.sectionId)
     check(
       same(section.classId, application.classId) &&
         same(section.sessionId, application.sessionId),
     )
-    const student = await makeUser({
-      role: 'student',
-      name: application.studentName,
-      email: body.studentEmail,
-      password: body.studentPassword,
+    const studentFields = { role: 'student', name: application.studentName, email: body.studentEmail }
+    const parentFields = { role: 'parent', name: application.guardianName, email: application.email }
+    const invite = (fields, identityClaimId) => provisionPendingAccount({
+      ...fields, actor, source: 'admission-enrollment', identityClaimId,
     })
-    const parent = await makeUser({
-      role: 'parent',
-      name: application.guardianName,
-      email: application.email,
-      password: body.parentPassword,
-    })
+    let studentId
+    let parentId = decision.parentId
+    if (legacyRequest) {
+      await requireIdentityAddress(body.studentEmail)
+      await requireIdentityAddress(application.email, claim?.id)
+      studentId = (await makeUser({ ...studentFields, password: body.studentPassword })).id
+      parentId = (await makeUser({ ...parentFields, password: body.parentPassword })).id
+    } else {
+      studentId = (await invite(studentFields)).userId
+      if (decision.mode === 'new') parentId = (await invite(parentFields, claim?.id)).userId
+    }
     await ParentLink.create({
-      studentId: student.id,
-      parentId: parent.id,
+      studentId,
+      parentId,
       relation: 'guardian',
     })
     const enrollment = new Enrollment({
-      studentId: student.id,
+      studentId,
       sessionId: application.sessionId,
       sectionId: section.id,
       rollNo: body.rollNo,
     })
     await seat(enrollment)
-    await application.set({ studentId: student.id, status: 'enrolled' }).save()
-    return enrollment.save()
+    await application.set({ studentId, guardianParentId: parentId, status: 'enrolled' }).save()
+    await enrollment.save()
+    if (claim) await completeIdentityClaim(claim)
+    return enrollment
   })
 }

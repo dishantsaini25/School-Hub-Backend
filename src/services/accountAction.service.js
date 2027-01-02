@@ -10,6 +10,7 @@ import { check } from '../utils/error.util.js'
 import { audit } from './audit.service.js'
 import { runWrite } from './write.service.js'
 import { interactive, provisionPendingAccount } from './accountProvisioning.service.js'
+import { moveIdentityAddress } from './identityClaim.service.js'
 import { replacePassword, requireCurrentSession, revokeSessions } from './auth.service.js'
 import { enforceAuthQuota, takeAuthQuota } from './authRateLimit.service.js'
 import { emailDeliveryReady, enqueueEmail } from './emailOutbox.service.js'
@@ -201,6 +202,12 @@ export function confirmEmailChange(input) {
     if (user.activationState === 'pending' || !user.passwordHash) invalidLink()
     const previous = user.email
     const wasVerified = Boolean(user.emailVerifiedAt)
+    try {
+      await moveIdentityAddress(previous, user.pendingEmail.email)
+    } catch (error) {
+      if (error.http !== 409) throw error
+      invalidLink()
+    }
     user.email = user.pendingEmail.email
     user.emailVerifiedAt = now
     user.pendingEmail = undefined

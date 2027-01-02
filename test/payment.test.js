@@ -37,6 +37,7 @@ const { User } = await import('../src/models/user.model.js')
 const { Login } = await import('../src/models/login.model.js')
 const { ParentLink } = await import('../src/models/parentLink.model.js')
 const { Application } = await import('../src/models/application.model.js')
+const { IdentityClaim } = await import('../src/models/identityClaim.model.js')
 const { Invoice } = await import('../src/models/invoice.model.js')
 const { Payment } = await import('../src/models/payment.model.js')
 const { Audit } = await import('../src/models/audit.model.js')
@@ -171,12 +172,12 @@ test('receipt registration preserves the five S4 additive operations and read-on
     ['GET', '/public/applications/recovery', 'applicant', 200],
   ])
   assert.deepEqual(familyAdditions.filter(({ contract }) => [statusRoute, '/public/applications/recovery',
-    '/admin/invoices/issuance'].every((path) => contract.path !== path))
+    '/admin/invoices/issuance', '/admin/applications/:id/guardian-association'].every((path) => contract.path !== path))
     .map(({ contract }) => contract.method + ' ' + contract.path), [
     'POST /ai/query', 'POST /payments/orders', 'POST /payments/verify',
     'POST /payments/webhook', 'GET /payments/:id/receipt',
   ])
-  assert.equal(familyContract.length, 34)
+  assert.equal(familyContract.length, 35)
   const matches = familyContract.filter(({ method, path }) => method === 'GET' && path === '/payments/:id/receipt')
   assert.equal(matches.length, 1)
   assert.deepEqual([matches[0].access, matches[0].status, matches[0].output, matches[0].list],
@@ -194,8 +195,8 @@ test('receipt registration preserves the five S4 additive operations and read-on
 test('offline payment status registers exactly one strict payer read', () => {
   const { baseline, additions } = loadRegression()
   assertContractParity(contract, baseline, additions)
-  assert.equal(contract.length, 228)
-  assert.equal(familyContract.length, 34)
+  assert.equal(contract.length, 229)
+  assert.equal(familyContract.length, 35)
   const [metadata] = familyContract.filter(({ method, path }) => method === 'GET' && path === statusRoute)
   assert.deepEqual([metadata.access, metadata.status, metadata.output, metadata.list], ['payer', 200, statusOutput, false])
   const routes = familyRouter.stack.filter(({ route }) => route?.path === statusRoute)
@@ -299,14 +300,18 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
   const invoiceFor = (changes = {}) => Invoice.create({
     studentId: child.user.id, head: 'Tuition', amountPaise: 123456, dueDate: '2027-01-30', paid: false, ...changes,
   })
-  async function admissionInvoice() {
+  async function admissionInvoice({ authorized = true } = {}) {
     const statusToken = randomBytes(32).toString('hex')
+    const verifiedAt = new Date()
     const application = await Application.create({
       sessionId: newId(), classId: newId(), studentName: 'Synthetic Student',
-      guardianName: 'Synthetic Guardian', email: 'applicant@example.invalid',
+      guardianName: 'Synthetic Guardian', email: newId() + '@example.invalid',
       tokenHash: digest(statusToken), status: 'approved',
+      ...(authorized && { guardianAssociationVersion: 1, guardianNewAuthorization: {
+        verifiedBy: newId(), verifiedAt, validUntil: new Date(+verifiedAt + 86_400_000),
+      } }),
     })
-    const invoice = await invoiceFor({ studentId: undefined, applicationId: application.id })
+    const invoice = await invoiceFor({ studentId: undefined, applicationId: application.id, head: 'Admission' })
     return { invoice, application, statusToken }
   }
   const submit = (body, { token = parent.token, statusToken, status = 201, query = '' } = {}) => {
@@ -414,6 +419,56 @@ test('payment order HTTP workflow on an isolated replica', { timeout: 120_000 },
       token: null, statusToken: other.statusToken, status: 403,
     }), 'FORBIDDEN', 'Invalid tracking details'))
     assert.equal(provider.mock.calls.length, 1)
+  })
+
+  await scenario('applicant payment requires staff authorization for legacy and new-only checkout', async (st) => {
+    const { invoice, statusToken } = await admissionInvoice({ authorized: false })
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider call'))
+    for (const optional of [{}, { checkoutIntent: 'new-only' }]) {
+      const response = await submit({ invoiceId: invoice.id, ...optional }, { token: null, statusToken, status: 409 })
+      expectError(response, 'CONFLICT', 'Payment unavailable')
+    }
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 0)
+  })
+
+  await scenario('new guardian address is reserved across provider I/O and expired authorization withholds checkout', async (st) => {
+    const { invoice, application, statusToken } = await admissionInvoice()
+    const admin = await actor('claim-admin', 'admin')
+    const provider = stubOrders(st, async (payload) => {
+      const claim = await IdentityClaim.findOne({ invoiceId: invoice.id })
+      assert.equal(claim.state, 'dispatching')
+      const blocked = await request(app).post('/api/v1/admin/users').auth(admin.token, { type: 'bearer' }).send({
+        email: application.email, name: 'Synthetic competing account', password: 'synthetic-long-password', role: 'student',
+      }).expect(409)
+      assert.equal(blocked.body.message, 'Account address unavailable')
+      await Application.updateOne({ _id: application.id }, { $set: { 'guardianNewAuthorization.validUntil': new Date(0) } })
+      return { ...payload, id: 'order_guardianexpiry', status: 'created' }
+    })
+    const response = await submit({ invoiceId: invoice.id, checkoutIntent: 'new-only' }, { token: null, statusToken, status: 409 })
+    expectError(response, 'CONFLICT', 'Payment unavailable')
+    assert.equal(response.text.includes('order_guardianexpiry'), false)
+    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    assert.deepEqual([payment.orderId, payment.status, provider.mock.calls.length], ['order_guardianexpiry', 'created', 1])
+    assert.equal((await IdentityClaim.findOne({ invoiceId: invoice.id })).state, 'order-created')
+    assert.equal(await User.exists({ email: application.email }), null)
+  })
+
+  await scenario('a decision expiring before provider dispatch releases only the undispatched reservation', async (st) => {
+    const { invoice, application, statusToken } = await admissionInvoice()
+    const provider = stubOrders(st, async () => assert.fail('Unexpected provider call'))
+    const transact = applicationConnection.transaction
+    st.mock.method(applicationConnection, 'transaction', async function (...args) {
+      const outcome = await transact.apply(this, args)
+      if (outcome?.data?.reserved && outcome.data.claimId) {
+        await Application.updateOne({ _id: application.id }, { $set: { 'guardianNewAuthorization.validUntil': new Date(0) } })
+      }
+      return outcome
+    })
+    await submit({ invoiceId: invoice.id }, { token: null, statusToken, status: 409 })
+    assert.equal(provider.mock.calls.length, 0)
+    assert.equal(await Payment.countDocuments({ invoiceId: invoice.id }), 0)
+    assert.equal((await IdentityClaim.findOne({ emailKey: application.email })).state, 'idle')
   })
 
   await scenario('new-only checkout creates once and does not replay an existing order', async (st) => {

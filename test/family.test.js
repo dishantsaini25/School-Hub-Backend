@@ -45,6 +45,7 @@ const { Assignment } = await import('../src/models/assignment.model.js')
 const { Notification } = await import('../src/models/notification.model.js')
 const { Submission } = await import('../src/models/submission.model.js')
 const { Application } = await import('../src/models/application.model.js')
+const { IdentityClaim } = await import('../src/models/identityClaim.model.js')
 const { FeeStructure } = await import('../src/models/feeStructure.model.js')
 const { Invoice } = await import('../src/models/invoice.model.js')
 const { LeaveRequest } = await import('../src/models/leaveRequest.model.js')
@@ -384,7 +385,9 @@ test('normal app startup registers the complete family route contract', () => {
     ['PATCH', '/admin/applications/:id/status', 'admin', 200, 'Application',
       { status: z.enum(['approved', 'rejected']), note: text }],
     ['POST', '/admin/applications/:id/enroll', 'admin', 201, 'Enrollment',
-      { sectionId: id, rollNo: text, studentEmail: email, studentPassword: password, parentPassword: password }],
+      { sectionId: id, rollNo: text, studentEmail: email,
+        guardianMode: z.enum(['existing', 'new']).optional(), expectedAssociationVersion: z.int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+        studentPassword: password.optional(), parentPassword: password.optional() }],
   ]
   const schema = (fields) => z.toJSONSchema(z.strictObject(fields), { io: 'input' })
   const familyOperations = excludeAdditions(contract, additions)
@@ -1002,7 +1005,7 @@ async function admission(t, f, alternateSession, alternateSection) {
   const admin = await user('Admission Admin', 'admin')
   const adminToken = await sessionFor(admin, 600_000)
   const auth = { token: adminToken }
-  const stateModels = [Application, Invoice, User, ParentLink, Enrollment, Section, Audit, Payment, WebhookEvent]
+  const stateModels = [Application, Invoice, User, ParentLink, Enrollment, Section, Audit, Payment, WebhookEvent, IdentityClaim]
   const archivedClass = await Class.create({ name: 'Archived admission class', archived: true })
   const otherClass = await Class.create({ name: 'Alternative admission class' })
   const makeSection = (name, changes) => Section.create({
@@ -1233,7 +1236,9 @@ async function admission(t, f, alternateSession, alternateSection) {
       for (const page of [1, 2]) {
         const response = await send('get', adminApplications + '?page=' + page + '&limit=2', 200, auth)
         assert.deepEqual(response.body, {
-          success: true, message: 'OK', data: expected.slice((page - 1) * 2, page * 2).map(json),
+          success: true, message: 'OK', data: expected.slice((page - 1) * 2, page * 2).map((row) => ({
+            ...json(row), guardianAssociationVersion: 0, guardianDecision: null, enrollmentProvisioning: 'legacy',
+          })),
           pagination: { page, limit: 2, total: expected.length, totalPages: Math.ceil(expected.length / 2) },
         })
         assert.ok(response.body.data.every((doc) =>
@@ -1285,6 +1290,8 @@ async function admissionWrites({
     noWrites(() => rejected('post', enrollPath(key), status, message, { body, token }, errors))
   const nowDates = () => [...new Set([today(), initialDueDate])]
   const initialDueDate = today()
+  const authorizeLegacy = (applicationId) => send('put', adminApplications + '/' + applicationId + '/guardian-association',
+    200, { ...auth, body: { mode: 'new', expectedVersion: 0, reason: 'Staff verified a synthetic legacy admission' } })
 
   await endpoint('Admin admission review', async (st) => {
     await FeeStructure.create([
@@ -1381,6 +1388,7 @@ async function admissionWrites({
     assert.deepEqual([student.name, student.role, parent.name, parent.role],
       [stored.studentName, 'student', stored.guardianName, 'parent'])
     assert.equal(String(stored.studentId), student.id)
+    assert.equal(String(stored.guardianParentId), parent.id)
     assert.equal(bcrypt.getRounds(student.passwordHash), 12)
     assert.equal(bcrypt.getRounds(parent.passwordHash), 12)
     assert.ok(await bcrypt.compare(payload.studentPassword, student.passwordHash))
@@ -1406,6 +1414,7 @@ async function admissionWrites({
     const { application: candidate } = await seedApplicant('approved')
     const invoice = await makeInvoice(candidate, true)
     const payment = await capturedPayment(invoice)
+    await authorizeLegacy(candidate.id)
     const payload = enrollmentBody({ studentEmail: 'UPPERCASE-ADMISSION-STUDENT@EXAMPLE.INVALID' })
     await st.test('creates hashed accounts, guardian link, and the requested enrollment', async () => {
       const response = await enroll(candidate.id, payload)
@@ -1510,6 +1519,7 @@ async function admissionWrites({
       enrollRejected(candidate.id, 409, 'Approval and payment required', enrollmentBody()))
     const { application: waiting } = await seedApplicant('approved')
     await capturedPayment(await makeInvoice(waiting, true))
+    await authorizeLegacy(waiting.id)
     for (const [label, overrides, status, message] of [
       ['wrong section class', { sectionId: wrongClass.id }, 400, 'Invalid request'],
       ['wrong section session', { sectionId: alternateSection.id }, 400, 'Invalid request'],
@@ -1525,7 +1535,7 @@ async function admissionWrites({
     await st.test('email collision never links an existing guardian or leaves a partial student account', async () => {
       const { application } = await seedApplicant('approved', { email: f.parent.email })
       await capturedPayment(await makeInvoice(application, true))
-      await enrollRejected(application.id, 409, 'CONFLICT', enrollmentBody())
+      await enrollRejected(application.id, 409, 'Payment unavailable', enrollmentBody())
     })
     await st.test('rolls back both new accounts and the link after a real ParentLink uniqueness failure', async (rt) => {
       const data = enrollmentBody()
@@ -1637,6 +1647,7 @@ async function admissionWrites({
       expectData((await track(applicationId, statusToken)).body, {
         status: 'approved', paymentId: payment.id, invoice: { _id: invoice.id, amountPaise: invoice.amountPaise, paid: true },
       })
+      await authorizeLegacy(applicationId)
       const response = await enroll(applicationId, data)
       const { parent, student, enrollment, link } = await expectEnrollment(applicationId, data)
       expectData(response.body, json(enrollment))

@@ -237,6 +237,12 @@ export function loadRegression() {
     ...(required.length && { required }), additionalProperties: false,
   })
   const text = { type: 'string', minLength: 1, maxLength: 180 }
+  const guardianMode = { type: 'string', enum: ['existing', 'new'] }
+  const guardianVersion = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+  const enrollment = entries.get('POST /admin/applications/:id/enroll').body
+  enrollment.properties.guardianMode = guardianMode
+  enrollment.properties.expectedAssociationVersion = guardianVersion
+  enrollment.required = ['sectionId', 'rollNo', 'studentEmail']
   const adminInvoiceQuery = entries.get('GET /admin/invoices').query.properties
   const financePage = {
     page: { type: 'integer', minimum: 1, maximum: 10000 },
@@ -278,6 +284,19 @@ export function loadRegression() {
       objectSchema(), objectSchema(), 'GET /payments/:id/receipt'],
     ['GET', '/admin/invoices/issuance', 'admin', 'Invoice', 'family', 'recoverInvoiceIssuance',
       objectSchema(), objectSchema(), 'POST /admin/invoices'],
+    ['PUT', '/admin/applications/:id/guardian-association', 'admin',
+      'mode, version, parentId?, verifiedAt?, validUntil?', 'family', 'associateGuardian',
+      objectSchema({
+        mode: guardianMode, expectedVersion: guardianVersion, parentId: adminInvoiceQuery.id,
+        verification: {
+          type: 'object', additionalProperties: false, required: ['method', 'evidenceRef'],
+          properties: {
+            method: { type: 'string', enum: ['in-person', 'school-record'] },
+            evidenceRef: { type: 'string', pattern: '^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{2,63}$' },
+          },
+        },
+        reason: text,
+      }, ['mode', 'expectedVersion']), objectSchema(), 'POST /admin/applications/:id/enroll'],
   ]
   for (const [method, path, access, output, group, handler, body, query, after, list = false] of delta) {
     const contract = { method, path, access, status: 200, output, body, query, list }

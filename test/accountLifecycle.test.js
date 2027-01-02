@@ -16,7 +16,7 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173', SITE: 'http://localhost:3000', RAZORPAY_KEY_ID: '',
 })
 const { app } = await import('../src/app.js')
-const { User, AccountActionToken, EmailOutbox, Login, Audit, ParentLink } = await import('../src/models/index.js')
+const { User, AccountActionToken, EmailOutbox, Login, Audit, ParentLink, IdentityClaim } = await import('../src/models/index.js')
 const { decryptEmailPayload } = await import('../src/utils/emailPayload.util.js')
 const { digest } = await import('../src/utils/crypto.util.js')
 const { takeAuthQuota } = await import('../src/services/authRateLimit.service.js')
@@ -253,6 +253,31 @@ test('password replacement invalidates pending mailbox changes as one transactio
     return { user, bearer, newEmail, ...await proofFor(user.id, 'email-change') }
   }
   const confirm = (token) => post('confirm-email-change', { token })
+
+  await t.test('held admission claims preserve password recovery and address departure but protect a reserved destination', async () => {
+    const parent = await createUser('claimparent', 'parent')
+    const held = await IdentityClaim.create({ emailKey: parent.email, state: 'dispatching', guardianParentId: parent.id })
+    await post('forgot-password', { email: parent.email }).expect(200)
+    const reset = await proofFor(parent.id, 'password-reset')
+    await post('reset-password', { token: reset.token, newPassword: replacement }).expect(200)
+    const active = (await post('login', { email: parent.email, password: replacement }).expect(200)).body.data.accessToken
+
+    const reserved = 'claim-reserved@example.test'
+    await IdentityClaim.create({ emailKey: reserved, state: 'order-created' })
+    await post('email-change', { newEmail: reserved, currentPassword: replacement }, active).expect(200)
+    const blocked = await proofFor(parent.id, 'email-change')
+    await confirm(blocked.token).expect(400)
+    assert.equal((await AccountActionToken.findById(blocked.row.id)).state, 'issued')
+    assert.equal((await User.findById(parent.id)).email, parent.email)
+
+    const next = 'claim-departure@example.test'
+    await post('email-change', { newEmail: next, currentPassword: replacement }, active).expect(200)
+    const permitted = await proofFor(parent.id, 'email-change')
+    await confirm(permitted.token).expect(200)
+    assert.equal((await User.findById(parent.id)).email, next)
+    assert.equal((await IdentityClaim.findById(held.id)).state, 'dispatching')
+    await profile(active).expect(401)
+  })
 
   for (const flow of ['public reset', 'signed-in change', 'staff reset']) {
     await t.test(flow + ' revokes the previous mailbox proof', async () => {

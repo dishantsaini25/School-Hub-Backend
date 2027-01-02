@@ -13,6 +13,7 @@ import { invitationMode } from '../config/env.js'
 import { runWrite } from './write.service.js'
 import { User } from '../models/user.model.js'
 import { active, same } from '../utils/records.util.js'
+import { fenceIdentityEmail, moveIdentityAddress, requireIdentityAddress } from './identityClaim.service.js'
 
 export const account = (key, role) =>
   User.findOne({ _id: key, role, ...active })
@@ -98,6 +99,7 @@ function archiveAccount(input, collection, role) {
       scope: scopeForRole(role),
       remove: async (user, context) => {
         await guardAccountArchive(user, context)
+        if (user.role === 'parent') await fenceIdentityEmail(user.email)
         user.pendingEmail = undefined
         user.identityRevision = (user.identityRevision ?? 0) + 1
       },
@@ -113,11 +115,16 @@ function validateAccountCreate(fixedRole) {
     if (!ctx.key) {
       check(!invitationMode(), 409, 'Create an invitation instead')
       doc.role = fixedRole ?? ctx.body.role
+      await requireIdentityAddress(doc.email)
       doc.passwordHash = await bcrypt.hash(ctx.body.password, 12)
     } else if (doc.isModified('email') || doc.isModified('name')) {
       const changedEmail = doc.isModified('email')
       check(!changedEmail || (!invitationMode() && !doc.emailVerifiedAt &&
         doc.activationState !== 'pending'), 409, 'Use verified email change')
+      if (changedEmail) {
+        const previous = await User.findById(doc.id).select('email')
+        await moveIdentityAddress(previous.email, doc.email)
+      }
       doc.identityRevision = (doc.identityRevision ?? 0) + 1
       doc.pendingEmail = undefined
       await revokeAccountActions(doc.id)
@@ -161,6 +168,7 @@ export function restoreUser(input) {
   return runWrite(input, { action, auditMode: 'custom' }, async ({ actor, key, body }) => {
     const doc = await findAccount({ key, query: { status: 'all' } })
     check(doc.archived, 409, 'Account is already active')
+    if (doc.role === 'parent') await fenceIdentityEmail(doc.email)
     doc.archived = false
     doc.archiveReason = undefined
     doc.pendingEmail = undefined

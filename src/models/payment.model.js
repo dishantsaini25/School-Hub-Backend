@@ -9,4 +9,16 @@ export const Payment = model('Payment', {
   'providerId?': { type: String, unique: true, sparse: true },
   status: choice(['creating', 'created', 'paid']),
   'paidAt?': Date,
+  'admissionClaimId?': { ...ref('IdentityClaim'), select: false },
+  'admissionAssociationVersion?': { type: Number, min: 0, validate: Number.isSafeInteger, select: false },
 }, [], [[{ payerId: 1, createdAt: -1, _id: -1 }, { name: 'payment_payer_created' }]])
+
+const { transform } = Payment.schema.options.toJSON
+Payment.schema.set('toJSON', {
+  ...Payment.schema.options.toJSON,
+  transform(doc, output) {
+    delete output.admissionClaimId
+    delete output.admissionAssociationVersion
+    return transform(doc, output)
+  },
+})

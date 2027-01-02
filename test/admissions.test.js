@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { devNull } from 'node:os'
 import test from 'node:test'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { startReplica } from './replica.js'
@@ -16,11 +17,17 @@ Object.assign(process.env, {
   PORTAL: 'http://localhost:5173',
   SITE: site,
   RAZORPAY_KEY_ID: '',
+  ACCOUNT_PROVISIONING_MODE: 'invite',
+  EMAIL_TRANSPORT: 'mock',
+  EMAIL_ACTIVE_KEY_ID: 'test',
+  EMAIL_OUTBOX_KEYS: JSON.stringify({ test: randomBytes(32).toString('hex') }),
+  AUTH_RATE_KEY: randomBytes(32).toString('hex'),
 })
 
 const { app } = await import('../src/app.js')
 const { familyRouter } = await import('../src/routers/family.router.js')
-const { Application, Audit, AcademicSession, Class, Invoice, Payment, User } = await import('../src/models/index.js')
+const { Application, Audit, AcademicSession, Class, EmailOutbox, Enrollment, IdentityClaim, Invoice, Login,
+  ParentLink, Payment, Section, User } = await import('../src/models/index.js')
 const { createApplication } = await import('../src/services/admission.service.js')
 const { digest } = await import('../src/utils/crypto.util.js')
 const { applicationSubmissionHeaders, createApplicationSchema } = await import('../src/validators/family.validator.js')
@@ -185,7 +192,7 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
   assert.equal(hello.setName, 'test')
   assert.equal(hello.isWritablePrimary, true)
   assert.deepEqual(hello.hosts, [new URL(uri).host])
-  for (const Model of [AcademicSession, Class, User, Application, Audit, Invoice, Payment]) {
+  for (const Model of Object.values(mongoose.models)) {
     await Model.createCollection()
     await Model.createIndexes()
   }
@@ -490,5 +497,84 @@ test('admissions privacy, recovery and transactions on an isolated replica set',
     const archived = await financialSnapshot()
     await read(invoice.id, token).expect(404, unavailable)
     assert.deepEqual(await financialSnapshot(), archived)
+  })
+
+  await t.test('staff verification and invitation enrollment preserve existing accounts and transact new accounts', async (st) => {
+    const staff = await User.create({ name: 'Synthetic Admin', role: 'admin', email: 'guardian-review-admin@example.invalid',
+      passwordHash: 'synthetic-test-only' })
+    const parent = await User.create({ name: 'Verified Parent', role: 'parent', email: 'existing-parent@example.invalid',
+      passwordHash: 'synthetic-test-only', identityRevision: 3 })
+    const loginFor = (account) => Login.create({
+      userId: account.id, tokenHash: randomHex(), expiresAt: new Date(Date.now() + 600_000),
+    })
+    const adminLogin = await loginFor(staff)
+    const oldParentLogin = await loginFor(parent)
+    const section = await Section.create({
+      sessionId: session.id, classId: klass.id, capacity: 20, name: 'Synthetic enrollment', classTeacherId: staff.id,
+    })
+    const bearer = jwt.sign({ sub: staff.id, sid: adminLogin.id }, process.env.JWT_SECRET, { expiresIn: '10m' })
+    const candidate = (label) => Application.create({
+      ...applicationBody, email: label + '@example.invalid', sessionId: session.id, tokenHash: digest(randomHex()), status: 'approved',
+    })
+    const paid = async (application) => {
+      const invoice = await Invoice.create({ applicationId: application.id, head: 'Admission', amountPaise: 500,
+        dueDate: '2026-12-30', paid: true })
+      const payment = await Payment.create({ invoiceId: invoice.id, orderId: 'order_' + invoice.id,
+        providerId: 'pay_' + invoice.id, status: 'paid', paidAt: new Date() })
+      return { invoice, payment }
+    }
+    const root = (application) => '/api/v1/admin/applications/' + application.id
+    const associate = (application, body) => api.put(root(application) + '/guardian-association').auth(bearer, { type: 'bearer' }).send(body)
+    const enroll = (application, body) => api.post(root(application) + '/enroll').auth(bearer, { type: 'bearer' }).send(body)
+    const newBody = { mode: 'new', expectedVersion: 0, reason: 'Verified new family from school records' }
+    const existingBody = { mode: 'existing', expectedVersion: 0, parentId: parent.id,
+      verification: { method: 'school-record', evidenceRef: 'SCH-CASE-17' } }
+    const placement = (mode) => ({ sectionId: section.id, rollNo: 'roll-' + mode, studentEmail: 'student-' + mode + '@example.invalid',
+      guardianMode: mode, expectedAssociationVersion: 1 })
+
+    const existing = await candidate('returning-family')
+    await paid(existing)
+    await enroll(existing, placement('existing')).expect(409)
+    await associate(existing, { ...existingBody, verification: { ...existingBody.verification, evidenceRef: '1234-5678-9012' } }).expect(400)
+    const decisions = await Promise.all([associate(existing, existingBody), associate(existing, existingBody)])
+    assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 409])
+    const confirmed = decisions.find(({ status }) => status === 200).body.data
+    assert.deepEqual(Object.keys(confirmed).sort(), ['mode', 'parentId', 'validUntil', 'verifiedAt', 'version'])
+    assert.equal(Date.parse(confirmed.validUntil) - Date.parse(confirmed.verifiedAt), 86_400_000)
+    await associate(existing, existingBody).expect(409)
+    const modern = await enroll(existing, placement('existing')).expect(201)
+    const child = await User.findById(modern.body.data.studentId)
+    assert.equal(child.activationState, 'pending')
+    assert.equal(await EmailOutbox.countDocuments({ userId: child.id, templateKey: 'invite', state: 'queued' }), 1)
+    assert.equal(await EmailOutbox.countDocuments({ userId: parent.id }), 0)
+    assert.equal((await User.findById(parent.id).select('+passwordHash')).passwordHash, 'synthetic-test-only')
+    assert.equal((await User.findById(parent.id)).identityRevision, 3)
+    assert.equal((await Login.findById(oldParentLogin.id)).archived, false)
+    assert.equal(String((await Application.findById(existing.id)).guardianParentId), parent.id)
+    assert.ok(await ParentLink.exists({ parentId: parent.id, studentId: child.id }))
+
+    const fresh = await candidate('new-family')
+    await associate(fresh, newBody).expect(200)
+    const { invoice, payment } = await paid(fresh)
+    const claim = await IdentityClaim.findOne({ emailKey: fresh.email })
+    await claim.set({
+      state: 'captured', applicationId: fresh.id, invoiceId: invoice.id,
+      paymentId: payment.id, associationVersion: 1, reservedAt: new Date(),
+    }).save()
+    await payment.set({ admissionClaimId: claim.id, admissionAssociationVersion: 1 }).save()
+    const count = async () => Promise.all([User, ParentLink, Enrollment, EmailOutbox, Audit].map((model) => model.countDocuments()))
+    const before = await count()
+    const late = st.mock.method(Enrollment.prototype, 'save', async function () { throw new Error('Synthetic late failure') })
+    const interrupted = await enroll(fresh, placement('new'))
+    assert.equal(interrupted.status, 500, interrupted.body.message)
+    late.mock.restore()
+    assert.deepEqual(await count(), before)
+    assert.equal((await IdentityClaim.findById(claim.id)).state, 'captured')
+    await enroll(fresh, placement('new')).expect(201)
+    const newParent = await User.findOne({ email: fresh.email })
+    assert.equal(newParent.activationState, 'pending')
+    assert.equal(await EmailOutbox.countDocuments({ userId: newParent.id, templateKey: 'invite' }), 1)
+    assert.equal((await IdentityClaim.findById(claim.id)).state, 'idle')
+    assert.equal((await Payment.findById(payment.id)).status, 'paid')
   })
 })

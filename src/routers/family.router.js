@@ -31,6 +31,7 @@ import {
   getApplicationStatusSchema,
   listApplicationsSchema,
   reviewApplicationSchema,
+  guardianAssociationSchema,
   enrollApplicationSchema,
   queryPolicySchema,
   createPaymentOrderSchema,
@@ -240,6 +241,13 @@ familyRouter.post(
   authorize('admin'),
   validateRequest(enrollApplicationSchema),
   familyController.enrollApplication,
+)
+
+familyRouter.put(
+  '/admin/applications/:id/guardian-association',
+  authorize('admin'),
+  validateRequest(guardianAssociationSchema),
+  familyController.associateGuardian,
 )
 
 familyRouter.post(

@@ -4,13 +4,15 @@ import { isUtf8 } from 'node:buffer'
 import { applicationConnection } from '../config/database.js'
 import { env } from '../config/env.js'
 import { Invoice } from '../models/invoice.model.js'
+import { Application } from '../models/application.model.js'
 import { Login } from '../models/login.model.js'
 import { Payment } from '../models/payment.model.js'
 import { WebhookEvent } from '../models/webhookEvent.model.js'
 import { check } from '../utils/error.util.js'
 import { active, get, one, same } from '../utils/records.util.js'
 import { text } from '../validators/common.validator.js'
-import { applicant } from './admission.service.js'
+import { applicant, loadGuardianApplication, requireAdmissionGuardian } from './admission.service.js'
+import { admissionClaim, advanceIdentityClaim, completeIdentityClaim, reserveIdentityClaim } from './identityClaim.service.js'
 import { audit } from './audit.service.js'
 import { account } from './identity.service.js'
 import { linked } from './parentLink.service.js'
@@ -21,6 +23,7 @@ const orderAction = { action: 'POST /payments/orders', auditMode: 'custom' }
 const currency = 'INR'
 const orderIdPattern = /^order_[a-zA-Z0-9]+$/
 const reconciliationMessage = 'Check provider order before retry'
+const bindingFields = '+admissionClaimId +admissionAssociationVersion'
 
 async function authorizeInvoice({ actor, statusToken }, invoice, payment) {
   if (invoice.applicationId) {
@@ -73,17 +76,38 @@ function existingReservation(payment, amount) {
   return { paymentId: payment.id, orderId: payment.orderId, amount, reserved: false }
 }
 
+async function guardOrderGuardian(invoice) {
+  check(invoice.head === 'Admission' && !invoice.studentId, 409, 'Payment unavailable')
+  const decision = await requireAdmissionGuardian(await loadGuardianApplication(invoice.applicationId))
+  const lock = await Application.updateOne({
+    _id: invoice.applicationId, status: 'approved', ...active, guardianAssociationVersion: decision.version,
+  }, { $inc: { __v: 1 } }, { timestamps: false })
+  check(lock.modifiedCount === 1, 409, 'Payment unavailable')
+  return decision
+}
+
+function claimMatches(claim, decision) {
+  return claim && claim.associationVersion === decision.version &&
+    (decision.mode === 'new' ? !claim.guardianParentId :
+      same(claim.guardianParentId, decision.parentId) && claim.guardianIdentityRevision === decision.parentRevision)
+}
+
 async function reserveOrder(input, config, existingOnly = false) {
   const outcome = await runWrite(input, orderAction, async (attempt) => {
     const invoice = await get(Invoice, attempt.body.invoiceId)
-    const payment = await Payment.findOne({ invoiceId: invoice.id })
+    const payment = await Payment.findOne({ invoiceId: invoice.id }).select(bindingFields)
     await authorizeInvoice(attempt, invoice, payment)
     check(!invoice.paid, 409, 'Already paid')
     const amount = invoiceAmount(invoice)
     requireCheckout(config)
+    const guardian = invoice.applicationId && await guardOrderGuardian(invoice)
 
     if (payment) {
       check(attempt.body.checkoutIntent !== 'new-only', 409, reconciliationMessage)
+      if (guardian) {
+        const claim = await admissionClaim(payment, invoice)
+        check(claimMatches(claim, guardian) && claim.state === 'order-created', 409, 'Payment unavailable')
+      }
       return existingReservation(payment, amount)
     }
     check(!existingOnly, 409, reconciliationMessage)
@@ -92,7 +116,10 @@ async function reserveOrder(input, config, existingOnly = false) {
       payerId: invoice.applicationId ? undefined : attempt.actor.id,
       status: 'creating',
     })
-    return { paymentId: reserved.id, amount, reserved: true }
+    if (!guardian) return { paymentId: reserved.id, amount, reserved: true }
+    const claim = await reserveIdentityClaim(guardian, invoice, reserved)
+    await reserved.set({ admissionClaimId: claim.id, admissionAssociationVersion: guardian.version }).save()
+    return { paymentId: reserved.id, amount, reserved: true, claimId: claim.id }
   })
   return outcome.data
 }
@@ -132,9 +159,10 @@ async function requestProviderOrder(config, reservation) {
 
 async function finalizeOrder(input, reservation, orderId) {
   const outcome = await runWrite(input, orderAction, async (attempt) => {
-    const payment = await get(Payment, reservation.paymentId)
+    const payment = check(await Payment.findOne({ _id: reservation.paymentId, ...active }).select(bindingFields),
+      409, reconciliationMessage)
     const invoice = await get(Invoice, payment.invoiceId)
-    await authorizeInvoice(attempt, invoice, payment)
+    if (!reservation.claimId) await authorizeInvoice(attempt, invoice, payment)
     check(
       same(invoice.id, attempt.body.invoiceId) && !invoice.paid &&
         invoiceAmount(invoice) === reservation.amount &&
@@ -144,9 +172,52 @@ async function finalizeOrder(input, reservation, orderId) {
     )
     await payment.set({ orderId, status: 'created' }).save()
     await audit(attempt.actor, 'order.created', payment.id)
-    return { paymentId: payment.id, orderId: payment.orderId, amount: invoice.amountPaise }
+    let launchable = true
+    if (reservation.claimId) {
+      const claim = await admissionClaim(payment, invoice)
+      check(same(claim?.id, reservation.claimId), 409, reconciliationMessage)
+      const updated = await advanceIdentityClaim(claim, 'dispatching', 'order-created')
+      check(updated.modifiedCount === 1, 409, reconciliationMessage)
+      try {
+        await authorizeInvoice(attempt, invoice, payment)
+        launchable = claimMatches(claim, await guardOrderGuardian(invoice))
+      } catch (error) {
+        if (![403, 409].includes(error.http)) throw error
+        launchable = false
+      }
+    }
+    return { paymentId: payment.id, orderId: payment.orderId, amount: invoice.amountPaise, launchable }
   })
   return outcome.data
+}
+
+async function markDispatch(input, reservation) {
+  if (!reservation.claimId) return
+  const outcome = await runWrite(input, orderAction, async () => {
+    const payment = check(await Payment.findById(reservation.paymentId).select(bindingFields), 409, reconciliationMessage)
+    const invoice = await get(Invoice, payment.invoiceId)
+    const claim = await admissionClaim(payment, invoice)
+    check(same(claim?.id, reservation.claimId) && claim.state === 'reserved', 409, 'Payment unavailable')
+    let launchable = false
+    try {
+      launchable = claimMatches(claim, await guardOrderGuardian(invoice))
+    } catch (error) {
+      if (error.http !== 409) throw error
+    }
+    if (!launchable) {
+      const removed = await Payment.deleteOne({
+        _id: payment.id, admissionClaimId: claim.id, status: 'creating', orderId: null, providerId: null,
+      })
+      check(removed.deletedCount === 1, 409, reconciliationMessage)
+      await completeIdentityClaim(claim)
+      await audit(input.actor, 'order.reservation.released', payment.id, 'Eligibility changed before dispatch')
+      return false
+    }
+    const updated = await advanceIdentityClaim(claim, 'reserved', 'dispatching', { dispatchStartedAt: new Date() })
+    check(updated.modifiedCount === 1, 409, reconciliationMessage)
+    return true
+  })
+  check(outcome.data, 409, 'Payment unavailable')
 }
 
 export async function createPaymentOrder(input) {
@@ -157,13 +228,26 @@ export async function createPaymentOrder(input) {
   } catch (error) {
     // A competing unique invoice reservation can commit before this attempt inserts.
     // Re-read in a fresh authorized transaction; never initiate another provider order.
+    if (error.code === 11000 && ['applicationId', 'guardianParentId'].some((key) => error.keyPattern?.[key] === 1))
+      check(false, 409, 'Payment unavailable')
     if (error.code !== 11000 || error.keyPattern?.invoiceId !== 1) throw error
     reservation = await reserveOrder(input, config, true)
   }
   if (!reservation.reserved) return orderResponse(reservation, config.keyId)
 
-  const orderId = await requestProviderOrder(config, reservation)
+  await markDispatch(input, reservation)
+  let orderId
+  try {
+    orderId = await requestProviderOrder(config, reservation)
+  } catch (error) {
+    if (reservation.claimId) {
+      // A crash or write failure also leaves dispatching held for reconciliation.
+      await advanceIdentityClaim({ id: reservation.claimId }, 'dispatching', 'unknown').catch(() => {})
+    }
+    throw error
+  }
   const confirmed = await finalizeOrder(input, reservation, orderId)
+  check(confirmed.launchable, 409, 'Payment unavailable')
   return orderResponse(confirmed, config.keyId)
 }
 
@@ -227,7 +311,8 @@ async function reconcileWebhookEvent(eventId, paymentId) {
 // verified proof and a service-local authorization check to this transaction.
 async function applyVerifiedPaymentProof(input, proof, authorizeCapture, action = verifyAction) {
   const capture = () => runWrite(input, action, async (attempt) => {
-    const payment = await get(Payment, proof.paymentId)
+    const payment = check(await Payment.findOne({ _id: proof.paymentId, ...active }).select(bindingFields),
+      404, 'Record unavailable')
     const invoice = await get(Invoice, payment.invoiceId)
     await authorizeCapture(attempt, invoice, payment)
     checkStoredPayment(payment, invoice)
@@ -251,17 +336,25 @@ async function applyVerifiedPaymentProof(input, proof, authorizeCapture, action 
     // A new event can arrive after callback capture or an earlier webhook.
     // Reconcile it even when the payment was already paid.
     await reconcileWebhookEvent(proof.eventId, payment.id)
-    return { paymentId: payment.id, status: 'paid' }
+    return { paymentId: payment.id, status: 'paid', claimId: payment.admissionClaimId }
   })
+  let result
   try {
-    return (await capture()).data
+    result = (await capture()).data
   } catch (error) {
     // A competing event insert can commit before this attempt. Re-run the
     // transaction with exact proof and ownership checks to reconcile that ID.
     if (!proof.eventId || error.code !== 11000 ||
       !(error.keyPattern?.eventId === 1 || error.keyValue?.eventId === proof.eventId)) throw error
-    return (await capture()).data
+    result = (await capture()).data
   }
+  const { paymentId, status, claimId } = result
+  if (claimId) {
+    // Financial capture is already committed. A stale or unavailable claim record
+    // must never turn valid confirmation into a failure.
+    await advanceIdentityClaim({ id: claimId }, 'order-created', 'captured').catch(() => {})
+  }
+  return { paymentId, status }
 }
 
 export async function verifyPayment(input) {
